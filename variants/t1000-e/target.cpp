@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "t1000e_sensors.h"
 #include "target.h"
+#include <helpers/ArduinoHelpers.h>
 #include <helpers/sensors/AirohaGpsDriver.h>
 #include <helpers/sensors/MicroNMEALocationProvider.h>
 
@@ -113,7 +114,7 @@ void T1000SensorManager::loop() {
 
   _nmea->loop();
 
-  if (millis() > next_gps_update) {
+  if (millis_passed(next_gps_update)) {
     if (_nmea->isGpsOn() && _nmea->hasValidFix()) {
       node_lat = ((double)_nmea->getLatitude())/1000000.;
       node_lon = ((double)_nmea->getLongitude())/1000000.;
