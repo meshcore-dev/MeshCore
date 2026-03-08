@@ -4,6 +4,7 @@
 #include "LocationProvider.h"
 #include <MicroNMEA.h>
 #include <RTClib.h>
+#include <helpers/ArduinoHelpers.h>
 #include <string.h>
 #include "GpsGuard.h"   // epochFromFields(); the guard itself only with GPS_GUARD
 
@@ -152,7 +153,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     void updateTime() {
         if (!isValid() || (millis() - _last_nmea_ms) > 2000) time_valid = 0;   // no stale time
 
-        if ((long)(millis() - next_check) <= 0) return;
+        if (!millis_passed(next_check)) return;
         next_check = millis() + 1000;
 
         if (!_time_sync_needed && _clock != nullptr &&
