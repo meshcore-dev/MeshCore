@@ -16,6 +16,7 @@
 #include "esp_system.h"
 #include <driver/rtc_io.h>
 #include <helpers/KeyValueStore.h>
+#include <RTClib.h>
 
 class ESP32Board : public mesh::MainBoard {
 protected:
@@ -212,9 +213,12 @@ public:
 extern uint32_t _rtc_backup_time;
 extern uint32_t _rtc_backup_magic;
 #define RTC_BACKUP_MAGIC  0xAA55CC33
-#define RTC_TIME_MIN      1772323200  // 1 Mar 2026
 
 class ESP32RTCClock : public mesh::RTCClock {
+  static uint32_t minTime() {
+    static const uint32_t t = DateTime(__DATE__, __TIME__).unixtime() - 86400;  // 1-day margin for local build TZ vs UTC
+    return t;
+  }
 public:
   ESP32RTCClock() { }
   void begin() {
@@ -223,12 +227,13 @@ public:
       return;  // ESP-IDF preserves system time across deep sleep
     }
     // All other resets (power-on, crash, WDT, brownout) lose system time.
-    // Restore from RTC backup if valid, otherwise use hardcoded seed.
+    // Restore from RTC backup if valid, otherwise use build-time floor.
+    uint32_t min_time = minTime();
     struct timeval tv;
-    if (_rtc_backup_magic == RTC_BACKUP_MAGIC && _rtc_backup_time > RTC_TIME_MIN) {
+    if (_rtc_backup_magic == RTC_BACKUP_MAGIC && _rtc_backup_time > min_time) {
       tv.tv_sec = _rtc_backup_time;
     } else {
-      tv.tv_sec = RTC_TIME_MIN;
+      tv.tv_sec = min_time;
     }
     tv.tv_usec = 0;
     settimeofday(&tv, NULL);
@@ -249,7 +254,7 @@ public:
   void tick() override {
     time_t now;
     time(&now);
-    if (now > RTC_TIME_MIN && (uint32_t)now != _rtc_backup_time) {
+    if (now > (time_t)minTime() && (uint32_t)now != _rtc_backup_time) {
       _rtc_backup_time = (uint32_t)now;
       _rtc_backup_magic = RTC_BACKUP_MAGIC;
     }
