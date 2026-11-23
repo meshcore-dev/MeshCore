@@ -78,11 +78,14 @@ void ThinkNodeM6Board::checkPowerOnPress() {
   }
   while (millis() < M6_POWERON_HOLD_MILLIS) {
     if (digitalRead(PIN_USER_BTN) == HIGH) {
-      // Released too early. The radio still sleeps since the power off, but
-      // initVariant() powered the GPS on again.
-      digitalWrite(PIN_GPS_EN, LOW);
-      prepareWakeUp();
-      NRF_POWER->SYSTEMOFF = POWER_SYSTEMOFF_SYSTEMOFF_Enter;
+      delay(20);
+      if (digitalRead(PIN_USER_BTN) == HIGH) {   // still released, not a bounce
+        // initVariant() powered the GPS on again, and the reset may have woken
+        // the radio: the normal power-off path puts the radio back to sleep.
+        digitalWrite(PIN_GPS_EN, LOW);
+        prepareWakeUp();
+        NRF52Board::powerOff();
+      }
     }
     delay(10);
   }
