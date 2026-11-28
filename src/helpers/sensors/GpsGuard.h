@@ -11,6 +11,9 @@
 //    first accepted sync), so a spoofer cannot walk the clock away.
 // A trusted fix that keeps disagreeing with the clock by the same offset raises an alert;
 // the operator can then accept that GPS time (acceptAlertedTime()).
+//
+// epochFromFields() is always available, with or without GPS_GUARD: the location providers use it
+// to turn the receiver's date and time into an epoch.
 
 #include <Arduino.h>
 #include <MeshCore.h>
@@ -106,6 +109,20 @@ class GpsGuard {
   }
 
 public:
+  // UTC date and time fields as reported by a receiver -> Unix epoch, or 0 if any field is out of
+  // range. Receivers (and their libraries) hand these over unchecked: MicroNMEA turns any two
+  // characters into a value 0..255, and both RTClib's DateTime and SparkFun's getUnixEpoch() index
+  // their days-per-month tables with the month without a range check.
+  static uint32_t epochFromFields(uint16_t year, uint8_t month, uint8_t day,
+                                  uint8_t hour, uint8_t minute, uint8_t second) {
+    static const uint8_t days_in_month[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 2020 || year > 2099 || month < 1 || month > 12) return 0;
+    uint8_t mdays = days_in_month[month - 1];
+    if (month == 2 && year % 4 == 0) mdays = 29;   // 2020..2099: every fourth year is a leap year
+    if (day < 1 || day > mdays || hour > 23 || minute > 59 || second > 60) return 0;   // 60: leap second
+    return DateTime(year, month, day, hour, minute, second).unixtime();
+  }
+
   // Plausible GPS time window: not before this firmware was built, at most 10 years after.
   static uint32_t minEpoch() {
     static const uint32_t min_epoch = DateTime(__DATE__, __TIME__).unixtime() - 86400;
