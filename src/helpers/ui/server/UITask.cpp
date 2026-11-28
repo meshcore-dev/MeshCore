@@ -29,6 +29,34 @@ static const uint8_t meshcore_logo [] PROGMEM = {
     0xe3, 0xe3, 0x8f, 0xff, 0x1f, 0xfc, 0x3c, 0x0e, 0x1f, 0xf8, 0xff, 0xf8, 0x70, 0x3c, 0x7f, 0xf8, 
 };
 
+// Narrow displays (e.g. the 64x48 OLED of the M5Stack Unit C6L) cannot show the
+// 128 px logo and do not fit the usual 21-character status lines: scroll the
+// lines that overflow and drop the logo when there is no room for it.
+
+#define MARQUEE_HOLD_MILLIS 1200
+#define MARQUEE_STEP_MILLIS 80
+#define MARQUEE_GAP_PX      16
+
+static bool drawMarquee(DisplayDriver* display, int x, int y, int avail, const char* text, unsigned long now) {
+  int tw = display->getTextWidth(text);
+  if (tw <= avail) {
+    display->setCursor(x, y);
+    display->print(text);
+    return false;
+  }
+  const int max_off = tw - avail + MARQUEE_GAP_PX;
+  const unsigned long cycle = 2UL * MARQUEE_HOLD_MILLIS + (unsigned long)max_off * MARQUEE_STEP_MILLIS;
+  unsigned long t = now % cycle;
+  int off = 0;
+  if (t >= MARQUEE_HOLD_MILLIS) {
+    unsigned long k = (t - MARQUEE_HOLD_MILLIS) / MARQUEE_STEP_MILLIS;
+    off = (k > (unsigned long)max_off) ? max_off : (int)k;
+  }
+  display->setCursor(x - off, y);
+  display->print(text);
+  return true;
+}
+
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
   _prevBtnState = HIGH;
   _auto_off = millis() + AUTO_OFF_MILLIS;
@@ -57,61 +85,91 @@ void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* fi
 
 long UITask::renderCurrScreen() {
   char tmp[80];
-  if (millis() < _started_at + BOOT_SCREEN_MILLIS) { // boot screen
-    // meshcore logo
-    _display->setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
+  const int w = _display->width();
+  const int h = _display->height();
+  const bool narrow = w < 128;   // no room for the 128 px logo
+  const unsigned long now = millis();
+  bool scrolling = false;
 
-    // meshcore website
-    const char* website = "https://meshcore.io";
+  if (now < _started_at + BOOT_SCREEN_MILLIS) { // boot screen
+    _display->setColor(UIColor::corp_blue);
+    if (narrow) {
+      // text size 2 is ~96 px wide for 8 chars: only use it if it fits
+      _display->setTextSize(2);
+      if (_display->getTextWidth("MeshCore") > w) {
+        _display->setTextSize(1);
+      }
+      _display->drawTextCentered(w / 2, 4, "MeshCore");
+    } else {
+      // meshcore logo
+      int logoWidth = 128;
+      _display->drawXbm((w - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
+    }
+
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 22, website);
-
-    // version info
-    _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 35, _version_info);
-
-    // node type
-    _display->drawTextCentered(_display->width() / 2, 48, _role_label);
+    if (narrow) {
+      scrolling |= drawMarquee(_display, 0, 20, w, _version_info, now);
+      scrolling |= drawMarquee(_display, 0, 32, w, _role_label, now);
+    } else {
+      // meshcore website
+      const char* website = "https://meshcore.io";
+      _display->drawTextCentered(w / 2, 22, website);
+      _display->drawTextCentered(w / 2, 35, _version_info);
+      _display->drawTextCentered(w / 2, 48, _role_label);
+    }
   } else if (_powering_off_at > 0) {
-    // meshcore logo
     _display->setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
-
-    // meshcore website
-    const char* website = "https://meshcore.io";
-    _display->setColor(UIColor::primary_txt);
-    _display->setTextSize(1);
-    _display->drawTextCentered(_display->width()/ 2, 22, website);
+    if (narrow) {
+      _display->setTextSize(2);
+      if (_display->getTextWidth("MeshCore") > w) {
+        _display->setTextSize(1);
+      }
+      _display->drawTextCentered(w / 2, 4, "MeshCore");
+    } else {
+      // meshcore logo
+      int logoWidth = 128;
+      _display->drawXbm((w - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
+    }
 
     // Powering off
     const char* poweroff_string = "Turning OFF";
-    uint16_t poffWidth = _display->getTextWidth(poweroff_string);
-    _display->setCursor((_display->width() - poffWidth) / 2, 48);
-    _display->drawTextCentered(_display->width()/2, 48, poweroff_string);
+    _display->setColor(UIColor::primary_txt);
+    _display->setTextSize(1);
+    if (narrow) {
+      drawMarquee(_display, 0, 24, w, poweroff_string, now);
+    } else {
+      // meshcore website
+      const char* website = "https://meshcore.io";
+      _display->drawTextCentered(w / 2, 22, website);
+      _display->drawTextCentered(w / 2, 48, poweroff_string);
+    }
   } else {
-    _display->setCursor(0, 0);
+    const int y_freq = (h >= 64) ? 20 : 16;
+    const int y_bw = (h >= 64) ? 30 : 26;
+
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
-    _display->print(_node_prefs->node_name);
+    scrolling |= drawMarquee(_display, 0, 0, w, _node_prefs->node_name, now);
 
     // freq / sf
-    _display->setCursor(0, 20);
     sprintf(tmp, "FREQ: %06.3f SF%d", _node_prefs->freq, _node_prefs->sf);
-    _display->print(tmp);
+    scrolling |= drawMarquee(_display, 0, y_freq, w, tmp, now);
 
     // bw / cr
-    _display->setCursor(0, 30);
     sprintf(tmp, "BW: %03.2f CR: %d", _node_prefs->bw, _node_prefs->cr);
-    _display->print(tmp);
+    scrolling |= drawMarquee(_display, 0, y_bw, w, tmp, now);
   }
-  return 1000;   // 1 sec interval
+  return scrolling ? MARQUEE_STEP_MILLIS : 1000;
 }
 
 void UITask::loop() {
+  // wake the display from a board-level button (e.g. behind an I/O expander)
+  if (!_display->isOn() && _board->isButtonPressed()) {
+    _display->turnOn();
+    _auto_off = millis() + AUTO_OFF_MILLIS;
+  }
+
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
   int ev = user_btn.check();
   if (ev == BUTTON_EVENT_CLICK) {

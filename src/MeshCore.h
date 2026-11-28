@@ -62,6 +62,10 @@ public:
   virtual uint32_t getGpio() { return 0; }
   virtual void setGpio(uint32_t values) {}
   virtual uint8_t getStartupReason() const = 0;
+  // True while the board's own button is held. Boards whose button is wired
+  // through an I/O expander (not a GPIO) override this so the UI can still
+  // wake the display; GPIO buttons are handled by MomentaryButton instead.
+  virtual bool isButtonPressed() { return false; }
   virtual bool getBootloaderVersion(char* version, size_t max_len) { return false; }
   virtual bool startOTAUpdate(const char* id, char reply[]) { return false; }   // not supported
 
