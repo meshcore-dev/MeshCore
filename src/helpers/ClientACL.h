@@ -61,7 +61,9 @@ public:
   bool clear();
 
   ClientInfo* getClient(const uint8_t* pubkey, int key_len);
-  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms);  // returns NULL if table is full and all entries are admins
+  // When the table is full, evicts the least active non-admin. If every entry is an admin, evicts the
+  // least active admin only when can_evict_admin is set (an admin login); otherwise returns NULL.
+  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool can_evict_admin = false);
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }
