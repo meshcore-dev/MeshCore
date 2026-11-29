@@ -995,6 +995,13 @@ void UITask::shutdown(bool restart){
 
   #endif // PIN_BUZZER
 
+  _backlight_latched = false;
+#if defined(DISP_BACKLIGHT)
+  digitalWrite(DISP_BACKLIGHT, LOW);
+#elif defined(EXP_PIN_BACKLIGHT)
+  expander.digitalWrite(EXP_PIN_BACKLIGHT, LOW);
+#endif
+
   if (restart) {
     _board->reboot();
   } else {
@@ -1116,16 +1123,20 @@ void UITask::loop() {
     next_backlight_btn_check = millis() + 100;
   }
   int bev = backlight_btn.check();
-  if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
+  if (bev == BUTTON_EVENT_LONG_PRESS) {
+    _backlight_latched = !_backlight_latched;
+    if (!_backlight_latched) _backlight_off = 0;
+  } else if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
     _display->forceFullRefresh();
   } else if (bev == BUTTON_EVENT_TRIPLE_CLICK) {
     _display->turnOff(true);
     _backlight_off = 0;
+    _backlight_latched = false;
   }
 #endif
 
   bool backlight_state;
-  if (_node_prefs->ui_backlight_delay == -1) {
+  if (_backlight_latched || _node_prefs->ui_backlight_delay == -1) {
     backlight_state = true;
   } else if (_node_prefs->ui_backlight_delay < -1) {
     backlight_state = false;
@@ -1190,6 +1201,7 @@ void UITask::loop() {
       }
 #endif
       if (millis() > _auto_off) {
+        _backlight_latched = false;
         if (_node_prefs->ui_auto_off_blank &&
               !(_node_prefs->ui_auto_off_keep_msgs 
                           && curr == msg_preview)) { 
