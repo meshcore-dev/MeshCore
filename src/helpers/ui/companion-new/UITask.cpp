@@ -1111,8 +1111,11 @@ void UITask::loop() {
 #endif
 #if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
 #if defined(BACKLIGHT_BTN)
+  if (_backlight_hold_off && !backlight_btn.isPressed()) {
+    _backlight_hold_off = false;
+  }
   if (millis() > next_backlight_btn_check) {
-    if (backlight_btn.isPressed()) {
+    if (backlight_btn.isPressed() && !_backlight_hold_off) {
       if (!_display->isOn()) {
         _display->turnOn(_node_prefs->ui_max_partial);
         _next_refresh = 0;
@@ -1125,7 +1128,12 @@ void UITask::loop() {
   int bev = backlight_btn.check();
   if (bev == BUTTON_EVENT_LONG_PRESS) {
     _backlight_latched = !_backlight_latched;
-    if (!_backlight_latched) _backlight_off = 0;
+    if (!_backlight_latched) {
+      _backlight_off = 0;
+      _backlight_hold_off = true;
+    }
+    showAlert(_backlight_latched ? "Backlight: always on" : "Backlight: auto", 1200);
+    _next_refresh = 0;
   } else if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
     _display->forceFullRefresh();
   } else if (bev == BUTTON_EVENT_TRIPLE_CLICK) {
@@ -1143,7 +1151,7 @@ void UITask::loop() {
   } else if (_node_prefs->ui_backlight_delay == 0) {
     backlight_state = false;
     #ifdef BACKLIGHT_BTN
-      backlight_state = backlight_btn.isPressed();
+      backlight_state = backlight_btn.isPressed() && !_backlight_hold_off;
     #endif
   } else {
     backlight_state = (millis() < _backlight_off);
