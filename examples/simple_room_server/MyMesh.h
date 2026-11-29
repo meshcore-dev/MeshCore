@@ -20,6 +20,7 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/ClientACL.h>
+#include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
 #include <RTClib.h>
@@ -98,6 +99,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   TransportKeyStore key_store;
   RegionMap region_map, temp_map;
   ClientACL acl;
+  ReplyEchoGuard _reply_echo;
   CommonCLI _cli;
   unsigned long dirty_contacts_expiry;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];

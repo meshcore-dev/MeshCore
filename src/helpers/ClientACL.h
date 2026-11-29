@@ -19,6 +19,7 @@ struct ClientInfo {
   uint8_t out_path[MAX_PATH_SIZE];
   uint8_t shared_secret[PUB_KEY_SIZE];
   uint32_t last_timestamp;   // by THEIR clock  (transient)
+  uint32_t last_req_timestamp;
   uint32_t last_activity;    // by OUR clock    (transient)
   union  {
     struct {
