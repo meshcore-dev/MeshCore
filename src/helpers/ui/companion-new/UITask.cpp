@@ -309,7 +309,6 @@ public:
   }
 
   int render(DisplayDriver& display) override {
-    int refresh_ms = 5000;
     display.setColor(UIColor::title_bkg);
     display.fillRect(0, 0, display.width(), 12);
     char tmp[80];
@@ -435,16 +434,6 @@ public:
             display.setTextSize(2);
             display.drawTextCentered(display.width() / 2, 43, tmp);
           }
-        }
-      }
-
-      if (display.isEink()) {
-        if (_node_prefs->ui_show_clock && rtc_valid) {
-          uint32_t secs_left = 60 - (raw_now % 60);
-          if (secs_left == 0) secs_left = 60;
-          refresh_ms = (int)(secs_left * 1000);
-        } else {
-          refresh_ms = 60000;
         }
       }
     } else if (_page == HomePage::RECENT) {
@@ -689,7 +678,7 @@ public:
       }
 #endif
     }
-    return refresh_ms;   // next render delay
+    return 5000;   // next render after 5000 ms
   }
 
   bool handleInput(char c) override {
