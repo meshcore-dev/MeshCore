@@ -44,7 +44,6 @@ static bool drawMarquee(DisplayDriver* display, int x, int y, int avail, const c
 }
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
-  _prevBtnState = HIGH;
   _auto_off = millis() + AUTO_OFF_MILLIS;
   _started_at = millis();
   _node_prefs = node_prefs;
