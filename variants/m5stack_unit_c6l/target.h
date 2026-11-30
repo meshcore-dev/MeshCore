@@ -15,7 +15,6 @@
 
 #if defined(P_LORA_SCLK)
   extern SPIClass spi;
-  extern bool spi_initialized;
 #endif
 
 extern UnitC6LBoard board;
