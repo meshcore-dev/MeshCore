@@ -26,6 +26,20 @@
 #define PI4IO_REG_INT_MASK 0x11
 #define PI4IO_REG_IRQ_STA 0x13
 
+// PI4IO pins used by the Unit C6L.
+#define PI4IO_PIN_BTN 0      // BOOT button, active low
+#define PI4IO_PIN_SPARE 1    // second expander input, unused
+#define PI4IO_PIN_LNA_EN 5   // external LNA enable
+#define PI4IO_PIN_ANT_SW 6   // RF antenna switch
+#define PI4IO_PIN_NRST 7     // SX1262 reset
+
+#define PI4IO_PIN_MASK(pin) (1u << (pin))
+#define PI4IO_OUTPUT_PINS (PI4IO_PIN_MASK(PI4IO_PIN_LNA_EN) | PI4IO_PIN_MASK(PI4IO_PIN_ANT_SW) | PI4IO_PIN_MASK(PI4IO_PIN_NRST))
+#define PI4IO_INPUT_PINS (PI4IO_PIN_MASK(PI4IO_PIN_BTN) | PI4IO_PIN_MASK(PI4IO_PIN_SPARE))
+#define PI4IO_USED_PINS (PI4IO_OUTPUT_PINS | PI4IO_INPUT_PINS)
+#define PI4IO_UNUSED_PINS ((~PI4IO_USED_PINS) & 0xFF)
+#define PI4IO_UNMASKED_PINS ((~PI4IO_INPUT_PINS) & 0xFF)
+
 class UnitC6LBoard : public ESP32Board {
 private:
   bool i2c_write_byte(uint8_t addr, uint8_t reg, uint8_t value) {
@@ -103,32 +117,31 @@ private:
     i2c_read_byte(PI4IO_ADDR, PI4IO_REG_CHIP_RESET, &in_data);
     delay(10);
 
-    // Set P5, P6, P7 as outputs (0: input, 1: output)
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IO_DIR, 0b11100000);
+    // Drive P5/P6/P7 as outputs; the expander boots with every pin as input.
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IO_DIR, PI4IO_OUTPUT_PINS);
     delay(10);
 
-    // Disable High-Impedance for used pins
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_H_IM, 0b00011100);
+    // Keep the unused pins in high-impedance mode, drive only the RF pins.
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_H_IM, PI4IO_UNUSED_PINS);
     delay(10);
 
-    // Pull up/down select (0: down, 1: up)
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_SEL, 0b11100011);
+    // Pull-ups (1: up) on the pins we actually use.
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_SEL, PI4IO_USED_PINS);
     delay(10);
 
-    // Pull up/down enable (0: disable, 1: enable)
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_EN, 0b11100011);
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_EN, PI4IO_USED_PINS);
     delay(10);
 
-    // Default input state for P0, P1 (buttons)
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IN_DEF_STA, 0b00000011);
+    // Default input state for the button pins (P0, P1) is high.
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IN_DEF_STA, PI4IO_INPUT_PINS);
     delay(10);
 
-    // Enable interrupts for P0, P1 (0: enable, 1: disable)
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_INT_MASK, 0b11111100);
+    // Interrupts only for the button pins (0: enable, 1: disable).
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_INT_MASK, PI4IO_UNMASKED_PINS);
     delay(10);
 
-    // Set P7 (Reset) high, P5 and P6 will be set after
-    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, 0b10000000);
+    // Release the SX1262 reset first; the RF switch and LNA are enabled below.
+    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, PI4IO_PIN_MASK(PI4IO_PIN_NRST));
     delay(10);
 
     // Clear IRQ status
@@ -136,8 +149,8 @@ private:
 
     // Enable RF switch (P6 high) and LNA (P5 high)
     i2c_read_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, &in_data);
-    in_data |= (1 << 6);  // P6 = RF Switch = HIGH
-    in_data |= (1 << 5);  // P5 = LNA Enable = HIGH
+    in_data |= PI4IO_PIN_MASK(PI4IO_PIN_ANT_SW);
+    in_data |= PI4IO_PIN_MASK(PI4IO_PIN_LNA_EN);
     i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, in_data);
   }
 
@@ -167,7 +180,7 @@ public:
     if (!i2c_read_byte(PI4IO_ADDR, PI4IO_REG_IN_STA, &in_data)) {
       return false;  // I2C error, assume not pressed
     }
-    return !(in_data & 0x01);  // P0 is active low
+    return !(in_data & PI4IO_PIN_MASK(PI4IO_PIN_BTN));  // active low
   }
 
 #ifdef PIN_BUZZER
