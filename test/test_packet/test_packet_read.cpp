@@ -107,3 +107,8 @@ TEST(PacketReadFrom, TruncatedTransportCodes_DoesNotReadPastLen) {
   EXPECT_EQ(0, p.transport_codes[0]);
   EXPECT_EQ(0, p.transport_codes[1]);
 }
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
