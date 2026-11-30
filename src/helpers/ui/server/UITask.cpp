@@ -2,6 +2,7 @@
 #include "target.h"
 #include <Arduino.h>
 #include <helpers/CommonCLI.h>
+#include <helpers/ui/Marquee.h>
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -31,30 +32,15 @@ static const uint8_t meshcore_logo [] PROGMEM = {
 
 // Narrow displays (e.g. the 64x48 OLED of the M5Stack Unit C6L) cannot show the
 // 128 px logo and do not fit the usual 21-character status lines: scroll the
-// lines that overflow and drop the logo when there is no room for it.
-
-#define MARQUEE_HOLD_MILLIS 1200
-#define MARQUEE_STEP_MILLIS 80
-#define MARQUEE_GAP_PX      16
+// lines that overflow and drop the logo when there is no room for it. The
+// scroll arithmetic itself lives in helpers/ui/Marquee.h, where the native
+// unit tests can reach it.
 
 static bool drawMarquee(DisplayDriver* display, int x, int y, int avail, const char* text, unsigned long now) {
-  int tw = display->getTextWidth(text);
-  if (tw <= avail) {
-    display->setCursor(x, y);
-    display->print(text);
-    return false;
-  }
-  const int max_off = tw - avail + MARQUEE_GAP_PX;
-  const unsigned long cycle = 2UL * MARQUEE_HOLD_MILLIS + (unsigned long)max_off * MARQUEE_STEP_MILLIS;
-  unsigned long t = now % cycle;
-  int off = 0;
-  if (t >= MARQUEE_HOLD_MILLIS) {
-    unsigned long k = (t - MARQUEE_HOLD_MILLIS) / MARQUEE_STEP_MILLIS;
-    off = (k > (unsigned long)max_off) ? max_off : (int)k;
-  }
-  display->setCursor(x - off, y);
+  const int tw = display->getTextWidth(text);
+  display->setCursor(x - ui::marqueeOffset(tw, avail, now), y);
   display->print(text);
-  return true;
+  return ui::marqueeNeeded(tw, avail);
 }
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
@@ -160,7 +146,7 @@ long UITask::renderCurrScreen() {
     sprintf(tmp, "BW: %03.2f CR: %d", _node_prefs->bw, _node_prefs->cr);
     scrolling |= drawMarquee(_display, 0, y_bw, w, tmp, now);
   }
-  return scrolling ? MARQUEE_STEP_MILLIS : 1000;
+  return scrolling ? ui::MARQUEE_STEP_MILLIS : 1000;
 }
 
 void UITask::loop() {
