@@ -463,6 +463,14 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
 
       uint8_t temp[166];
       bool send_ack;
+
+      // Commands such as `setperm ... 0` can compact the ACL array, invalidating `client`.
+      // Preserve everything needed to route the reply before dispatching the command.
+      mesh::Identity requester_id = client->id;
+      uint8_t requester_out_path_len = client->out_path_len;
+      uint8_t requester_out_path[MAX_PATH_SIZE];
+      memcpy(requester_out_path, client->out_path, MAX_PATH_SIZE);
+
       if (flags == TXT_TYPE_CLI_DATA || flags == TXT_TYPE_CLI_COMMAND) {
         if (client->isAdmin()) {
           if (is_retry) {
@@ -523,12 +531,12 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         // mesh::Utils::sha256((uint8_t *)&expected_ack_crc, 4, temp, 5 + text_len, self_id.pub_key,
         // PUB_KEY_SIZE);
 
-        auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
+        auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, requester_id, secret, temp, 5 + text_len);
         if (reply) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
+          if (requester_out_path_len == OUT_PATH_UNKNOWN) {
             sendFloodReply(reply, delay_millis + SERVER_RESPONSE_DELAY, packet->getPathHashSize());
           } else {
-            sendDirect(reply, client->out_path, client->out_path_len, delay_millis + SERVER_RESPONSE_DELAY);
+            sendDirect(reply, requester_out_path, requester_out_path_len, delay_millis + SERVER_RESPONSE_DELAY);
           }
         }
       }
