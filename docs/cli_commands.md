@@ -6,6 +6,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 - [Operational](#operational)
 - [Neighbors](#neighbors-repeater-only)
+- [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
 - [Information](#info)
@@ -126,6 +127,19 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Usage:** 
 - `discover.neighbors`
+
+---
+
+## Posts (Room Server Only)
+
+### Post a message as the room server
+**Usage:**
+- `room.post <message>`
+
+**Parameters:**
+- `message`: The text of the post
+
+**Note:** The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.
 
 ---
 
