@@ -6,6 +6,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 - [Operational](#operational)
 - [Neighbors](#neighbors-repeater-only)
+- [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
 - [Information](#info)
@@ -129,6 +130,19 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+## Posts (Room Server Only)
+
+### Post a message as the room server
+**Usage:**
+- `room.post <message>`
+
+**Parameters:**
+- `message`: The text of the post
+
+**Note:** The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.
+
+---
+
 ## Statistics
 
 ### Clear Stats
@@ -141,6 +155,18 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `stats-core`
 
 **Serial Only:** Yes
+
+**Note:** Output format: `{"battery_mv":<mV>,"uptime_secs":<secs>,"errors":<flags>,"queue_len":<count>}`
+
+**Note:** `errors` is a bitmask shown as "Debug flags" in the app's repeater status.
+
+| Value | Flag | Meaning |
+|-------|------|---------|
+| 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
+| 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
+| 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+
+Flags stay set until the node reboots or `clear stats` is run.
 
 ---
 
@@ -215,6 +241,10 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Note:** Requires reboot to apply
 
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
+
 ---
 
 #### View or change this node's transmit power
@@ -229,7 +259,9 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Default:** Varies by board
 
-**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output. Refer to the node's manual for the correct setting to use. **Setting a value too high may violate the laws in your country.**
+**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output.
+Refer to the node's manual for the correct setting to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -243,6 +275,10 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `sf`: Spreading factor (5-12)
 - `cr`: Coding rate (5-8)
 - `timeout_mins`: Duration in minutes (must be > 0)
+
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
 
 **Note:** This is not saved to preferences and will clear on reboot
 
@@ -574,6 +610,9 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `set dutycycle 1` — 1% duty cycle (strictest EU requirement)
 
 > **Note:** Added in firmware v1.15.0
+
+**Notes:** Refer to the node's manual for the correct settings to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -1026,7 +1065,21 @@ region save
 **Parameters:**
 - `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
 
-**Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period.
+**Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period. Without a fix it stops after 5 minutes (`GPS_PERIODIC_ACQUISITION_TIMEOUT_MS`), or, until the first fix since boot, after the first fix timeout (see `gps firstfix`).
+
+---
+
+#### View or change the first fix timeout
+**Usage:**
+- `gps firstfix`
+- `gps firstfix <value>`
+
+**Parameters:**
+- `value`: `0` for no limit, or a duration up to `1d`. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
+
+**Default:** `1h` (`GPS_FIRST_FIX_TIMEOUT_MS`)
+
+**Note:** In periodic mode, limits an acquisition until the first valid fix since boot. A cold start can take much longer than the usual 5 minutes with a weak sky view; after the limit the GPS sleeps for the period and tries again. Saved with the other GPS settings.
 
 ---
 

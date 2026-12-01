@@ -1,8 +1,8 @@
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
-#include "../MyMesh.h"
 #include "target.h"
 #include <time.h>
+#include <RTClib.h>
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
 #endif
@@ -31,24 +31,30 @@
   #define PRESS_LABEL "long press"
 #endif
 
+// Copied from simple_repeater
+#define CTL_TYPE_NODE_DISCOVER_REQ      0x80
+#define CTL_TYPE_NODE_DISCOVER_RESP     0x90
+
 #include "icons.h"
 
 class SplashScreen : public UIScreen {
   UITask* _task;
   unsigned long dismiss_after;
   char _version_info[12];
+  const char* _build_date;
 
 public:
-  SplashScreen(UITask* task) : _task(task) {
+  SplashScreen(UITask* task, const char* ver, const char* build_date) : _task(task) {
     // strip off dash and commit hash by changing dash to null terminator
     // e.g: v1.2.3-abcdef -> v1.2.3
-    const char *ver = FIRMWARE_VERSION;
     const char *dash = strchr(ver, '-');
 
     int len = dash ? dash - ver : strlen(ver);
     if (len >= sizeof(_version_info)) len = sizeof(_version_info) - 1;
     memcpy(_version_info, ver, len);
     _version_info[len] = 0;
+
+    _build_date = build_date;
 
     dismiss_after = millis() + BOOT_SCREEN_MILLIS;
   }
@@ -74,7 +80,7 @@ public:
 
     display.setColor(UIColor::secondary_txt);
     display.setTextSize(1);
-    display.drawTextCentered(display.width()/2, 48, FIRMWARE_BUILD_DATE);
+    display.drawTextCentered(display.width()/2, 48, _build_date);
 
     return 1000;
   }
@@ -110,6 +116,11 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 }
 #endif
 
+struct AdvertPath {
+  char    name[32];
+  uint32_t recv_timestamp;
+};
+
 class HomeScreen : public UIScreen {
   enum HomePage {
     FIRST,
@@ -140,6 +151,7 @@ class HomeScreen : public UIScreen {
   NodePrefs* _node_prefs;
   uint8_t _page;
   bool _shutdown_init;
+  int recent_next_idx;
   AdvertPath recent[UI_RECENT_LIST_SIZE];
 #if UI_DISCOVER_SCREEN
   DiscoveredNode discovered[DISCOVERED_NODES_TABLE_SIZE]; // not circular, latest discovered nodes are not kept
@@ -199,6 +211,18 @@ class HomeScreen : public UIScreen {
       display.drawXbm(iconX - (charging ? 18 : 9), iconY + 1, muted_icon, 8, 8);
     }
 #endif
+
+#if UI_HAS_JOYSTICK
+    // show lock icon left of the other icons when buttons are locked
+    if (_task->isLocked()) {
+      int x = iconX - (charging ? 18 : 9);
+  #ifdef PIN_BUZZER
+      if (_task->isBuzzerQuiet()) x -= 9;
+  #endif
+      display.setColor(UIColor::title_txt);
+      display.drawXbm(x, iconY + 1, lock_icon, 8, 8);
+    }
+#endif
   }
 
   CayenneLPP sensors_lpp;
@@ -230,19 +254,31 @@ class HomeScreen : public UIScreen {
 public:
   HomeScreen(UITask* task, mesh::RTCClock* rtc, SensorManager* sensors, NodePrefs* node_prefs)
      : _task(task), _rtc(rtc), _sensors(sensors), _node_prefs(node_prefs), _page(0),
-       _shutdown_init(false), sensors_lpp(200) {  }
+       _shutdown_init(false), sensors_lpp(200)
+  {
+    memset(recent, 0, sizeof(recent));
+    recent_next_idx = 0;
+  }
+
+  void addToRecents(ContactInfo &contact) {
+    auto p = &recent[recent_next_idx];
+    recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
+
+    StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
+    p->recv_timestamp = _rtc->getCurrentTime();
+  }
 
 #if UI_DISCOVER_SCREEN
   bool sendDiscoverRequest() {
     uint8_t cmd_bytes[6];
     cmd_bytes[0] = CTL_TYPE_NODE_DISCOVER_REQ | 1; // DISCOVER_REQ | prefix only
     cmd_bytes[1] = 0xFF;     // Repeaters
-    the_mesh.getRNG()->random((uint8_t *) &disc_node_req_tag, 4);  // generate random tag
+    _task->getMesh()->getRNG()->random((uint8_t *) &disc_node_req_tag, 4);  // generate random tag
     memcpy(&cmd_bytes[2], &disc_node_req_tag, 4);
     disc_nodes_count = 0;
-    mesh::Packet* req = the_mesh.createControlData(cmd_bytes, sizeof(cmd_bytes));
+    mesh::Packet* req = _task->getMesh()->createControlData(cmd_bytes, sizeof(cmd_bytes));
     if (req) {
-      the_mesh.sendZeroHop(req);
+      _task->getMesh()->sendZeroHop(req);
       discovery_req_time = millis();
       return true;
     }
@@ -256,7 +292,7 @@ public:
       d->type = packet->payload[0] & 0xF;
       d->snr_out = ((int8_t)packet->payload[1]) / 4.0;
       d->snr_in = radio_driver.getLastSNR();
-      ContactInfo* c = the_mesh.lookupContactByPubKey(&packet->payload[6], 8);
+      ContactInfo* c = _task->getMesh()->lookupContactByPubKey(&packet->payload[6], 8);
       if (c != NULL) {
         strncpy(d->name, c->name, 32);
       } else {
@@ -340,9 +376,9 @@ public:
           display.drawTextCentered(display.width() / 2, 110, "< Connected >");
         else
           display.drawTextCentered(display.width() / 2, 43, "< Connected >");
-      } else if (the_mesh.getBLEPin() != 0) { // BT pin
+      } else if (_task->getBLEPin() != 0) { // BT pin
         display.setColor(UIColor::warning_txt);
-        sprintf(tmp, "Pin:%d", the_mesh.getBLEPin());
+        sprintf(tmp, "Pin:%d", _task->getBLEPin());
         if (_node_prefs->ui_show_clock) {
           display.setTextSize(1);
           display.drawTextCentered(display.width() / 2, 110, tmp);
@@ -352,11 +388,10 @@ public:
         }
       }
     } else if (_page == HomePage::RECENT) {
-      the_mesh.getRecentlyHeard(recent, UI_RECENT_LIST_SIZE);
       display.setColor(UIColor::primary_txt);
       int y = 20;
-      for (int i = 0; i < UI_RECENT_LIST_SIZE; i++, y += 11) {
-        auto a = &recent[i];
+      for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, k = (k + 1) % UI_RECENT_LIST_SIZE) {
+        auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
         int secs = _rtc->getCurrentTime() - a->recv_timestamp;
         if (secs < 60) {
@@ -375,6 +410,10 @@ public:
         display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
         display.setCursor(display.width() - timestamp_width - 1, y);
         display.print(tmp);
+        y += 11;
+      }
+      if (y == 20) {
+        display.drawTextCentered(display.width() / 2, 32, "No recent adverts");
       }
     } else if (_page == HomePage::RADIO) {
       display.setColor(UIColor::primary_txt);
@@ -419,12 +458,14 @@ public:
       bool hw_gps_state = nmea != NULL && nmea->isHardwareEnabled();
       uint32_t period = nmea != NULL ? nmea->getGpsPeriod() : 0;
       char fix_buf[12] = "";
+      bool hasFix = false;
       if (nmea != NULL) {
         uint32_t fix_age = nmea->getLastFixAge();
         if (fix_age == UINT32_MAX) {
           strcpy(fix_buf, "no fix");
         } else {
           formatFixAge(fix_buf, sizeof(fix_buf), fix_age);
+          hasFix = true;
         }
       }
       if (nmea != NULL && nmea->hasHardwareEnableState() && gps_state != hw_gps_state) {
@@ -453,6 +494,7 @@ public:
         display.setColor(UIColor::primary_txt);
         sprintf(buf, "%d", nmea->satellitesCount());
         display.drawTextRightAlign(display.width()-1, y, buf);
+        if (!hasFix) return 5000;
         y = y + 12;
         display.setColor(UIColor::secondary_txt);
         display.drawTextLeftAlign(0, y, "pos");
@@ -473,6 +515,11 @@ public:
     } else if (_page == HomePage::SENSORS) {
       int y = 18;
       refresh_sensors();
+      if (sensors_nb == 0) {
+        display.setColor(UIColor::primary_txt);
+        display.drawTextCentered(display.width() / 2, 32, "No sensor readings");
+        return 5000;
+      }
       char buf[30];
       char name[30];
       LPPReader r(sensors_lpp.getBuffer(), sensors_lpp.getSize());
@@ -623,7 +670,15 @@ public:
 #endif
     if (c == KEY_ENTER && _page == HomePage::ADVERT) {
       _task->notify(UIEventType::ack);
-      if (the_mesh.advert()) {
+
+      mesh::Packet* pkt;
+      if (_node_prefs->advert_loc_policy == ADVERT_LOC_NONE) {
+        pkt = _task->getMesh()->createSelfAdvert(_node_prefs->node_name);
+      } else {
+        pkt = _task->getMesh()->createSelfAdvert(_node_prefs->node_name, sensors.node_lat, sensors.node_lon);
+      }
+      if (pkt) {
+        _task->getMesh()->sendZeroHop(pkt);
         _task->showAlert("Advert sent!", 1000);
       } else {
         _task->showAlert("Advert failed..", 1000);
@@ -686,16 +741,16 @@ class MsgPreviewScreen : public UIScreen {
 public:
   MsgPreviewScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { num_unread = 0; }
 
-  void addPreview(uint8_t path_len, const char* from_name, const char* msg) {
+  void addPreview(uint8_t path_count, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
 
     auto p = &unread[head];
     p->timestamp = _rtc->getCurrentTime();
-    if (path_len == 0xFF) {
-      sprintf(p->origin, "(D) %s:", from_name);
+    if (path_count == 0xFF) {
+      snprintf(p->origin, sizeof(p->origin), "(D) %s:", from_name);
     } else {
-      sprintf(p->origin, "(%d) %s:", (uint32_t) path_len, from_name);
+      snprintf(p->origin, sizeof(p->origin), "(%d) %s:", (uint32_t) path_count, from_name);
     }
     StrHelper::strncpy(p->msg, msg, sizeof(p->msg));
   }
@@ -756,9 +811,14 @@ public:
   }
 };
 
-void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs) {
+void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs, MultiSerialInterface* serial,
+                   BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date)
+{
   _display = display;
   _sensors = sensors;
+  _interfaceManager = serial;
+  the_mesh = mesh;
+  _ble_pin = ble_pin;
 
 #if defined(PIN_USER_BTN)
   user_btn.begin();
@@ -791,7 +851,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   ui_started_at = millis();
   _alert_expiry = 0;
 
-  splash = new SplashScreen(this);
+  splash = new SplashScreen(this, ver, build_date);
   home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
   msg_preview = new MsgPreviewScreen(this, &rtc_clock);
   setCurrScreen(splash);
@@ -835,8 +895,8 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   // we only want to show text messages on display, not cli data
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
 
-  uint8_t path_len = pkt->isRouteFlood() ? pkt->path_len : 0xFF;
-  ((MsgPreviewScreen *) msg_preview)->addPreview(path_len, from.name, text);
+  uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
+  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -858,8 +918,8 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 }
 
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
-  uint8_t path_len = pkt->isRouteFlood() ? pkt->path_len : 0xFF;
-  ((MsgPreviewScreen *) msg_preview)->addPreview(path_len, channel_details.name, text);
+  uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
+  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, channel_details.name, text);
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -888,6 +948,8 @@ void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
   if (!hasConnection()) {
     notify(UIEventType::newContactMessage);
   }
+
+  ((HomeScreen *) home)->addToRecents(contact);
 }
 
 void UITask::onControlDataRecv(const mesh::Packet* packet) {
@@ -965,25 +1027,39 @@ void UITask::loop() {
   char c = 0;
 #if UI_HAS_JOYSTICK
   int ev = user_btn.check();
+  if (_locked) ev = handleLocked(ev, KEY_ENTER);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_ENTER);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_ENTER);  // REVISIT: could be mapped to different key code
   }
   ev = joystick_left.check();
+  if (_locked) ev = handleLocked(ev, KEY_LEFT);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_LEFT);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_LEFT);
   }
   ev = joystick_right.check();
+  if (_locked) ev = handleLocked(ev, KEY_RIGHT);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_RIGHT);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_RIGHT);
   }
   ev = back_btn.check();
-  if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
+  if (_locked && ev != BUTTON_EVENT_NONE
+      && ev != BUTTON_EVENT_TRIPLE_CLICK) {   // buzzer toggle still works while locked
+    checkDisplayOn(0);
+    if (ev == BUTTON_EVENT_DOUBLE_CLICK) {   // unlock needs a joystick press within 3 sec
+      _unlock_until = millis() + 3000;
+      showAlert("Now press joystick", 3000);
+    } else {
+      showAlert("Locked: Menu x2", 1200);
+    }
+  } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
+    lockButtons(true);
+  } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
     c = handleTripleClick(KEY_SELECT);
   }
 #elif defined(PIN_USER_BTN)
@@ -1178,7 +1254,7 @@ char UITask::checkDisplayOn(char c) {
 
 char UITask::handleLongPress(char c) {
   if (millis() - ui_started_at < 8000) {   // long press in first 8 seconds since startup -> CLI/rescue
-    the_mesh.enterCLIRescue();
+    the_mesh->enterCLIRescue();
     c = 0;   // consume event
   }
   return c;
@@ -1197,6 +1273,31 @@ char UITask::handleTripleClick(char c) {
   c = 0;
   return c;
 }
+
+#if UI_HAS_JOYSTICK
+// buttons locked: ignore the joystick, except a press just after Menu double-click (unlock)
+int UITask::handleLocked(int ev, char key) {
+  if (ev == BUTTON_EVENT_NONE) return ev;
+  if (ev == BUTTON_EVENT_LONG_PRESS && millis() - ui_started_at < 8000) return ev;  // keep CLI/rescue
+
+  if (_display != NULL && _display->isOn()) {   // if screen is off, leave it off
+    if (key == KEY_ENTER && ev == BUTTON_EVENT_CLICK && millis() < _unlock_until) {
+      lockButtons(false);
+    } else {
+      checkDisplayOn(0);
+      showAlert("Locked: Menu x2", 1200);
+    }
+  }
+  return BUTTON_EVENT_NONE;
+}
+
+void UITask::lockButtons(bool lock) {
+  _locked = lock;
+  _unlock_until = 0;
+  checkDisplayOn(0);
+  showAlert(lock ? "Keys locked" : "Unlocked", 800);
+}
+#endif
 
 bool UITask::getGPSState() {
   if (_sensors != NULL) {
@@ -1223,7 +1324,7 @@ void UITask::toggleGPS() {
           _node_prefs->getGpsPrefs()->setGpsEnabled(*_sensors, true);
           notify(UIEventType::ack);
         }
-        the_mesh.savePrefs();
+        the_mesh->savePrefs();
         showAlert(_node_prefs->getGpsPrefs()->isGpsEnabled() ? "GPS: Enabled" : "GPS: Disabled", 800);
         _next_refresh = 0;
         break;
@@ -1251,7 +1352,7 @@ void UITask::toggleBuzzer() {
       buzzer.quiet(true);
     }
     _node_prefs->buzzer_quiet = buzzer.isQuiet();
-    the_mesh.savePrefs();
+    the_mesh->savePrefs();
     showAlert(buzzer.isQuiet() ? "Buzzer: OFF" : "Buzzer: ON", 800);
     _next_refresh = 0;  // trigger refresh
   #endif
