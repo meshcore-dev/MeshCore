@@ -49,8 +49,13 @@ def extract_production():
     source = (ROOT / "variants/inhero_mr2/BoardConfigContainer.cpp").read_text(encoding="utf-8")
     declarations = [
         match_one(r"enum BatteryType\s*:\s*uint8_t\s*\{[^}]*\};", header),
+        match_one(r"typedef struct\s*\{[^}]*\}\s*BatteryMapping;", header),
         match_one(r"// Battery type properties\s*(typedef struct\s*\{.*?\}\s*BatteryProperties;)", header),
         match_one(r"static inline constexpr BatteryProperties battery_properties\[\]\s*=\s*\{.*?\n\s*\};", header),
+        match_one(r"static inline constexpr BatteryMapping bat_map\[\]\s*=\s*\{.*?\};", header),
+        match_one(r"static constexpr BatteryType DEFAULT_BATTERY_TYPE\s*=\s*[^;]+;", header),
+        match_one(r"static constexpr const char\* PREFS_NAMESPACE\s*=\s*[^;]+;", header),
+        match_one(r"static constexpr const char\* BATTKEY\s*=\s*[^;]+;", header),
         match_one(r"static constexpr float BQ_MIN_SYSTEM_V\s*=\s*[^;]+;", header),
         match_one(r"static constexpr float IINDPM_MAX_A\s*=\s*[^;]+;", header),
     ]
@@ -58,6 +63,11 @@ def extract_production():
         "bool BoardConfigContainer::configureBaseBQ()",
         "bool BoardConfigContainer::configureChemistry(BatteryType type)",
         "const BoardConfigContainer::BatteryProperties* BoardConfigContainer::getBatteryProperties(BatteryType type)",
+        "BoardConfigContainer::BatteryType BoardConfigContainer::getBatteryTypeFromCommandString(const char* cmdStr)",
+        "const char* BoardConfigContainer::getBatteryTypeCommandString(BatteryType type)",
+        "const char* BoardConfigContainer::getAvailableBatOptions()",
+        "bool BoardConfigContainer::loadBatType(BatteryType& type) const",
+        "BoardConfigContainer::BatteryType BoardConfigContainer::getBatteryType() const",
     )]
     return "\n".join(declarations), "\n\n".join(functions)
 
@@ -77,7 +87,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default=shutil.which("g++"))
     parser.add_argument("--check-mutations", action="store_true",
-                        help="Also prove tests reject three original/regression failure modes")
+                        help="Also prove tests reject charger and profile-loading regressions")
     args = parser.parse_args()
     if not args.cxx:
         parser.error("g++ not found; supply --cxx /path/to/g++")
@@ -97,6 +107,8 @@ def main():
                                    "const uint16_t chargeCurrent_mA")),
                 ("missing-final-MPPT-enable", declarations,
                  functions.replace("bq.setMPPTenable(getMPPTEnabled());", "")),
+                ("truncated-profile-name", declarations,
+                 functions.replace("char buffer[10];", "char buffer[9];")),
             )
             for name, mutant_declarations, mutant_functions in mutations:
                 if (mutant_declarations, mutant_functions) == (declarations, functions):

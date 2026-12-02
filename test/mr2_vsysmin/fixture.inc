@@ -4,6 +4,7 @@
 // real MPPT tracking, ADC measurements, temperature or electrical transients.
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,20 @@ enum { OUTPUT, LOW, HIGH };
 static int ce_level = LOW;
 static void pinMode(int, int) {}
 static void digitalWrite(int, int level) { ce_level = level; }
+
+// Models the preference API's bounded string read, including the terminating NUL.
+// Storage is shared across instances so a newly constructed board can restore it.
+struct SimplePreferences {
+  static inline std::string stored_type;
+  void begin(const char*) {}
+  void putString(const char*, const char* value) { stored_type = value; }
+  size_t getString(const char*, char* buffer, size_t max_len, const char*) {
+    stored_type.copy(buffer, max_len - 1);
+    const size_t count = stored_type.size() < max_len ? stored_type.size() : max_len - 1;
+    buffer[count] = '\0';
+    return count;
+  }
+};
 
 struct FakeBQ {
   struct Event {
@@ -101,6 +116,11 @@ class BoardConfigContainer {
   bool configureBaseBQ();
   bool configureChemistry(BatteryType type);
   static const BatteryProperties* getBatteryProperties(BatteryType type);
+  static BatteryType getBatteryTypeFromCommandString(const char* command);
+  static const char* getBatteryTypeCommandString(BatteryType type);
+  static const char* getAvailableBatOptions();
+  bool loadBatType(BatteryType& type) const;
+  BatteryType getBatteryType() const;
   bool getMPPTEnabled() const { return mppt_wish; }
   uint16_t getMaxChargeCurrent_mA() const { return imax_mA; }
   void applyJeitaIgnore(const BatteryProperties*) { bq.record("JEITA", bq.ichg); }
@@ -165,6 +185,47 @@ int main() {
       BoardConfigContainer board;
       configure(board, BoardConfigContainer::NAION_1S);
       check_final(board, 1, 3.9, 0.2);
+    });
+    test("Na-ion lowT configures 1S at 3.65 V and switching back restores 3.90 V", [] {
+      BoardConfigContainer board;
+      configure(board, BoardConfigContainer::NAION_1S_LOW_T);
+      check_final(board, 1, 3.65, 0.2);
+      configure(board, BoardConfigContainer::NAION_1S);
+      check_final(board, 1, 3.9, 0.2);
+      const auto* normal = board.getBatteryProperties(BoardConfigContainer::NAION_1S);
+      const auto* low_t = board.getBatteryProperties(BoardConfigContainer::NAION_1S_LOW_T);
+      require(normal && low_t, "both Na-ion profiles must exist");
+      require(normal->nominal_voltage == low_t->nominal_voltage &&
+              normal->lowv_sleep_mv == low_t->lowv_sleep_mv &&
+              normal->lowv_wake_mv == low_t->lowv_wake_mv &&
+              normal->charge_enable == low_t->charge_enable &&
+              normal->needs_jeita == low_t->needs_jeita &&
+              normal->temp_derating_k == low_t->temp_derating_k &&
+              normal->temp_derating_min == low_t->temp_derating_min &&
+              normal->temp_ref_c == low_t->temp_ref_c,
+              "Na-ion profiles must differ only in charge voltage");
+    });
+    test("profile command names survive persistence and appear in available options", [] {
+      using Board = BoardConfigContainer;
+      const Board::BatteryMapping expected[] = {
+        {"lto2s", Board::LTO_2S}, {"lifepo1s", Board::LIFEPO4_1S},
+        {"liion1s", Board::LIION_1S}, {"naion1s", Board::NAION_1S},
+        {"naion1slt", Board::NAION_1S_LOW_T}, {"none", Board::BAT_UNKNOWN}
+      };
+      const std::string options = std::string("|") + Board::getAvailableBatOptions() + "|";
+      for (const auto& entry : expected) {
+        const auto type = Board::getBatteryTypeFromCommandString(entry.command_string);
+        require(type == entry.type, "command name must select the expected profile");
+        const char* saved = Board::getBatteryTypeCommandString(type);
+        require(std::strcmp(saved, entry.command_string) == 0, "profile name must round-trip exactly");
+        SimplePreferences prefs;
+        prefs.begin(Board::PREFS_NAMESPACE);
+        prefs.putString(Board::BATTKEY, saved);
+        Board restored;
+        require(restored.getBatteryType() == type, "stored profile must survive a fresh board instance");
+        require(options.find(std::string("|") + saved + "|") != std::string::npos,
+                "CLI options must include the complete profile name");
+      }
     });
     test("LTO 2S at 4.90 V restores 2.50 V / 5.40 V / configured 1.50 A", [] {
       BoardConfigContainer board;

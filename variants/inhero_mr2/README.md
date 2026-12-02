@@ -9,6 +9,11 @@ Supports Li-ion, LiFePO4, LTO and Na-ion battery profiles, solar-input recovery
 and RTC wakeup after low-voltage sleep. An optional installation altitude
 (`set board.altitude <metres>`) enables QNH pressure telemetry from the BME280.
 
+The manually selected `naion1slt` profile (`set board.bat naion1slt`) uses a
+3.65 V charge limit instead of `naion1s`'s 3.90 V; all other profile parameters
+are identical. It is intended for frost charging of Na-ion cells rated for
+that use. It does not switch automatically with temperature.
+
 The charger uses a 2.50 V minimum system voltage and reapplies the MPPT preference
 after restoring the battery profile. `get board.mpptdiag` reports the requested
 and actual MPPT state, voltage/current settings and minimum-system status.
@@ -17,9 +22,10 @@ Power-management optimizations combine averaged voltage monitoring, checked
 RTC wake scheduling and a one-hour recovery interval. RTC configuration is
 persisted for the MR2 supply arrangement without a separate backup battery.
 
-Changing the battery chemistry resets charging settings to 200 mA, MPPT off,
-frost charging off, no user-set capacity and no user JEITA override. Reapplying
-the same chemistry preserves settings. Enabling `board.jeitaignore` for a
+Changing battery profiles, including between `naion1s` and `naion1slt`, resets
+charging settings to 200 mA, MPPT off, frost charging off, no user-set capacity
+and no user JEITA override. Reapplying the same profile preserves settings
+and SOC. Enabling `board.jeitaignore` for a
 JEITA-controlled chemistry requires an explicit `board.batcap` and charge
 current strictly below 0.05C; rejected requests are not saved for later.
 

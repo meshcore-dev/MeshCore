@@ -83,7 +83,9 @@ typedef struct {
 class BoardConfigContainer {
 
 public:
-  enum BatteryType : uint8_t { BAT_UNKNOWN = 0, LTO_2S = 1, LIFEPO4_1S = 2, LIION_1S = 3, NAION_1S = 4 };
+  enum BatteryType : uint8_t {
+    BAT_UNKNOWN = 0, LTO_2S = 1, LIFEPO4_1S = 2, LIION_1S = 3, NAION_1S = 4, NAION_1S_LOW_T = 5
+  };
   typedef struct {
     const char* command_string;
     BatteryType type;
@@ -120,13 +122,15 @@ public:
     { LTO_2S,       5.4f, 4.6f, 3900,  4100,   true,  false,  0.002f, 0.88f, 25.0f },
     { LIFEPO4_1S,   3.5f, 3.2f, 2700,  2900,   true,  true,   0.006f, 0.70f, 25.0f },
     { LIION_1S,     4.1f, 3.7f, 3100,  3300,   true,  true,   0.005f, 0.75f, 25.0f },
-    { NAION_1S,     3.9f, 3.1f, 2500,  2700,   true,  false,  0.003f, 0.85f, 25.0f }
+    { NAION_1S,     3.9f, 3.1f, 2500,  2700,   true,  false,  0.003f, 0.85f, 25.0f },
+    { NAION_1S_LOW_T, 3.65f, 3.1f, 2500, 2700, true,  false,  0.003f, 0.85f, 25.0f }
   };
 
   static inline constexpr BatteryMapping bat_map[] = { { "lto2s", LTO_2S },
                                                        { "lifepo1s", LIFEPO4_1S },
                                                        { "liion1s", LIION_1S },
                                                        { "naion1s", NAION_1S },
+                                                       { "naion1slt", NAION_1S_LOW_T },
                                                        { "none", BAT_UNKNOWN },
                                                        { nullptr, BAT_UNKNOWN } };
 

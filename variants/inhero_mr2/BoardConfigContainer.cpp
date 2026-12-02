@@ -1704,6 +1704,7 @@ bool BoardConfigContainer::loadBatteryCapacity(float& capacity_mah) const {
         capacity_mah = 1500.0f;  // Typical LiFePO4 capacity
         break;
       case BatteryType::NAION_1S:
+      case BatteryType::NAION_1S_LOW_T:
         capacity_mah = 2000.0f;  // Typical Na-Ion capacity
         break;
       case BatteryType::LIION_1S:
