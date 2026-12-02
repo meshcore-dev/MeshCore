@@ -24,6 +24,7 @@ private:
     BaseSerialInterface* instance = nullptr;
   };
 
+  BaseSerialInterface* _paced = nullptr;   // requester pinned for the running paced stream, else null
   bool _enabled = false;
   RegisteredInterface _interfaces[MAX_INTERFACES] = {};
   BaseSerialInterface* _replyInterface = nullptr;
@@ -53,6 +54,7 @@ public:
     if(iface == nullptr){
       return false;
     }
+    if (_paced == iface) _paced = nullptr;
 
     // find and remove interface
     for(int i = 0; i < MAX_INTERFACES; i++){
@@ -111,10 +113,27 @@ public:
         iface.instance->disable();
       }
     }
+    _paced = nullptr;
   }
 
   bool isEnabled() const override { 
     return _enabled; 
+  }
+
+  bool isSessionEstablished() const override {
+    // like isConnected(), but asks each interface for its own session
+    // eligibility -- a transport whose isConnected() demands RECENT traffic
+    // (USB-CDC without DTR) would otherwise silence push notifications here.
+    // Unlike isConnected(), it only counts interfaces that are enabled
+    if(!_enabled){
+      return false;
+    }
+    for(auto iface : _interfaces){
+      if(iface.instance && iface.instance->isEnabled() && iface.instance->isSessionEstablished()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool isConnected() const override {
@@ -149,7 +168,28 @@ public:
       return false;
     }
 
-    // check if any interface is busy
+    // During a paced bulk stream (contact sync) the backpressure is that of
+    // the interface which asked for it, pinned by beginPacedStream(): the
+    // stream's frames go to the requester only (writeStreamFrame()), and the
+    // frames written meanwhile by others (pushes, replies) still go to every
+    // interface, best effort (whole-frame drop when their buffer stays full
+    // through a bounded wait, see ArduinoSerialInterface::writeFrame), so a
+    // sink nobody drains -- a HWCDC port whose host closed the tty but left the
+    // cable in keeps its session until the cable is pulled, with a TX ring
+    // that never empties -- must not hold up the pacing. Pinned rather than
+    // "whoever sent the last command": an unrelated command from another
+    // interface mid-stream would otherwise hand the pacing to that interface
+    // and let the requester's own queue overrun (frames dropped at its
+    // writeFrame while the iterator advances). A pinned requester that has
+    // been disabled meanwhile is not paced at all: the stream drains unpaced,
+    // as it does on a build without pacing, and its frames are dropped
+    // (writeStreamFrame()). Only when nothing is pinned does any busy sink
+    // count.
+    if(_paced){
+      return _paced->isEnabled() && _paced->isWriteBusy();
+    }
+
+    // no paced stream: any busy sink counts
     for(auto iface : _interfaces){
       if(iface.instance && iface.instance->isEnabled() && iface.instance->isWriteBusy()){
         return true;
@@ -159,6 +199,11 @@ public:
     // nothing busy
     return false;
   }
+
+  // valid in the loop pass whose checkRecvFrame() returned the command that
+  // starts the stream: that is when _replyInterface names the requester
+  void beginPacedStream() override { _paced = _replyInterface; }
+  void endPacedStream() override { _paced = nullptr; }
 
   size_t writeFrame(const uint8_t src[], size_t len) override {
     // don't write when disabled or nothing provided
@@ -183,6 +228,15 @@ public:
   size_t writeReplyFrame(const uint8_t src[], size_t len) override {
     if (!_enabled || !_replyInterface || !_replyInterface->isEnabled() || len == 0) return 0;
     return _replyInterface->writeFrame(src, len);
+  }
+
+  // A frame of the paced stream goes to the pinned requester only, and to
+  // nobody once it is disabled (nobody else asked for it). With nothing
+  // pinned it is any frame: sent to every interface, as on dev.
+  size_t writeStreamFrame(const uint8_t src[], size_t len) override {
+    if (!_enabled || len == 0) return 0;
+    if (_paced) return _paced->isEnabled() ? _paced->writeFrame(src, len) : 0;
+    return writeFrame(src, len);
   }
 
   size_t checkRecvFrame(uint8_t dest[]) override {
