@@ -31,6 +31,7 @@ static EthernetServer ethernet_server(ETHERNET_TCP_PORT);
 static EthernetClient ethernet_client;
 static volatile bool ethernet_running = false;
 static bool ethernet_skip_line = false;  // discarding the rest of an over-long line
+static bool ethernet_session_changed = false;  // new client: drop the previous client's partial line
 
 // FreeRTOS task: handles hw init, DHCP, and retries in the background
 static void ethernet_task(void* param) {
@@ -107,6 +108,7 @@ static void ethernet_check_client() {
   auto newClient = ethernet_server.accept();
   if (newClient) {
     if (ethernet_client) ethernet_client.stop();
+    ethernet_session_changed = true;
     ethernet_client = newClient;
     IPAddress ip = ethernet_client.remoteIP();
     Serial.printf("ETH: Client connected from %u.%u.%u.%u\n", ip[0], ip[1], ip[2], ip[3]);
@@ -127,7 +129,13 @@ static void ethernet_loop_maintain() {
 // The caller should process the command and then reset ethernet_command[0] = 0.
 // Lines that don't fit the buffer are answered here with an error and never returned.
 static bool ethernet_read_line(char* ethernet_command, size_t buf_size) {
-  if (!ethernet_running || !ethernet_client || !ethernet_client.connected()) return false;
+  if (!ethernet_running) return false;
+  if (ethernet_session_changed) {  // don't carry the previous client's half-typed or skipped line over
+    ethernet_session_changed = false;
+    ethernet_skip_line = false;
+    ethernet_command[0] = 0;
+  }
+  if (!ethernet_client || !ethernet_client.connected()) return false;
 
   int elen = strlen(ethernet_command);
   if (elen >= (int)buf_size) { elen = 0; ethernet_command[0] = 0; }
