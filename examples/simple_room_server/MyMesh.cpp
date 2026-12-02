@@ -11,6 +11,14 @@
 #define PUSH_ACK_TIMEOUT_FACTOR     2000
 
 #define POST_SYNC_DELAY_SECS        6
+#define CLOCK_JUMP_SECS             30   // our clock moved by more than this (vs. millis) = it was set/corrected
+
+// move a timestamp by 'delta' secs (0 means 'none' and stays 0)
+static uint32_t shiftStamp(uint32_t t, int32_t delta) {
+  if (t == 0) return 0;
+  int64_t r = (int64_t)t + delta;
+  return r < 1 ? 1 : (r > 0xFFFFFFFFLL ? 0xFFFFFFFFu : (uint32_t)r);
+}
 
 #define FIRMWARE_VER_LEVEL       1
 
@@ -58,7 +66,9 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
   posts[idx].author = author; // add to cyclic queue
   StrHelper::strncpy(posts[idx].text, postData, MAX_POST_TEXT_LEN);
 
-  posts[idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
+  uint32_t ts = getRTCClock()->getCurrentTime();
+  if (ts <= last_post_ts) ts = last_post_ts + 1;   // unique, and always after earlier posts (even if our clock moved back)
+  posts[idx].post_timestamp = last_post_ts = ts;
   MESH_DEBUG_PRINTLN("room.post: storePost idx=%d text=%s", idx, posts[idx].text);
   MESH_DEBUG_PRINTLN("room.post: timestamp=%u", posts[idx].post_timestamp);
   next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
@@ -367,7 +377,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 
       MESH_DEBUG_PRINTLN("Login success!");
       client->last_timestamp = sender_timestamp;
-      client->extra.room.sync_since = sender_sync_since;
+      client->extra.room.sync_since = (sender_sync_since > getRTCClock()->getCurrentTime() ? 0 : sender_sync_since);
       client->extra.room.pending_ack = 0;
       client->extra.room.push_failures = 0;
 
@@ -565,8 +575,11 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
         } else {
           memcpy(&data[5], &forceSince, 4); // make sure there are zeroes in payload (for ack_hash calc below)
         }
-        if (forceSince > 0) {
-          client->extra.room.sync_since = forceSince; // force-update the 'sync since'
+        // The client sends the last post_timestamp it got from us (by an older clock of ours, maybe) in EVERY keep-alive.
+        // So only use it to catch up with a post we pushed whose ACK got lost, never to move to a value we can't
+        // vouch for (ahead of what we pushed it), or back. Our own sync_since advances on each ACK.
+        if (forceSince > client->extra.room.sync_since && forceSince <= client->extra.room.push_post_timestamp) {
+          client->extra.room.sync_since = forceSince;
         }
 
         client->extra.room.pending_ack = 0;
@@ -647,6 +660,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 {
   last_millis = 0;
   uptime_millis = 0;
+  clock_check_rtc = 0;
+  clock_check_millis = 0;
+  last_post_ts = 0;
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
   _logging = false;
@@ -711,6 +727,13 @@ void MyMesh::begin(FILESYSTEM *fs) {
   _cli.loadPrefs(_fs);
 
   acl.load(_fs, self_id);
+  {  // a persisted 'sync since' ahead of our clock (RTC-less reboot) can't refer to any post we hold
+    uint32_t now = getRTCClock()->getCurrentTime();
+    for (int i = 0; i < acl.getNumClients(); i++) {
+      auto c = acl.getClientByIdx(i);
+      if (c->extra.room.sync_since > now) c->extra.room.sync_since = 0;
+    }
+  }
   region_map.load(_fs);
 
   // establish default-scope
@@ -1005,7 +1028,39 @@ bool MyMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
 }
 
+void MyMesh::checkClockJump() {
+  uint32_t now = getRTCClock()->getCurrentTime();
+  unsigned long ms = millis();
+  if (clock_check_rtc != 0) {
+    int32_t diff = (int32_t)(now - (clock_check_rtc + (ms - clock_check_millis) / 1000));
+    if (diff > CLOCK_JUMP_SECS || diff < -CLOCK_JUMP_SECS) {
+      onClockJump(now - diff, now);
+    }
+  }
+  clock_check_rtc = now;
+  clock_check_millis = ms;
+}
+
+// Our clock was set (or corrected). Posts, and 'sync since's derived from them, are in the OLD timebase, so move
+// them along. Otherwise posts made before the clock was set look older than what clients ask for, and are skipped.
+void MyMesh::onClockJump(uint32_t old_now, uint32_t new_now) {
+  int32_t delta = (int32_t)(new_now - old_now);
+  MESH_DEBUG_PRINTLN("clock jumped by %d secs", (int)delta);
+  uint32_t newest = 0;
+  for (int k = 0; k < MAX_UNSYNCED_POSTS; k++) {
+    posts[k].post_timestamp = shiftStamp(posts[k].post_timestamp, delta);
+    if (posts[k].post_timestamp > newest) newest = posts[k].post_timestamp;
+  }
+  for (int i = 0; i < acl.getNumClients(); i++) {
+    auto c = acl.getClientByIdx(i);
+    c->extra.room.sync_since = shiftStamp(c->extra.room.sync_since, delta);
+    c->extra.room.push_post_timestamp = shiftStamp(c->extra.room.push_post_timestamp, delta);
+  }
+  last_post_ts = newest;
+}
+
 void MyMesh::loop() {
+  checkClockJump();   // before handling any packets
   mesh::Mesh::loop();
 
   if (millisHasNowPassed(next_push) && acl.getNumClients() > 0) {
