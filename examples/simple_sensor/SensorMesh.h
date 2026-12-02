@@ -27,7 +27,7 @@
 #include <RTClib.h>
 #include <target.h>
 
-#define PERM_RESERVED1         (1 << 2)
+// (1 << 2) is PERM_ACL_TRANSIENT
 #define PERM_RESERVED2         (1 << 3)
 #define PERM_RESERVED3         (1 << 4)
 #define PERM_RESERVED4         (1 << 5)

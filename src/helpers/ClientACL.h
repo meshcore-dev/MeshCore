@@ -10,6 +10,8 @@
 #define PERM_ACL_READ_WRITE    2
 #define PERM_ACL_ADMIN         3
 
+#define PERM_ACL_TRANSIENT     (1 << 2)   // granted by a shared password, never saved
+
 #define OUT_PATH_UNKNOWN  0xFF
 
 struct ClientInfo {
@@ -61,7 +63,7 @@ public:
   bool clear();
 
   ClientInfo* getClient(const uint8_t* pubkey, int key_len);
-  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms);  // returns NULL if table is full and all entries are admins
+  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_pw=false);  // returns NULL if table is full and all entries are admins (or saved, if shared_pw)
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }

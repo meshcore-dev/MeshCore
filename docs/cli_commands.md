@@ -436,6 +436,22 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change this node's read-only password
+**Usage:**
+- `get ro.password`
+- `set ro.password <password>`
+
+**Parameters:**
+- `password`: Read-only password, must differ from the admin and guest passwords
+
+**Default:** `<blank>` (read-only logins disabled)
+
+**Note:** Repeater and Sensor only. Logins with this password get the read-only role (full telemetry, subscriptions) but are not saved to the ACL, so changing it revokes access after the next reboot. On a sensor, location is withheld from these logins.
+
+**Note:** On a sensor, a blank guest password disables guest logins.
+
+---
+
 #### View or change this node's owner info
 **Usage:**
 - `get owner.info`
