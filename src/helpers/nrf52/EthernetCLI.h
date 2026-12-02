@@ -77,6 +77,18 @@ static void ethernet_ws_close() {
 #endif
 }
 
+// A newer session takes over: tell the WebSocket client before dropping it, so the
+// browser sees a normal close with a reason instead of 1006 (connection lost).
+// Only here: on the other close paths the peer is gone or has already been told.
+static void ethernet_ws_replace() {
+#if ETHERNET_WS_PORT
+  if (ethernet_ws_active() && ethernet_ws_client.connected()) {
+    ws_send_close(ethernet_ws_client, 1000, "another session took over");
+  }
+#endif
+  ethernet_ws_close();
+}
+
 // Write CLI output to whichever session is active
 static void ethernet_write(const char* text) {
 #if ETHERNET_WS_PORT
@@ -187,7 +199,7 @@ static void ethernet_check_client() {
   auto newClient = ethernet_server.accept();
   if (newClient) {
     if (ethernet_client) ethernet_client.stop();
-    ethernet_ws_close();
+    ethernet_ws_replace();
     ethernet_session_changed = true;
     ethernet_client = newClient;
     IPAddress ip = ethernet_client.remoteIP();
@@ -211,7 +223,7 @@ static void ethernet_check_client() {
       ethernet_ws_pending.stop();  // FIN goes out after the queued HTTP error
     } else if (r > 0) {
       if (ethernet_client) ethernet_client.stop();
-      ethernet_ws_close();
+      ethernet_ws_replace();
       ethernet_ws_client = ethernet_ws_pending;
       ethernet_ws_pending = EthernetClient();
       ethernet_ws.reset();

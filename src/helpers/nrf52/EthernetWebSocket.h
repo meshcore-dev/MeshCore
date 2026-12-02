@@ -178,9 +178,12 @@ static void ws_send_frame(C& client, uint8_t opcode, const uint8_t* data, size_t
 }
 
 template <class C>
-static void ws_send_close(C& client, uint16_t code) {
-  uint8_t p[2] = { (uint8_t)(code >> 8), (uint8_t)(code & 0xFF) };
-  ws_send_frame(client, 0x8, p, 2);
+static void ws_send_close(C& client, uint16_t code, const char* reason = nullptr) {
+  uint8_t p[2 + 64] = { (uint8_t)(code >> 8), (uint8_t)(code & 0xFF) };
+  size_t n = reason ? strlen(reason) : 0;
+  if (n > 64) n = 64;  // control frames carry at most 125 bytes
+  if (n) memcpy(p + 2, reason, n);
+  ws_send_frame(client, 0x8, p, 2 + n);
 }
 
 template <class C>
