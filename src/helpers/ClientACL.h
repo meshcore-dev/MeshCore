@@ -10,8 +10,6 @@
 #define PERM_ACL_READ_WRITE    2
 #define PERM_ACL_ADMIN         3
 
-#define PERM_ACL_TRANSIENT     (1 << 2)   // granted by a shared password, never saved
-
 #define OUT_PATH_UNKNOWN  0xFF
 
 struct ClientInfo {
@@ -23,6 +21,7 @@ struct ClientInfo {
   uint32_t last_timestamp;   // by THEIR clock  (transient)
   uint32_t last_req_timestamp;
   uint32_t last_activity;    // by OUR clock    (transient)
+  bool shared_login;         // logged in with a guest or read-only password, never saved (transient)
   union  {
     struct {
       uint32_t sync_since;  // sync messages SINCE this timestamp (by OUR clock)
@@ -63,7 +62,7 @@ public:
   bool clear();
 
   ClientInfo* getClient(const uint8_t* pubkey, int key_len);
-  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_pw=false);  // returns NULL if table is full and all entries are admins (or saved, if shared_pw)
+  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_login=false);  // returns NULL if table is full and all entries are admins (or saved, if shared_login)
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }

@@ -440,6 +440,7 @@ Refer to the node's manual for the correct settings to use.
 **Usage:**
 - `get ro.password`
 - `set ro.password <password>`
+- `set ro.password` (clears it)
 
 **Parameters:**
 - `password`: Read-only password, must differ from the admin and guest passwords
