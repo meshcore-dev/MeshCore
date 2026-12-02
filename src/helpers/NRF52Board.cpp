@@ -32,6 +32,18 @@ void NRF52Board::begin() {
   #endif
 }
 
+void NRF52Board::startWatchdog(uint32_t timeout_secs) {
+  if (timeout_secs == 0) return;
+  if (NRF_WDT->RUNSTATUS) {  // still running after a soft reset, its config is locked
+    feedWatchdog();
+    return;
+  }
+  NRF_WDT->CONFIG = (WDT_CONFIG_SLEEP_Pause << WDT_CONFIG_SLEEP_Pos) | (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);
+  NRF_WDT->CRV = timeout_secs * 32768 - 1;
+  NRF_WDT->RREN = WDT_RREN_RR0_Msk;
+  NRF_WDT->TASKS_START = 1;
+}
+
 #ifdef NRF52_POWER_MANAGEMENT
 #include "nrf.h"
 
