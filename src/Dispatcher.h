@@ -186,6 +186,23 @@ inline uint32_t resendWindowFor(uint32_t airtime_ms, uint8_t sending_attempts) {
   return (w > cap) ? cap : w;
 }
 
+// Echo feedback per next hop. Resends are cancelled by overhearing the next hop forward the packet.
+// If that never happens, every packet through the hop costs the full number of blind resends. The
+// node keeps a small counter per next hop and counts a packet only when its SECOND resend went out
+// without a forward of that hop having been overheard since the previous packet: then neither the
+// first send nor the first resend produced an echo. After RESEND_FEEDBACK_MAX_MISSES such packets in
+// a row, at most ONE resend per packet goes to that hop instead of getMaxResendAttempts(). The next
+// overheard forward restores the configured value. Nothing is switched off: a hop that never echoes
+// still gets its single extra copy, and on a link that merely loses packets the counter is cleared
+// by the next forward that is heard (the second resend only goes out when two transmissions in a
+// row were lost). No timers are involved.
+#ifndef RESEND_FEEDBACK_ENTRIES
+  #define RESEND_FEEDBACK_ENTRIES      8    // next hops tracked
+#endif
+#ifndef RESEND_FEEDBACK_MAX_MISSES
+  #define RESEND_FEEDBACK_MAX_MISSES   3    // packets in a row without any overheard forward
+#endif
+
 /**
  * \brief  The low-level task that manages detecting incoming Packets, and the queueing
  *      and scheduling of outbound Packets.
@@ -205,6 +222,16 @@ class Dispatcher {
   unsigned long tx_budget_ms;
   unsigned long last_budget_update;
   unsigned long duty_cycle_window_ms;
+
+  // Per-next-hop echo feedback, see RESEND_FEEDBACK_*.
+  struct ResendFeedback {
+    uint8_t key[3];    // prefix of the next hop's public key, as carried in the path
+    uint8_t key_len;   // 0 = unused entry
+    uint8_t misses;    // packets in a row whose 2nd resend went out without an overheard forward
+  };
+  ResendFeedback _resend_feedback[RESEND_FEEDBACK_ENTRIES];
+  static bool nextHopKey(const Packet* packet, const uint8_t*& key, uint8_t& key_len);
+  ResendFeedback* findResendFeedback(const uint8_t* key, uint8_t key_len);
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
@@ -229,6 +256,7 @@ protected:
     tx_budget_ms = 0;
     last_budget_update = 0;
     duty_cycle_window_ms = 3600000;
+    memset(_resend_feedback, 0, sizeof(_resend_feedback));
   }
 
   virtual DispatcherAction onRecvPacket(Packet* pkt) = 0;
@@ -258,6 +286,14 @@ protected:
    * \returns  maximum number of direct-route resend attempts (0 = disabled, default = 2, max = 3).
    */
   virtual uint8_t getMaxResendAttempts() const { return 2; }
+
+  // Per-next-hop echo feedback (see RESEND_FEEDBACK_*). noteResendTransmitted() is called when a
+  // resend went on air, noteResendEcho() when a queued resend was cancelled because a downstream
+  // forward was overheard. resendAttemptsAllowed() is what resendPacket() uses instead of
+  // getMaxResendAttempts().
+  void noteResendTransmitted(const Packet* packet);
+  void noteResendEcho(const Packet* queued);
+  uint8_t resendAttemptsAllowed(const Packet* packet) const;
 
 public:
   void begin();

@@ -26,6 +26,7 @@ void Dispatcher::begin() {
   n_resent_direct = 0;
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
+  memset(_resend_feedback, 0, sizeof(_resend_feedback));
 
   duty_cycle_window_ms = getDutyCycleWindowMs();
   float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
@@ -116,7 +117,10 @@ void Dispatcher::loop() {
         n_sent_flood++;
       } else {
         n_sent_direct++;
-        if (outbound->sending_attempts > 0) n_resent_direct++;  // resend TX (subset of n_sent_direct)
+        if (outbound->sending_attempts > 0) {
+          n_resent_direct++;  // resend TX (subset of n_sent_direct)
+          noteResendTransmitted(outbound);   // per-next-hop echo feedback
+        }
       }
       // allow for possible retransmission for reliability
       if (!resendPacket(outbound)) {
@@ -463,7 +467,9 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
   // final_hop_ack_resend) is the exception: there is no downstream forward to overhear, but
   // the destination ACKs receipt. Allow exactly one resend there (sending_attempts == 0),
   // cancellable by the returning ACK (see Mesh::cancelPendingFinalHopResend).
-  if (packet->isRouteDirect() && packet->sending_attempts < getMaxResendAttempts() &&
+  // The limit is the configured one, or just one resend for a next hop that has not echoed for a
+  // while (see RESEND_FEEDBACK_*).
+  if (packet->isRouteDirect() && packet->sending_attempts < resendAttemptsAllowed(packet) &&
       (packet->getPathHashCount() > 0 ||
        (packet->final_hop_ack_resend && packet->sending_attempts == 0))) {
     packet->sending_attempts++;
@@ -486,6 +492,98 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
   }
 
   return false;
+}
+
+// The next hop of a direct-routed packet, as a prefix of its public key. Returns false if there is
+// none (zero-hop, final hop). path[] holds the remaining relay hashes, except for TRACE: there it
+// holds the collected SNRs (one per hop passed) and the route is in the payload.
+bool Dispatcher::nextHopKey(const Packet* packet, const uint8_t*& key, uint8_t& key_len) {
+  key = NULL;
+  key_len = 0;
+  if (!packet->isRouteDirect()) return false;
+
+  if (packet->getPayloadType() == PAYLOAD_TYPE_TRACE) {
+    if (packet->payload_len < 9) return false;
+    const uint8_t sz = (packet->payload[8] & 0x03);    // bytes per route entry: 1 << sz
+    const uint32_t ofs = 9 + ((uint32_t)(packet->path_len & 0x3F) << sz);   // entry of the hop after us
+    if (ofs + (1u << sz) > packet->payload_len) return false;      // last leg of the route
+    key = &packet->payload[ofs];
+    key_len = (uint8_t)(1u << sz);
+    return key_len <= sizeof(ResendFeedback::key);
+  }
+
+  const uint8_t size = packet->getPathHashSize();
+  if (packet->getPathHashCount() == 0 || size > sizeof(ResendFeedback::key)) return false;
+  key = packet->path;
+  key_len = size;
+  return true;
+}
+
+Dispatcher::ResendFeedback* Dispatcher::findResendFeedback(const uint8_t* key, uint8_t key_len) {
+  for (int i = 0; i < RESEND_FEEDBACK_ENTRIES; i++) {
+    ResendFeedback& e = _resend_feedback[i];
+    if (e.key_len == key_len && memcmp(e.key, key, key_len) == 0) return &e;
+  }
+  return NULL;
+}
+
+void Dispatcher::noteResendTransmitted(const Packet* packet) {
+  // One event per packet: the SECOND resend. A first resend that nobody cancelled only means that
+  // the first send was lost, which happens on any lossy link. The second one goes out only when the
+  // first resend brought no overheard forward either.
+  if (packet->sending_attempts != 2) return;
+
+  const uint8_t* key;
+  uint8_t key_len;
+  if (!nextHopKey(packet, key, key_len)) return;
+
+  ResendFeedback* e = findResendFeedback(key, key_len);
+  if (!e) {
+    // New entry. If the table is full, reuse the one closest to healthy (fewest misses): a hop
+    // that comes back later simply starts over with the full number of resends.
+    e = &_resend_feedback[0];
+    for (int i = 0; i < RESEND_FEEDBACK_ENTRIES; i++) {
+      ResendFeedback& cand = _resend_feedback[i];
+      if (cand.key_len == 0) { e = &cand; break; }   // unused entry
+      if (cand.misses < e->misses) e = &cand;
+    }
+    memset(e->key, 0, sizeof(e->key));
+    memcpy(e->key, key, key_len);
+    e->key_len = key_len;
+    e->misses = 0;
+  }
+  if (e->misses < RESEND_FEEDBACK_MAX_MISSES) {
+    e->misses++;
+    if (e->misses == RESEND_FEEDBACK_MAX_MISSES) {
+      MESH_DEBUG_PRINTLN("Dispatcher: no forward of the next hop overheard for %d packets in a row, "
+                         "sending one resend only", (int)e->misses);
+    }
+  }
+}
+
+void Dispatcher::noteResendEcho(const Packet* queued) {
+  // A downstream forward of a packet addressed to this next hop was overheard: the hop echoes.
+  const uint8_t* key;
+  uint8_t key_len;
+  if (!nextHopKey(queued, key, key_len)) return;
+  ResendFeedback* e = findResendFeedback(key, key_len);
+  if (e) e->misses = 0;
+}
+
+uint8_t Dispatcher::resendAttemptsAllowed(const Packet* packet) const {
+  const uint8_t max_attempts = getMaxResendAttempts();
+  const uint8_t* key;
+  uint8_t key_len;
+  if (max_attempts <= 1 || !nextHopKey(packet, key, key_len)) return max_attempts;
+
+  for (int i = 0; i < RESEND_FEEDBACK_ENTRIES; i++) {
+    const ResendFeedback& e = _resend_feedback[i];
+    if (e.misses >= RESEND_FEEDBACK_MAX_MISSES && e.key_len == key_len &&
+        memcmp(e.key, key, key_len) == 0) {
+      return 1;   // this hop has not echoed for a while: keep a single extra copy
+    }
+  }
+  return max_attempts;
 }
 
 }

@@ -58,6 +58,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
             uint8_t qsz = q->payload[8] & 0x03;
             if (((uint16_t)(q->path_len & 0x3F) << qsz) >= (uint16_t)(q->payload_len - 9)) continue;   // terminal leg
             if (pkt->isRetryMatch(q)) {
+              noteResendEcho(q);   // the next hop echoes: per-next-hop echo feedback
               Packet *removed = _mgr->removeOutboundByIdx(qi);
               if (removed) {
                 MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): downstream forwarded queued TRACE resend, canceling",
@@ -138,6 +139,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
           Packet *queued_pkt = _mgr->getOutboundByIdx(i);
           if (queued_pkt && queued_pkt->sending_attempts > 0 && queued_pkt->isRouteDirect()) {
             if (pkt->isRetryMatch(queued_pkt)) {
+              noteResendEcho(queued_pkt);   // the next hop echoes: per-next-hop echo feedback
               MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): downstream forwarded packet detected, canceling "
                                  "retransmit (attempt=%d)",
                                  getLogDateTime(), queued_pkt->sending_attempts);

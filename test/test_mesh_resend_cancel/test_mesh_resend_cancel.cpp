@@ -70,6 +70,8 @@ public:
   bool allowPacketForward(const mesh::Packet*) override { return true; }
 
   using mesh::Mesh::onRecvPacket;
+  using mesh::Dispatcher::noteResendTransmitted;
+  using mesh::Dispatcher::resendAttemptsAllowed;
 };
 
 // The same TXT message (dest Bob, src Alice), addressed along the given remaining path.
@@ -205,6 +207,114 @@ TEST(MeshResendCancel, CancelRemovesOnlyTheMatchingResend) {
 
   EXPECT_EQ(1, f.pool.getOutboundTotal());
   EXPECT_EQ(other, f.pool.getOutboundByIdx(0));
+}
+
+// ── echo feedback ──────────────────────────────────────────────────────────
+
+// Three packets in a row went out with their second resend and the next hop was never heard
+// forwarding: the hop is limited to one resend.
+static void threePacketsWithoutEcho(MeshFixture& f, const uint8_t* path, uint8_t path_len) {
+  for (int i = 0; i < 3; i++) {
+    mesh::Packet* p = f.pool.allocNew();
+    fillTxtPacket(p, path, path_len);
+    p->sending_attempts = 2;
+    f.mesh.noteResendTransmitted(p);
+    f.pool.free(p);
+  }
+}
+
+static uint8_t attemptsAllowed(MeshFixture& f, const uint8_t* path, uint8_t path_len) {
+  mesh::Packet* p = f.pool.allocNew();
+  fillTxtPacket(p, path, path_len);
+  uint8_t allowed = f.mesh.resendAttemptsAllowed(p);
+  f.pool.free(p);
+  return allowed;
+}
+
+// We are R3. R4's forward cancels the queued resend and ends the limitation of R4.
+TEST(MeshResendCancel, DownstreamForwardEndsTheLimitOfTheNextHop) {
+  MeshFixture f(0x43);
+  const uint8_t ours[] = { 0x44 };
+  const uint8_t forward[] = { 0 };   // R4 is the last relay: empty path
+  threePacketsWithoutEcho(f, ours, 1);
+  EXPECT_EQ(1, attemptsAllowed(f, ours, 1));
+
+  f.queueResend(ours, 1);
+  mesh::Packet copy = f.overheard(forward, 0);
+  EXPECT_EQ(ACTION_RELEASE, f.mesh.onRecvPacket(&copy));
+
+  EXPECT_EQ(0, f.pool.getOutboundTotal());
+  EXPECT_EQ(2, attemptsAllowed(f, ours, 1));
+}
+
+// An upstream copy is not an echo of our next hop: it neither cancels nor restores anything.
+TEST(MeshResendCancel, UpstreamCopyIsNotAnEcho) {
+  MeshFixture f(0x43);
+  const uint8_t ours[] = { 0x44 };
+  const uint8_t upstream[] = { 0x42, 0x43, 0x44 };
+  threePacketsWithoutEcho(f, ours, 1);
+  f.queueResend(ours, 1);
+
+  mesh::Packet copy = f.overheard(upstream, 3);
+  EXPECT_EQ(ACTION_RELEASE, f.mesh.onRecvPacket(&copy));
+
+  EXPECT_EQ(1, f.pool.getOutboundTotal());
+  EXPECT_EQ(1, attemptsAllowed(f, ours, 1));
+}
+
+// ── the same for TRACE ─────────────────────────────────────────────────────
+// A TRACE carries its route (R1, R2, R3) in the payload and the SNRs collected so far in path[].
+
+static void fillTracePacket(mesh::Packet* p, uint8_t hops_passed, uint8_t snr) {
+  memset(p->path, 0, sizeof(p->path));
+  memset(p->payload, 0, sizeof(p->payload));
+  p->header = ROUTE_TYPE_DIRECT | (PAYLOAD_TYPE_TRACE << PH_TYPE_SHIFT);
+  p->payload[8] = 0;                      // lower two bits: bytes per route entry = 1
+  p->payload[9] = 0x41;
+  p->payload[10] = 0x42;
+  p->payload[11] = 0x43;
+  p->payload_len = 12;
+  p->path_len = hops_passed;
+  for (uint8_t i = 0; i < hops_passed; i++) p->path[i] = snr;
+}
+
+static uint8_t traceAttemptsAllowed(MeshFixture& f) {
+  mesh::Packet* p = f.pool.allocNew();
+  fillTracePacket(p, 1, 0x10);
+  uint8_t allowed = f.mesh.resendAttemptsAllowed(p);
+  f.pool.free(p);
+  return allowed;
+}
+
+// We are R1 with a queued resend of our forward (one SNR). The originator's copy is not an echo
+// of R2; R2's forward (two SNRs, ours first) cancels the resend and ends the limitation of R2.
+TEST(MeshResendCancel, TraceForwardOfTheNextHopEndsItsLimit) {
+  MeshFixture f(0x41);
+  for (int i = 0; i < 3; i++) {
+    mesh::Packet* p = f.pool.allocNew();
+    fillTracePacket(p, 1, 0x10);
+    p->sending_attempts = 2;
+    f.mesh.noteResendTransmitted(p);
+    f.pool.free(p);
+  }
+  EXPECT_EQ(1, traceAttemptsAllowed(f));
+
+  mesh::Packet* queued = f.pool.allocNew();
+  fillTracePacket(queued, 1, 0x10);
+  queued->sending_attempts = 1;
+  f.pool.queueOutbound(queued, 1, 0);
+
+  mesh::Packet fromOrigin;
+  fillTracePacket(&fromOrigin, 0, 0);
+  EXPECT_NE(ACTION_RELEASE, f.mesh.onRecvPacket(&fromOrigin));   // R1 would forward it
+  EXPECT_EQ(1, f.pool.getOutboundTotal());
+  EXPECT_EQ(1, traceAttemptsAllowed(f));
+
+  mesh::Packet fromR2;
+  fillTracePacket(&fromR2, 2, 0x10);   // our SNR, then R2's
+  EXPECT_EQ(ACTION_RELEASE, f.mesh.onRecvPacket(&fromR2));
+  EXPECT_EQ(0, f.pool.getOutboundTotal());
+  EXPECT_EQ(2, traceAttemptsAllowed(f));
 }
 
 int main(int argc, char** argv) {
