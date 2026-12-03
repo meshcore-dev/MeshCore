@@ -169,6 +169,24 @@ typedef uint32_t  DispatcherAction;
 #endif
 
 /**
+ * \brief  How long a queued resend waits before it may go on air, so that the downstream forward
+ *         has time to arrive and cancel it:  W = C0 + K*airtime + margin + (attempt-1)*jitter,
+ *         capped at the airtime-proportional ceiling CAP_BASE + CAP_AIRTIME_X*airtime.
+ * \param  airtime_ms        airtime of the packet in milliseconds (Radio::getEstAirtimeFor)
+ * \param  sending_attempts  the resend attempt about to be queued (1 = the first resend)
+ * \return  the window in milliseconds
+ */
+inline uint32_t resendWindowFor(uint32_t airtime_ms, uint8_t sending_attempts) {
+  uint32_t w = (uint32_t)RESEND_DEFERRAL_FIXED_MS
+             + airtime_ms * RESEND_DEFERRAL_AIRTIME_X
+             + RESEND_DEFERRAL_MARGIN_MS
+             + (uint32_t)(sending_attempts - 1) * RESEND_BACKOFF_JITTER_MS;
+  uint32_t cap = (uint32_t)RESEND_DEFERRAL_CAP_BASE_MS
+               + airtime_ms * RESEND_DEFERRAL_CAP_AIRTIME_X;
+  return (w > cap) ? cap : w;
+}
+
+/**
  * \brief  The low-level task that manages detecting incoming Packets, and the queueing
  *      and scheduling of outbound Packets.
 */
@@ -187,9 +205,6 @@ class Dispatcher {
   unsigned long tx_budget_ms;
   unsigned long last_budget_update;
   unsigned long duty_cycle_window_ms;
-
-  // W = C0 + K*airtime + margin + (attempt-1)*jitter, with C0 = RESEND_DEFERRAL_FIXED_MS (static).
-  uint32_t resendWindowFor(uint16_t airtime_ms, uint8_t sending_attempts) const;
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();

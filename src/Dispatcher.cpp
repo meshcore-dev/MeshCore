@@ -295,25 +295,45 @@ void Dispatcher::checkSend() {
   
   if (!millisHasNowPassed(next_tx_time)) return;
 
+  // One clock reading for the whole decision: the packet the channel check is chosen for must be
+  // the packet that is then taken off the queue. With two readings, a higher-priority packet that
+  // became due in between could be sent through the other packet's channel check.
+  const uint32_t now = _ms->getMillis();
+
   // Pick the channel-busy check by packet kind. Resends (direct, already attempted)
   // use a NON-invasive gate via isResendChannelActive() so the radio stays in RX and
   // can still overhear the downstream forward → resend cancellation. First sends keep
   // the CAD-based carrier sense (collision avoidance worth the momentary deafness).
-  Packet* pending = _mgr->peekNextOutbound(_ms->getMillis());
+  Packet* pending = _mgr->peekNextOutbound(now);
   bool resend_lbt = pending && pending->isRouteDirect() && pending->sending_attempts > 0;
   bool channel_busy = resend_lbt ? isResendChannelActive() : _radio->isReceiving();
 
   if (channel_busy) {
     if (cad_busy_start == 0) {
-      cad_busy_start = _ms->getMillis();   // record when CAD busy state started
+      cad_busy_start = now;   // record when CAD busy state started
     }
 
-    if (_ms->getMillis() - cad_busy_start > getCADFailMaxDuration()) {
-      _err_flags |= ERR_EVENT_CAD_TIMEOUT;
+    if (now - cad_busy_start > getCADFailMaxDuration()) {
+      if (resend_lbt) {
+        // A redundant resend is never forced onto a busy channel. After the resend gate has reported
+        // the channel busy for the maximum duration, the packet gets the check of a first send: if
+        // that is clear it is sent, otherwise the resend is dropped. The first send went out, and
+        // the application layer can still retry the message.
+        if (_radio->isReceiving()) {
+          Packet* drop = _mgr->getNextOutbound(now);   // same 'now' as the peek above: this is 'pending'
+          MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): channel still busy, dropping queued resend",
+                             getLogDateTime());
+          if (drop) releasePacket(drop);
+          cad_busy_start = 0;  // reset busy state
+          return;
+        }
+      } else {
+        _err_flags |= ERR_EVENT_CAD_TIMEOUT;
 
-      MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): CAD busy max duration reached!", getLogDateTime());
-      // channel activity has gone on too long... (Radio might be in a bad state)
-      // force the pending transmit below...
+        MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): CAD busy max duration reached!", getLogDateTime());
+        // channel activity has gone on too long... (Radio might be in a bad state)
+        // force the pending transmit below...
+      }
     } else {
       if (resend_lbt) {
         // Deterministic per-hop busy-recheck bucket for DIRECT resends (Problem 1: when an
@@ -336,7 +356,7 @@ void Dispatcher::checkSend() {
   }
   cad_busy_start = 0;  // reset busy state
 
-  outbound = _mgr->getNextOutbound(_ms->getMillis());
+  outbound = _mgr->getNextOutbound(now);
   if (outbound) {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
@@ -466,23 +486,6 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
   }
 
   return false;
-}
-
-// W = C0 + K*airtime + margin + (attempt-1)*jitter, capped at an AIRTIME-PROPORTIONAL ceiling
-// (CAP_BASE + CAP_AIRTIME_X*airtime). C0 = RESEND_DEFERRAL_FIXED_MS (static); the K*airtime term
-// carries SF-dependence. The ceiling grows with airtime (CAP_AIRTIME_X >= K) so it never clips the
-// formula's K*airtime term for long packets / high SF — the earlier flat 1500 ms ceiling under-covered
-// SF10 long messages (downstream forward alone is ~2-3 s), so the resend fired before the forward
-// could cancel it and every long message picked up a redundant, colliding resend.
-uint32_t Dispatcher::resendWindowFor(uint16_t airtime_ms, uint8_t sending_attempts) const {
-  uint32_t w = (uint32_t)RESEND_DEFERRAL_FIXED_MS
-             + (uint32_t)airtime_ms * RESEND_DEFERRAL_AIRTIME_X
-             + RESEND_DEFERRAL_MARGIN_MS
-             + (uint32_t)(sending_attempts - 1) * RESEND_BACKOFF_JITTER_MS;
-  uint32_t cap = (uint32_t)RESEND_DEFERRAL_CAP_BASE_MS
-               + (uint32_t)airtime_ms * RESEND_DEFERRAL_CAP_AIRTIME_X;
-  if (w > cap) w = cap;
-  return w;
 }
 
 }
