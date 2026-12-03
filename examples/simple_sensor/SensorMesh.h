@@ -22,6 +22,7 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/ClientACL.h>
+#include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <RTClib.h>
 #include <target.h>
@@ -34,14 +35,12 @@
 #define PERM_RECV_ALERTS_HI    (1 << 7)   // high priority alerts
 
 #ifndef FIRMWARE_BUILD_DATE
-  #define FIRMWARE_BUILD_DATE   "15 Oct 2026"
+  #define FIRMWARE_BUILD_DATE   "3 Dec 2026"
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.18.0"
+  #define FIRMWARE_VERSION   "v1.19.0"
 #endif
-
-#define FIRMWARE_ROLE "sensor"
 
 #define MAX_SEARCH_RESULTS     24
 #define MAX_CONCURRENT_ALERTS   4
@@ -56,7 +55,7 @@ public:
   // CommonCLI callbacks
   const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
   const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
-  const char* getRole() override { return FIRMWARE_ROLE; }
+  const char* getRole() override { return "sensor"; }
   const char* getNodeName() { return _prefs.node_name; }
   NodePrefs* getNodePrefs() { return &_prefs; }
   void savePrefs() override { _cli.savePrefs(_fs); }
@@ -144,6 +143,7 @@ private:
   unsigned long next_local_advert, next_flood_advert;
   NodePrefs _prefs;
   ClientACL  acl;
+  ReplyEchoGuard _reply_echo;
   CommonCLI _cli;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   unsigned long dirty_contacts_expiry;
@@ -173,7 +173,12 @@ private:
 
   #if ENV_INCLUDE_GPS == 1
   void applyGpsPrefs() {
-    sensors.setSettingValue("gps", _prefs.gps_enabled?"1":"0");
+    if (sensors.getSettingByKey("gps_interval") != nullptr) {
+      char interval[11];
+      snprintf(interval, sizeof(interval), "%lu", (unsigned long)_prefs.gps_interval);
+      sensors.setSettingValue("gps_interval", interval);
+    }
+    _prefs.getGpsPrefs()->apply(sensors);
   }
 #endif
 };
