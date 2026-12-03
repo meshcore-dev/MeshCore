@@ -69,6 +69,10 @@ public:
    *        For TRACE packets the payload and SNR path prefix are compared,
    *        because TRACE changes path_len (and thus its hash) at every hop.
    *        For all other types the cached packet hash is compared.
+   *        In both cases the received packet must also be further down the path
+   *        than the outbound one (fewer remaining path hashes / longer SNR list):
+   *        a copy from upstream is the same message, but does not prove that our
+   *        own hop was received.
    */
   bool isRetryMatch(const Packet* outbound) const;
 

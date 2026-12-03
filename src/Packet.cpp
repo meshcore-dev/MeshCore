@@ -86,7 +86,14 @@ bool Packet::isRetryMatch(const Packet* outbound) const {
     return true;
   }
 
-  // Default behaviour for all other payload types: compare cached hashes.
+  // Default behaviour for all other payload types: compare cached hashes. A matching hash only
+  // proves that it is the same message: the originator and every relay on the path send the same
+  // bytes. A copy that is still UPSTREAM of ours (the originator's resend, or a resend from an
+  // earlier relay that did not hear the forward) has more path hashes left than our copy. Only a
+  // copy with strictly fewer remaining hashes has travelled further down the path, which proves
+  // that our own hop was received and forwarded.
+  if (this->getPathHashCount() >= outbound->getPathHashCount()) return false;
+
   const uint8_t* h1 = this->calculatePacketHash();
   const uint8_t* h2 = outbound->calculatePacketHash();
   return memcmp(h1, h2, MAX_HASH_SIZE) == 0;

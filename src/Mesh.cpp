@@ -46,7 +46,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       // (isRetryMatch: same payload, longer SNR list with ours as prefix), drop our queued resend.
       // Only for well-formed TRACE (plain SNR count, whole route entries, no more SNRs than hops) and
       // only for non-terminal legs (a terminal-leg resend is never queued, see below).
-      // 'outbound' is not touched; the received packet is processed normally afterwards.
+      // The received packet is processed normally afterwards.
       if ((pkt->path_len & 0xC0) == 0 && pkt->payload_len >= 9 && _mgr->getOutboundTotal() > 0) {
         uint8_t sz = pkt->payload[8] & 0x03;
         uint16_t route_len = pkt->payload_len - 9;
@@ -119,26 +119,19 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
     // Only do this when the packet is NOT addressed to us as next hop to avoid dropping fresh packets.
     if (!is_next_hop) {
-      // Check if this is a retransmit of a packet we recently sent;
-      // if yes, the next hop successfully forwarded it, so remove our scheduled retransmit from outbound queue.
+      // Check if the received packet is a downstream forward of one we recently sent;
+      // if yes, our hop was received, so remove our scheduled retransmit from the outbound queue.
       // This runs for ANY path_len (including 0 = downstream relay forwarding to final destination),
       // so that we cancel pending retries as soon as we overhear a relay forwarding our packet.
+      // Only QUEUED resends are examined: Dispatcher::loop() processes received packets only while
+      // no send is in progress, so there is no 'current outbound' packet to look at here.
       //
       // For TRACE packets we cannot use the packet hash, because TRACE appends SNR bytes
       // and increments path_len per hop, which changes the hash. Packet::isRetryMatch()
       // handles this by comparing payload and SNR prefix for TRACE, and hash for all others.
-
-      // First check the current outbound packet being prepared/sent
-      if (outbound && outbound->sending_attempts > 0 && outbound->isRouteDirect()) {
-        if (pkt->isRetryMatch(outbound)) {
-          MESH_DEBUG_PRINTLN(
-              "%s Mesh::onRecvPacket(): downstream forwarded current outbound, canceling (attempt=%d)",
-              getLogDateTime(), outbound->sending_attempts);
-          releasePacket(outbound);
-          outbound = NULL;
-          return ACTION_RELEASE;
-        }
-      }
+      // A copy from UPSTREAM (the originator's or an earlier relay's resend) is the same message
+      // but must not cancel anything: isRetryMatch() only accepts a copy that is further down
+      // the path than our own.
 
       if (_mgr->getOutboundTotal() > 0) {
         for (int i = _mgr->getOutboundTotal() - 1; i >= 0; i--) {
