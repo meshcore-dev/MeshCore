@@ -96,6 +96,7 @@ mesh::Packet* StaticPoolPacketManager::allocNew() {
 void StaticPoolPacketManager::free(mesh::Packet* packet) {
   if (packet == NULL) return;
   memset(packet->hash, 0, MAX_HASH_SIZE);  // clear stale cached hash so calculatePacketHash() recomputes on next use
+  packet->hash_path_len = 0;
   packet->hash_hex[0] = '\0';
   // Reset per-send resend state. sending_attempts and final_hop_ack_resend are otherwise only
   // zeroed by the Packet ctor, so a reused pool slot would keep a stale sending_attempts >=

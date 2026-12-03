@@ -13,6 +13,7 @@ Packet::Packet() {
   payload_len = 0;
   memcpy(hash, ZERO_HASH, MAX_HASH_SIZE);
   memset(hash_hex, 0, sizeof(hash_hex));
+  hash_path_len = 0;
   sending_attempts = 0;
   no_retry = false;
   final_hop_ack_resend = false;
@@ -47,15 +48,20 @@ int Packet::getRawLength() const {
 }
 
 uint8_t *Packet::calculatePacketHash() const {
-  if (memcmp(this->hash, ZERO_HASH, MAX_HASH_SIZE) == 0) {
+  const uint8_t t = getPayloadType();
+  // The cached hash is only reused while its inputs are unchanged. path_len is one of them for
+  // TRACE, and a TRACE hop appends an SNR (path_len++) after the dedup lookup of that hop.
+  const bool cached = (memcmp(this->hash, ZERO_HASH, MAX_HASH_SIZE) != 0)
+                      && (t != PAYLOAD_TYPE_TRACE || hash_path_len == (uint8_t)path_len);
+  if (!cached) {
     SHA256 sha;
-    uint8_t t = getPayloadType();
     sha.update(&t, 1);
     if (t == PAYLOAD_TYPE_TRACE) {
       sha.update(&path_len, sizeof(path_len)); // CAVEAT: TRACE packets can revisit same node on return path
     }
     sha.update(payload, payload_len);
     sha.finalize((uint8_t *)this->hash, MAX_HASH_SIZE);
+    hash_path_len = (uint8_t)path_len;
   }
   return (uint8_t *)this->hash;
 }

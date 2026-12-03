@@ -137,6 +137,53 @@ TEST(PacketRetryMatch, TraceWithDifferentPrefixOrPayloadDoesNotMatch) {
   EXPECT_FALSE(makeTracePacket(0x0B, ours, 3).isRetryMatch(&queued));
 }
 
+// ── the cached hash follows its inputs ─────────────────────────────────────
+
+// A TRACE hop appends its SNR to path[] (path_len++) after the dedup lookup of that hop. path_len
+// is part of the TRACE hash, so the cached value is stale afterwards and must be recomputed.
+TEST(PacketHashCache, TraceHashFollowsTheAppendedSnr) {
+  const uint8_t snrs[] = { 0x10, 0x20, 0x30 };
+  Packet forwarded = makeTracePacket(0x0A, snrs, 2);
+  uint8_t before[MAX_HASH_SIZE];
+  memcpy(before, forwarded.calculatePacketHash(), MAX_HASH_SIZE);
+
+  forwarded.path[forwarded.path_len++] = snrs[2];   // what Mesh::onRecvPacket() does before forwarding
+
+  uint8_t after[MAX_HASH_SIZE];
+  memcpy(after, forwarded.calculatePacketHash(), MAX_HASH_SIZE);
+  EXPECT_NE(0, memcmp(before, after, MAX_HASH_SIZE));
+
+  Packet reference = makeTracePacket(0x0A, snrs, 3);   // same inputs, never hashed before
+  EXPECT_EQ(0, memcmp(reference.calculatePacketHash(), after, MAX_HASH_SIZE));
+}
+
+TEST(PacketHashCache, NonTraceHashDoesNotDependOnThePath) {
+  Packet p = makeDirectPacket(PAYLOAD_TYPE_TXT_MSG, 0x0A, 3);
+  uint8_t before[MAX_HASH_SIZE];
+  memcpy(before, p.calculatePacketHash(), MAX_HASH_SIZE);
+  p.path_len = 1;            // removeSelfFromPath() before forwarding
+  p.path[0] = 0x50;
+  EXPECT_EQ(0, memcmp(before, p.calculatePacketHash(), MAX_HASH_SIZE));
+}
+
+TEST(PacketHashCache, RepeatedCallsReturnTheSameHash) {
+  Packet p = makeDirectPacket(PAYLOAD_TYPE_TXT_MSG, 0x0A, 2);
+  uint8_t first[MAX_HASH_SIZE];
+  memcpy(first, p.calculatePacketHash(), MAX_HASH_SIZE);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_EQ(0, memcmp(first, p.calculatePacketHash(), MAX_HASH_SIZE));
+  }
+}
+
+// Two TRACEs that differ only in the number of collected SNRs are different packets to the dedup table.
+TEST(PacketHashCache, TraceHashDiffersByPathLength) {
+  const uint8_t snrs[] = { 0x10, 0x20 };
+  Packet two = makeTracePacket(0x0A, snrs, 2);
+  Packet three = makeTracePacket(0x0A, snrs, 3);   // third byte 0x00
+  three.path[2] = 0x00;
+  EXPECT_NE(0, memcmp(two.calculatePacketHash(), three.calculatePacketHash(), MAX_HASH_SIZE));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
