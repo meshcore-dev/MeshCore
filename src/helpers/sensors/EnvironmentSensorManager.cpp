@@ -239,12 +239,27 @@ static void query_bme280(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
+// Sensors sleep between reads. Telemetry is read only when someone asks for
+// it, but these drivers leave their chip converting continuously after
+// begin(): INA219 ~0.7 mA, INA226/INA260/INA3221 ~0.35 mA, BMP280 ~0.5 mA at
+// x16 oversampling. Each one is put to sleep after init and runs one forced or
+// triggered conversion per query; the configuration is kept.
+
 #if ENV_INCLUDE_BMP280
 static uint8_t init_bmp280(TwoWire*, uint8_t addr) {
   // BMP280 static instance was constructed with TELEM_WIRE; begin() uses it.
-  return BMP280.begin(addr) ? 1 : 0;
+  if (!BMP280.begin(addr)) return 0;
+  // begin() leaves it in normal mode with 0.5 ms standby, i.e. measuring all
+  // the time. Forced mode with begin()'s oversampling: the readings do not change.
+  BMP280.setSampling(Adafruit_BMP280::MODE_FORCED,
+                     Adafruit_BMP280::SAMPLING_X16,
+                     Adafruit_BMP280::SAMPLING_X16,
+                     Adafruit_BMP280::FILTER_OFF,
+                     Adafruit_BMP280::STANDBY_MS_1);
+  return 1;
 }
 static void query_bmp280(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  if (!BMP280.takeForcedMeasurement()) return;
   lpp.addTemperature(ch, BMP280.readTemperature());
   lpp.addBarometricPressure(ch, BMP280.readPressure() / 100);
   lpp.addAltitude(ch, BMP280.readAltitude(TELEM_BMP280_SEALEVELPRESSURE_HPA));
@@ -303,9 +318,19 @@ static uint8_t init_ina3221(TwoWire* wire, uint8_t addr) {
   for (int i = 0; i < TELEM_INA3221_NUM_CHANNELS; i++) {
     if (INA3221.isChannelEnabled(i)) enabled++;
   }
+  INA3221.setMode(INA3221_MODE_POWER_DOWN);
   return enabled > 0 ? enabled : 1;
 }
 static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
+  // One triggered pass over the enabled channels (bus + shunt, 1.1 ms each at
+  // begin()'s settings) per telemetry channel asked for.
+  INA3221.getFlags();   // reading the mask/enable register clears a stale ready flag
+  INA3221.setMode(INA3221_MODE_SHUNT_BUS_TRIG);
+  uint32_t start = millis();
+  while (!(INA3221.getFlags() & INA3221_CONV_READY)) {
+    if (millis() - start > 30) { INA3221.setMode(INA3221_MODE_POWER_DOWN); return; }
+    delay(1);
+  }
   // sub_ch is the index of the nth enabled hardware channel.
   uint8_t seen = 0;
   for (int i = 0; i < TELEM_INA3221_NUM_CHANNELS; i++) {
@@ -316,11 +341,12 @@ static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
         lpp.addVoltage(ch, v);
         lpp.addCurrent(ch, c);
         lpp.addPower(ch, v * c);
-        return;
+        break;
       }
       seen++;
     }
   }
+  INA3221.setMode(INA3221_MODE_POWER_DOWN);
 }
 #endif
 
@@ -330,23 +356,40 @@ static Adafruit_INA219* active_ina219 = &INA219;
 
 static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
   active_ina219 = (addr == TELEM_INA219_ADDRESS) ? &INA219 : &INA219_ALT;
-  return active_ina219->begin(wire) ? 1 : 0;
+  if (!active_ina219->begin(wire)) return 0;
+  active_ina219->powerSave(true);   // power-down keeps the calibration
+  return active_ina219->success() ? 1 : 0;
 }
 static void query_ina219(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  active_ina219->powerSave(false);
+  if (!active_ina219->success()) return;   // bus gone: report nothing rather than stale zeros
+  // begin() selects 12-bit single-sample bus and shunt conversions, 532 us each:
+  // 3 ms covers the wake-up and one fresh pair with margin.
+  delay(3);
   lpp.addVoltage(ch, active_ina219->getBusVoltage_V());
   lpp.addCurrent(ch, active_ina219->getCurrent_mA() / 1000.0f);
   lpp.addPower(ch, active_ina219->getPower_mW() / 1000.0f);
+  active_ina219->powerSave(true);
 }
 #endif
 
 #if ENV_INCLUDE_INA260
 static uint8_t init_ina260(TwoWire* wire, uint8_t addr) {
-  return INA260.begin(addr, wire) ? 1 : 0;
+  if (!INA260.begin(addr, wire)) return 0;
+  INA260.setMode(INA260_MODE_SHUTDOWN);
+  return 1;
 }
 static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  INA260.setMode(INA260_MODE_TRIGGERED);  // one conversion, 2 x 1.1 ms at the defaults
+  uint32_t start = millis();
+  while (!INA260.conversionReady()) {
+    if (millis() - start > 20) { INA260.setMode(INA260_MODE_SHUTDOWN); return; }
+    delay(1);
+  }
   lpp.addVoltage(ch, INA260.readBusVoltage() / 1000.0f);
   lpp.addCurrent(ch, INA260.readCurrent() / 1000.0f);
   lpp.addPower(ch, INA260.readPower() / 1000.0f);
+  INA260.setMode(INA260_MODE_SHUTDOWN);
 }
 #endif
 
@@ -355,12 +398,18 @@ static uint8_t init_ina226(TwoWire*, uint8_t) {
   // INA226 static instance was constructed with address and wire.
   if (!INA226.begin()) return 0;
   INA226.setMaxCurrentShunt(TELEM_INA226_MAX_AMP, TELEM_INA226_SHUNT_VALUE);
-  return 1;
+  return INA226.shutDown() ? 1 : 0;
 }
 static void query_ina226(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  // one shunt + bus conversion: 2 x 1.1 ms at the defaults
+  if (!INA226.setModeShuntBusTrigger() || !INA226.waitConversionReady(20)) {
+    INA226.shutDown();
+    return;
+  }
   lpp.addVoltage(ch, INA226.getBusVoltage());
   lpp.addCurrent(ch, INA226.getCurrent_mA() / 1000.0f);
   lpp.addPower(ch, INA226.getPower_mW() / 1000.0f);
+  INA226.shutDown();
 }
 #endif
 
