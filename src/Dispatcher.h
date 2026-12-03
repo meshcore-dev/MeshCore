@@ -135,15 +135,18 @@ typedef uint32_t  DispatcherAction;
 // runtime-adaptive C via EWMA on overheard forwards was removed as over-engineering: the forward
 // latency is stable, so the EWMA converged to the same value a correctly-set static C0 gives.)
 #ifndef RESEND_DEFERRAL_FIXED_MS
-  // C0: fixed (airtime-INDEPENDENT) forward-latency component = relay processing + CAD-retry +
-  // quiet-dwell gate + scheduling. Recalibrated for SF10 + quiet-dwell from the long-message HW A/B
-  // (feature/repeated-sending-3, 2026-07-21): prompt-forward latency ~2.85 s minus the 2*airtime term
-  // (~1.56 s for a 160 B / ~780 ms-airtime packet) leaves a fixed residual of ~1.29 s median, with the
-  // prompt-forward cluster reaching ~1.76 s. The prior 600 ms was calibrated on SF8 observer runs and
-  // under-covered SF10 long messages, where the downstream forward alone takes 2-3 s — so the resend
-  // became eligible before the forward could cancel it and every long message picked up a redundant,
-  // colliding resend. 1500 ms covers the prompt-forward regime; a heavily congested repeater (forward
-  // pushed to 5-10 s) will still race, but that is a channel-load problem, not a window-sizing one.
+  // C0: fixed (airtime-INDEPENDENT) forward-latency component = relay processing + waiting for a
+  // busy channel + scheduling. 1500 ms was first calibrated on a test branch that also carried the
+  // quiet-dwell TX gate (SF10 long-message A/B, 2026-07-21). Quiet-dwell is NOT part of this change,
+  // so the value was checked on a hardware bench without it (2026-11-18: SF8 / BW 62.5, 32 direct
+  // messages of 60 and 160 characters over two relays, every third send disturbed by a jammer,
+  // passive observer log). There the next hop's forward began 0.65 s (median) to 1.67 s (p90) after
+  // the sender's transmission had ended, at most 2.63 s when the relay first had to wait for the
+  // jammer. With C0 = 1500 ms all 63 message forwards were inside the window; with 600 ms the resend
+  // would have raced four of them - forwards that the relay had to delay because of the jammer.
+  // The value is kept: a resend that
+  // fires early costs a colliding duplicate, one that waits costs recovery latency only. The cost at
+  // low spreading factors is that waiting time: a queued resend holds a pool slot for at least C0.
   #define RESEND_DEFERRAL_FIXED_MS   1500
 #endif
 #ifndef RESEND_DEFERRAL_AIRTIME_X

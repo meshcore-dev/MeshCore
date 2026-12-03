@@ -12,9 +12,47 @@ After every DIRECT packet is sent, the Dispatcher schedules a retransmission. Th
 
 Flow in detail:
 
-1. **Schedule the resend** – `Dispatcher::resendPacket()` runs after TX only for DIRECT packets with at least one relay hash in the path (`getPathHashCount() > 0`). It does not wait for a timeout; instead it re-queues the packet after a computed **cancel window** `W = C0 + K·airtime + margin + (attempt−1)·jitter`, capped at an airtime-proportional ceiling (`CAP_BASE + CAP_AIRTIME_X·airtime`). The window always outlasts the downstream forward for any packet length or spreading factor (a flat ceiling under-covered SF10 long messages, so every long packet fired a redundant, colliding resend), while staying as short as the airtime allows so the echo arrives before the resend fires.
-2. **Detect the forward and cancel** – In `Mesh::onRecvPacket()`, every received DIRECT packet is checked: is it a downstream forward of one of our own pending resends (`Packet::isRetryMatch()`)? If so, the resend is removed from the outbound queue (`removeOutboundByIdx`) — the current `outbound` packet and every queued entry alike. A deterministic per-hop busy-recheck bucket (`pathHashCount % 3`) keeps deferred resenders of the same chain from re-checking the channel on the same loop tick.
-3. **Non-invasive LBT** – Resends use *no* hardware CAD, but `isResendChannelActive()`: a pure IRQ/register read (preamble detection + RSSI margin above the noise floor). RX stays open so the forwarding echo is not missed. First sends still use normal CAD (collision avoidance is worth the momentary deafness).
+1. **Schedule the resend** – `Dispatcher::resendPacket()` runs after TX for DIRECT packets with at least one relay hash in the path (`getPathHashCount() > 0`), up to `max.resend` times. It does not wait for a timeout; instead it re-queues the packet with a **cancel window** `W = C0 + K·airtime + margin + (attempt−1)·jitter`, capped at an airtime-proportional ceiling (`CAP_BASE + CAP_AIRTIME_X·airtime`). While the resend waits, it occupies one pool slot.
+2. **Detect the forward and cancel** – In `Mesh::onRecvPacket()`, every received DIRECT packet is compared with the resends in our outbound queue (`Packet::isRetryMatch()`). A resend is cancelled only by a copy that is **strictly further down the path**, i.e. one with fewer remaining relay hashes than our own copy: every hop removes exactly one hash, so only such a copy proves that our next hop received the packet. A copy heard from upstream (the originator's or an earlier relay's resend) carries more hashes and is ignored — before, it cancelled the resend although the packet might not have got past our own next hop. The packet currently being transmitted is never touched. A deterministic per-hop busy-recheck bucket (`pathHashCount % 3`) keeps deferred resenders of the same chain from re-checking the channel on the same loop tick.
+3. **Non-invasive LBT** – Resends use *no* hardware CAD, but `isResendChannelActive()`: a pure IRQ/register read. RX stays open so the forwarding echo is not missed. First sends still use normal CAD (collision avoidance is worth the momentary deafness). Details below.
+
+### Cancel window
+
+`W = C0 + K·airtime + margin + (attempt−1)·jitter` with `C0 = 1500 ms`, `K = 2`, capped at `1500 ms + 3·airtime`. The airtime comes from `getEstAirtimeFor()` (configured SF, BW and CR), so one formula covers all spreading factors; the cap only bounds pathological cases.
+
+`C0` was first calibrated on a test branch that also carried the quiet-dwell TX gate, which is not part of this change. It was therefore checked on a hardware bench without quiet-dwell (2026-11-18: SF8, BW 62.5 kHz, 32 direct messages of 60 and 160 characters over two relays, every third send disturbed by a jammer, passive observer log):
+
+- The next hop's forward began 0.65 s (median) to 1.67 s (p90) after the sender's transmission had ended, at most 2.63 s when the relay first had to wait for the jammer. ACK forwards: 0.21 s median, 0.40 s maximum.
+- With `C0 = 1500 ms` all 63 message forwards were inside the window. With 600 ms the resend would have raced four of them — forwards that the relay had to delay because of the jammer, i.e. the situation the resend is for.
+- The resend went on air 2.88 s (60 characters) and 3.86 s (160 characters) after the first transmission ended, as the formula predicts.
+
+`C0` is therefore kept. A resend that fires early costs a colliding duplicate; one that waits costs recovery latency only. The price is paid on quiet channels: there every forward of that run was inside the window even with `C0 = 100 ms`, so a lost packet is recovered about 1.4 s later than necessary at SF8, and a pool slot is held that long.
+
+### Resend gate
+
+`isResendChannelActive()` (in `examples/simple_repeater`, `simple_room_server` and `companion_radio`) reports the channel busy when a LoRa preamble/header is being received or the live RSSI is at least `RESEND_INTERFERENCE_MARGIN` (12 dB) above the noise floor.
+
+- A resend is **never forced**. If the gate reports busy for longer than `getCADFailMaxDuration()` (4 s), the resend gets the check of a first send instead: it is sent when the channel is clear and dropped otherwise. Nothing is lost by dropping it — the first send went out, and the application layer can still retry the message. First sends keep the previous behaviour (forced after 4 s, `ERR_EVENT_CAD_TIMEOUT`).
+- The channel check and the removal from the queue are based on a single clock reading, so the packet that was checked is the packet that is sent.
+- The margin depends on the noise-floor estimator of `RadioLibWrapper` (mean of 64 samples below floor + 14 dB, resampled every 2 s, reset only by `resetAGC()`). A floor that sits too low makes the gate report busy more often and longer; one that sits too high makes it blind to interference. This change does not touch the estimator.
+- While a due resend waits at the gate it is at the head of the queue: first sends (priority 0) still go ahead of it, flood forwards and lower priorities wait behind it for up to 4 s per due resend.
+
+### Links that never echo
+
+If a next hop is never heard forwarding (asymmetric link, hidden node), no resend to it can be cancelled, and every packet through that hop would cost the full number of blind resends. Each node therefore keeps a small counter per next hop (`Dispatcher`, `RESEND_FEEDBACK_ENTRIES` = 8 hops, keyed by the prefix of the next hop's public key as carried in the path; for TRACE the next hop is read from the route in the payload):
+
+- A packet counts when its **second** resend went out and no forward of that hop has been overheard since the previous counted packet — neither the first send nor the first resend produced an echo.
+- After `RESEND_FEEDBACK_MAX_MISSES` (3) such packets in a row, that hop gets **one** resend per packet instead of `max.resend`.
+- The next overheard forward that cancels a resend resets the counter and restores the configured value.
+
+Properties:
+
+- Nothing is switched off: a hop that never echoes still gets its single extra copy.
+- Lossy but audible links keep the full number: a counter event needs two losses on the same packet (at 13 % loss per hop about 2 % of the packets), and every heard forward resets the counter.
+- A busy repeater whose forward arrives only after the second resend is treated like a hop that does not echo, and is reduced to one resend.
+- Final-hop and zero-hop resends have no next hop and are not counted. `max.resend ≤ 1` is unchanged.
+- The key is a path prefix (1–3 bytes), so two hops with the same prefix share one counter. A full table reuses the entry with the lowest count, i.e. it fails towards more resends, never towards fewer.
+- No timers.
 
 ### TRACE handling
 
@@ -24,7 +62,13 @@ At the final forwarding hop (destination does not forward) the packet is flagged
 
 ### Final-hop handling
 
-On the final relay hop there is no downstream forward to overhear — the destination does not forward. For **TXT_MSG with ACK** the destination acknowledges receipt with an ACK. This hop is allowed exactly one ACK-cancellable resend (flag `final_hop_ack_resend`). `Mesh::cancelPendingFinalHopResend()` cancels the oldest final-hop resend still sitting in the queue as soon as the ACK returns (FIFO, since ACKs are produced in delivery order). A resend already on air is deliberately not aborted (the destination dedups the duplicate via `wasSeen`).
+On the final relay hop there is no downstream forward to overhear — the destination does not forward. For **TXT_MSG with ACK** the destination acknowledges receipt with an ACK. This hop is allowed exactly one ACK-cancellable resend (flag `final_hop_ack_resend`, set for `TXT_MSG` only). `Mesh::cancelPendingFinalHopResend()` cancels the oldest queued final-hop resend as soon as an ACK is heard. A resend already on air is deliberately not aborted (the destination dedups the duplicate via `wasSeen`).
+
+Known limits of this mechanism:
+
+- A relay cannot compute the ACK CRC (it only sees the encrypted message), so the ACK is **not matched to the message**. The resend is cancelled on any zero-path direct ACK we hear and on any ACK that passes through us. On a repeater that is the final hop for several destinations, an ACK for one message can cancel the resend for another.
+- The resend always fires when the ACK returns along a different path, or when no ACK is sent.
+- Repeaters only acknowledge `TXT_TYPE_PLAIN`. A CLI command sent to a repeater therefore always gets one extra copy on its last hop.
 
 ## Configuration
 
@@ -32,18 +76,29 @@ On the final relay hop there is no downstream forward to overhear — the destin
 |---|---|---|
 | CLI `set max.resend <0–3>` / `get max.resend` | Default `2` | Maximum resend attempts for DIRECT packets. `0` disables the feature entirely. `get` also reports the resend ratio, e.g. `2, resends 64/173 (37%)`. Available on CommonCLI nodes (repeater/chat/room-server) **and on companion radios** via their USB/BLE CLI (`CMD_RUN_CLI_COMMAND` passthrough) — identical commands and reply format everywhere. |
 | `NodePrefs` (persisted) | `max_resend_attempts` | Saved/loaded via the ConfigSerializer prefs file; sanitised to 0–3. (The legacy binary migration path reads it at byte offset 295.) |
-| Companion-radio `CMD_SET_*` frame | Byte 6 in the path block | App-protocol path to set `max_resend_attempts` from the companion. |
-| `RESEND_INTERFERENCE_MARGIN` (compile-time) | Default `12` dB | Margin above the noise floor at which a resend is blocked (non-invasive LBT). |
+| Companion-radio `CMD_SET_OTHER_PARAMS` (38) | optional fifth data byte (frame length ≥ 6) | Sets `max_resend_attempts` (0–3) from the companion app; frames with four data bytes leave it unchanged. **Not yet coordinated with the app side** — please coordinate before another field is assigned to this offset. |
+| `RESEND_INTERFERENCE_MARGIN` (compile-time, `examples/*/MyMesh.cpp`) | Default `12` dB | Margin above the noise floor at which a resend is blocked (non-invasive LBT). |
 | `RESEND_DEFERRAL_*` (compile-time) | `C0 1500`, `K 2`, `margin 40`, `cap 1500 + 3·airtime`, `jitter 100` | Cancel-window model, in milliseconds/airtime multiples (see `src/Dispatcher.h`). |
+| `RESEND_FEEDBACK_ENTRIES`, `RESEND_FEEDBACK_MAX_MISSES` (compile-time) | `8`, `3` | Per-next-hop echo feedback: hops tracked, packets in a row without echo before a hop is reduced to one resend. |
 
 ## Implementation (core files)
 
-- `src/Dispatcher.cpp` / `.h` – `resendPacket()`, `resendWindowFor()`, `isResendChannelActive()`, `getMaxResendAttempts()`, pool-shedding skip, resend statistics.
+- `src/Dispatcher.cpp` / `.h` – `resendPacket()`, `resendWindowFor()`, `isResendChannelActive()`, `getMaxResendAttempts()`, the send decision in `checkSend()`, pool-shedding skip, resend statistics, per-next-hop echo feedback.
 - `src/Mesh.cpp` / `.h` – forwarding detection and resend cancellation in `onRecvPacket()` (generic DIRECT block + TRACE branch scan), `cancelPendingFinalHopResend()`, final-hop marking (`final_hop_ack_resend`, `no_retry`).
-- `src/Packet.cpp` / `.h` – cached packet hash (`hash`, `hash_hex`), `isRetryMatch()` (TRACE-specific vs. hash-based), fields `sending_attempts` / `no_retry` / `final_hop_ack_resend`.
-- `src/helpers/SimpleMeshTables.h` – dedicated ACK dedup table (`_acks[]`, via `ack_crc`), so multi-ACK/resend duplicates do not evict the flood-dedup entries.
-- `src/helpers/StaticPoolPacketManager.*` – `peek()` / `peekNextOutbound()` (non-consuming) and reset of `sending_attempts` / `no_retry` / `final_hop_ack_resend` in `free()` (see below).
-- `src/helpers/CommonCLI.*`, `docs/cli_commands.md`, `examples/*/MyMesh.*`, `NodePrefs.h` – config knobs and persistence.
+- `src/Packet.cpp` / `.h` – cached packet hash (`hash`, `hash_hex`), `isRetryMatch()` (strictly downstream copies only; TRACE vs. hash-based), fields `sending_attempts` / `no_retry` / `final_hop_ack_resend`.
+- `src/helpers/SimpleMeshTables.h` – dedicated ACK dedup table (`_acks[]`, 64 entries, keyed on CRC + attempt byte), so multi-ACK/resend duplicates do not evict the flood-dedup entries.
+- `src/helpers/StaticPoolPacketManager.*` – `peek()` / `peekNextOutbound()` (non-consuming) and reset of `sending_attempts` / `no_retry` / `final_hop_ack_resend` / hash cache in `free()` (see below).
+- `src/helpers/CommonCLI.*`, `docs/cli_commands.md`, `examples/*/MyMesh.*`, `src/helpers/CommonCLI.h` and `src/helpers/CompanionNodePrefs.h` (`NodePrefs`) – config knobs and persistence.
+
+## Tests
+
+`pio test -e native` — the test files pull the sources they exercise into their translation unit, no build-script changes needed:
+
+- `test_packet_retry_match` – `isRetryMatch()`: downstream / upstream / same-level copies for normal packets and TRACE, final hop, hash cache follows the TRACE path length.
+- `test_packet_queue` – `PacketQueue::peek()` vs. `get()`, priority, future entries, FIFO, `removeByIdx()`; pool reset in `free()`.
+- `test_dispatcher_resend` – window formula, gate selection, one clock reading per send decision, the 4 s limit, `resendPacket()` rules, pool shedding, echo feedback (table behaviour and through the send path).
+- `test_mesh_resend_cancel` – `Mesh::onRecvPacket()` with a real pool: upstream copy does not cancel, downstream copy cancels, final hop, TRACE, echo feedback.
+- `test_mesh_tables` – ACK dedup table: CRC + attempt byte, short ACKs, wrap-around, clear.
 
 ## Note: pool-reuse fix
 
@@ -51,6 +106,6 @@ On the final relay hop there is no downstream forward to overhear — the destin
 
 ## Status & scope
 
-- Rebased on `upstream/dev`; three commits: simulator hooks, the resend feature, and the TRACE resend fixes (found by @Kernel-Error, measured by @m0urs — see m0urs/MeshCore#25, m0urs/MeshCore#26).
+- Rebased on `upstream/dev`. Commits: simulator hooks, the resend feature, the TRACE resend fixes (found by @Kernel-Error, measured by @m0urs — see m0urs/MeshCore#25, m0urs/MeshCore#26), `set/get max.resend` in the companion CLI, and the fixes from the review of 2026-12-02: strictly downstream cancel, ACK table key, send decision without forced resend, hash cache, simulator-only `thread_local`, echo feedback for links that never echo.
 - Applies exclusively to **DIRECT/TRACE-routed** traffic. Flood traffic is unaffected.
 - Only active when `max.resend > 0` (default `2`).
