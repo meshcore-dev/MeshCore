@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -261,6 +261,33 @@
     
   
     CLI Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CLI
   
 
     
@@ -653,6 +680,50 @@
     <span class="md-ellipsis">
       
         Noise Floor (NoiseFloor response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#capabilities-capabilities-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capabilities (Capabilities response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agc-reset-interval-setagcresetinterval-agcresetinterval-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AGC Reset Interval (SetAgcResetInterval / AgcResetInterval response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fem-state-setfemstate-femstate-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FEM State (SetFemState / FemState response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rx-boosted-gain-setrxboostedgain-rxboostedgain-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RX Boosted Gain (SetRxBoostedGain / RxBoostedGain response)
       
     </span>
   </a>
@@ -1253,6 +1324,50 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#capabilities-capabilities-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capabilities (Capabilities response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agc-reset-interval-setagcresetinterval-agcresetinterval-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AGC Reset Interval (SetAgcResetInterval / AgcResetInterval response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fem-state-setfemstate-femstate-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FEM State (SetFemState / FemState response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rx-boosted-gain-setrxboostedgain-rxboostedgain-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RX Boosted Gain (SetRxBoostedGain / RxBoostedGain response)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#stats-stats-response" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1689,10 +1804,45 @@
 <td><code>0x1A</code></td>
 <td>-</td>
 </tr>
+<tr>
+<td>GetCapabilities</td>
+<td><code>0x1B</code></td>
+<td>-</td>
+</tr>
+<tr>
+<td>SetAgcResetInterval</td>
+<td><code>0x1C</code></td>
+<td>Seconds (2): 0=disable, 0-1020</td>
+</tr>
+<tr>
+<td>GetAgcResetInterval</td>
+<td><code>0x1D</code></td>
+<td>-</td>
+</tr>
+<tr>
+<td>SetFemState</td>
+<td><code>0x1E</code></td>
+<td>Apply mask (1) + Value mask (1)</td>
+</tr>
+<tr>
+<td>GetFemState</td>
+<td><code>0x1F</code></td>
+<td>-</td>
+</tr>
+<tr>
+<td>SetRxBoostedGain</td>
+<td><code>0x20</code></td>
+<td>Enable (1): 0x00=disable, nonzero=enable</td>
+</tr>
+<tr>
+<td>GetRxBoostedGain</td>
+<td><code>0x21</code></td>
+<td>-</td>
+</tr>
 </tbody>
 </table>
 <h3 id="response-sub-commands-tnc-to-host">Response Sub-commands (TNC to Host)</h3>
-<p>Response codes use the high-bit convention: <code>response = command | 0x80</code>. Generic and unsolicited responses use the <code>0xF0</code>+ range.</p>
+<p>Response codes use the high-bit convention: <code>response = command | 0x80</code>. Generic and unsolicited responses use the <code>0xF0</code>+ range. Set commands that report state (SetSignalReport, SetAgcResetInterval, SetFemState, SetRxBoostedGain) reply with the matching Get response, so <code>0x9C</code>, <code>0x9E</code> and <code>0xA0</code> are never sent.</p>
 <table>
 <thead>
 <tr>
@@ -1813,6 +1963,26 @@
 <td>Status (1): 0x00=disabled, 0x01=enabled</td>
 </tr>
 <tr>
+<td>Capabilities</td>
+<td><code>0x9B</code></td>
+<td>Feature bits (4)</td>
+</tr>
+<tr>
+<td>AgcResetInterval</td>
+<td><code>0x9D</code></td>
+<td>Effective seconds (2)</td>
+</tr>
+<tr>
+<td>FemState</td>
+<td><code>0x9F</code></td>
+<td>Capability mask (1) + Value mask (1)</td>
+</tr>
+<tr>
+<td>RxBoostedGain</td>
+<td><code>0xA1</code></td>
+<td>Status (1): 0x00=disabled, 0x01=enabled</td>
+</tr>
+<tr>
 <td>OK</td>
 <td><code>0xF0</code></td>
 <td>-</td>
@@ -1878,6 +2048,11 @@
 <td>TxBusy</td>
 <td><code>0x07</code></td>
 <td>Radio TX busy, or host output queue full</td>
+</tr>
+<tr>
+<td>Unsupported</td>
+<td><code>0x08</code></td>
+<td>Command known, but not supported by this board</td>
 </tr>
 </tbody>
 </table>
@@ -1999,7 +2174,166 @@
 </tr>
 </tbody>
 </table>
-<p>The modem recalibrates the noise floor every 2 seconds with an AGC reset every 30 seconds.</p>
+<p>The modem recalibrates the noise floor every 2 seconds. AGC resets follow the configured AGC reset interval (default 32 seconds).</p>
+<h3 id="capabilities-capabilities-response">Capabilities (Capabilities response)</h3>
+<p>All values little-endian. Hosts should probe capabilities rather than infer them from the firmware version: boards running the same version expose different hardware controls. Firmware older than version 2 answers GetCapabilities with <code>UnknownCmd</code>; treat that as no capabilities.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Size</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Feature bits</td>
+<td>4 bytes</td>
+<td>uint32_t, see below</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Bit</th>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>0x01</code></td>
+<td>AGC reset interval control (always set)</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>0x02</code></td>
+<td>External FEM RX (LNA) gain control</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>0x04</code></td>
+<td>External FEM TX (PA) gain control</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>0x08</code></td>
+<td>Radio chip boosted RX gain control</td>
+</tr>
+</tbody>
+</table>
+<p>Remaining bits are reserved and sent as 0.</p>
+<h3 id="agc-reset-interval-setagcresetinterval-agcresetinterval-response">AGC Reset Interval (SetAgcResetInterval / AgcResetInterval response)</h3>
+<p>All values little-endian.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Size</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seconds</td>
+<td>2 bytes</td>
+<td>uint16_t, 0 = disabled, maximum 1020</td>
+</tr>
+</tbody>
+</table>
+<p>The modem periodically resets the radio's AGC while idle (no transmission in progress and host output not backed up). The interval has 4-second resolution, matching the MeshCore <code>agc.reset.interval</code> setting: requested values are rounded down to a multiple of 4, so 1-3 disable the reset. Values above 1020 return <code>InvalidParam</code>. SetAgcResetInterval replies with the AgcResetInterval response carrying the effective value, and restarts the countdown from the time of the request.</p>
+<p>The default is 32 seconds (previously a fixed 30; changed so the default is a settable 4-second multiple). The setting is not persisted; hosts should re-send it after reconnecting or rebooting the modem.</p>
+<h3 id="fem-state-setfemstate-femstate-response">FEM State (SetFemState / FemState response)</h3>
+<p>Controls the board's external LoRa front-end module gain. This is separate from the radio chip's own RX boosted gain. TX/RX switching of the FEM is handled by the board and is not affected by these settings.</p>
+<table>
+<thead>
+<tr>
+<th>Bit</th>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>0x01</code></td>
+<td>RX gain (LNA enabled)</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>0x02</code></td>
+<td>TX gain (PA high gain enabled)</td>
+</tr>
+</tbody>
+</table>
+<p>SetFemState data:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Size</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Apply mask</td>
+<td>1 byte</td>
+<td>Bits to change; bits not set are left as-is</td>
+</tr>
+<tr>
+<td>Value mask</td>
+<td>1 byte</td>
+<td>New value for each bit in the apply mask</td>
+</tr>
+</tbody>
+</table>
+<p>FemState response data:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Size</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Capability mask</td>
+<td>1 byte</td>
+<td>Bits this board can control</td>
+</tr>
+<tr>
+<td>Value mask</td>
+<td>1 byte</td>
+<td>Current state; always 0 for uncontrollable bits</td>
+</tr>
+</tbody>
+</table>
+<p>Example: enable RX gain without changing TX gain: apply <code>0x01</code>, value <code>0x01</code>.</p>
+<p>If any bit in the apply mask is not in the board's capability mask (including reserved bits), the modem replies <code>Unsupported</code> and changes nothing. Otherwise SetFemState replies with the FemState response carrying the state read back from the board; if a bit differs from the request, that change did not take effect. SetFemState and GetFemState requests, including their error replies, are answered strictly in the order received. A SetFemState received while a packet is on air (before its TxDone is queued) is held and applied after TxDone, so its reply follows TxDone, and FEM requests that arrive after it wait behind it. Up to 4 FEM requests can wait; beyond that the modem replies <code>TxBusy</code> immediately. Capabilities come from the board's own <code>get/set radio.fem.rxgain</code> and <code>radio.fem.txgain</code> CLI commands (see <a href="../cli_commands/">cli_commands.md</a>): a gain is controllable when the board answers <code>get</code> with <code>&gt; on</code> or <code>&gt; off</code>. Any board that implements those commands is supported without KISS changes, and a board with a fixed, board-managed FEM (for example RAK3401) reports none. Changes made over KISS are not saved to the board's preferences.</p>
+<p>The setting is not persisted; the board's power-on default applies after reboot.</p>
+<h3 id="rx-boosted-gain-setrxboostedgain-rxboostedgain-response">RX Boosted Gain (SetRxBoostedGain / RxBoostedGain response)</h3>
+<p>Controls the radio chip's own boosted RX gain mode (SX1262, SX1268, LLCC68, LR11x0, LR2021), the equivalent of the MeshCore <code>radio.rxgain</code> setting. This is independent of the external FEM RX gain controlled by SetFemState; a board can support either, both or neither.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Size</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Status</td>
+<td>1 byte</td>
+<td>0x00 = power-saving, 0x01 = boosted</td>
+</tr>
+</tbody>
+</table>
+<p>SetRxBoostedGain always replies with the RxBoostedGain response carrying the effective state read back from the radio; if it differs from the requested value, the change did not take effect. Some radios must drop to standby to apply it, so the modem replies <code>TxBusy</code> and changes nothing while a packet is on air or host output is backed up; retry later. Before applying, any completed received packet is delivered to the host first. A packet still being received at that moment can be lost. Radios whose driver has no boosted RX gain control (for example SX127x and STM32WLx) do not set capability bit 3 and reply <code>Unsupported</code> to both commands. The power-on default is the build's <code>SX126X_RX_BOOSTED_GAIN</code> setting; the value is not persisted, and periodic AGC resets preserve it.</p>
 <h3 id="stats-stats-response">Stats (Stats response)</h3>
 <p>All values little-endian.</p>
 <table>
