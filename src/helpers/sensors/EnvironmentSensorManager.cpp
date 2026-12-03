@@ -242,8 +242,9 @@ static void query_bme280(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 // Sensors sleep between reads. Telemetry is read only when someone asks for
 // it, but these drivers leave their chip converting continuously after
 // begin(): INA219 ~0.7 mA, INA226/INA260/INA3221 ~0.35 mA, BMP280 ~0.5 mA at
-// x16 oversampling. Each one is put to sleep after init and runs one forced or
-// triggered conversion per query; the configuration is kept.
+// x16 oversampling (SHTC3 only idles, ~45 uA, until its first read). Each one
+// is put to sleep after init and runs one forced or triggered conversion per
+// query; the configuration is kept.
 
 #if ENV_INCLUDE_BMP280
 static uint8_t init_bmp280(TwoWire*, uint8_t addr) {
@@ -269,7 +270,11 @@ static void query_bmp280(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 #if ENV_INCLUDE_SHTC3
 static uint8_t init_shtc3(TwoWire* wire, uint8_t) {
   // Adafruit_SHTC3::begin() does not accept an address (fixed at 0x70).
-  return SHTC3.begin(wire) ? 1 : 0;
+  if (!SHTC3.begin(wire)) return 0;
+  // begin() wakes it and leaves it idle (~45 uA) until the first read, after
+  // which getEvent() puts it back to sleep (~0.3 uA) on its own.
+  SHTC3.sleep(true);
+  return 1;
 }
 static void query_shtc3(uint8_t ch, uint8_t, CayenneLPP& lpp) {
   sensors_event_t humidity, temp;
