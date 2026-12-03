@@ -21,6 +21,7 @@ struct ClientInfo {
   uint32_t last_timestamp;   // by THEIR clock  (transient)
   uint32_t last_req_timestamp;
   uint32_t last_activity;    // by OUR clock    (transient)
+  bool shared_login;         // logged in with a guest or read-only password, never saved (transient)
   union  {
     struct {
       uint32_t sync_since;  // sync messages SINCE this timestamp (by OUR clock)
@@ -61,9 +62,10 @@ public:
   bool clear();
 
   ClientInfo* getClient(const uint8_t* pubkey, int key_len);
-  // When the table is full, evicts the least active non-admin. If every entry is an admin, evicts the
-  // least active admin only when can_evict_admin is set (an admin login); otherwise returns NULL.
-  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool can_evict_admin = false);
+  // When the table is full, evicts the least active unsaved entry (guest or shared login), else the least
+  // active saved non-admin (never for a shared login). If neither exists, evicts the least active admin
+  // only when can_evict_admin is set (an admin login); otherwise returns NULL.
+  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_login=false, bool can_evict_admin=false);
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }
