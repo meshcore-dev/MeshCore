@@ -35,11 +35,12 @@ public:
 
 class FakeClock : public mesh::MillisecondClock {
 public:
-  uint32_t now = 1000;
+  // Kept in the width of millis() on a 64-bit host, so that a test can cross the 32-bit wrap.
+  unsigned long now = 1000;
   uint32_t step = 0;              // advance by this on every reading (0 = stand still)
 
   unsigned long getMillis() override {
-    const uint32_t t = now;
+    const unsigned long t = now;
     now += step;
     return t;
   }
@@ -379,6 +380,151 @@ TEST_F(DispatcherFixture, BlockedFirstSendIsStillForcedAfterTheMaximumDuration) 
   }
 
   EXPECT_EQ(1, radio.tx_count);
+  EXPECT_NE(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+}
+
+// ── the busy count belongs to the packet at the head of the queue ──────────
+
+// A resend waits at the gate and is then cancelled because the next hop's forward is overheard.
+// Nothing is due any more, so nothing waits for the channel: the next packet that finds the
+// channel busy gets its own maximum duration and is not treated as if it had already waited.
+TEST_F(DispatcherFixture, NothingDueEndsTheBusyCount) {
+  queuePacket(1, 0, 2, 1);
+  d.resend_gate_busy = true;
+  d.loop();                                 // the resend finds the gate busy: its count starts here
+
+  pool.free(pool.removeOutboundByIdx(0));   // the forward is overheard, the resend is cancelled
+  d.loop();                                 // nothing is due any more
+
+  d.resend_gate_busy = false;
+  radio.receiving = true;                   // from now on the normal carrier sense is busy
+  queuePacket(0, 0, 2, 0);                  // a first send, a good while later
+  clock.now += 5000;
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);             // not forced at its first check
+  EXPECT_EQ(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+
+  for (int i = 0; i < 12; i++) {            // 12 x 500 ms > the 4 s maximum
+    clock.now += 500;
+    d.loop();
+  }
+  EXPECT_EQ(1, radio.tx_count);             // forced after its own maximum duration, as before
+  EXPECT_NE(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+}
+
+// The same for the next resend: it waits at the gate for its own maximum duration instead of
+// being dropped at its first check.
+TEST_F(DispatcherFixture, NothingDueEndsTheBusyCountForTheNextResend) {
+  queuePacket(1, 0, 2, 1);
+  d.resend_gate_busy = true;
+  d.loop();
+
+  pool.free(pool.removeOutboundByIdx(0));
+  d.loop();                                 // nothing is due any more
+
+  queuePacket(1, 0, 2, 1);                  // a new resend, a good while later
+  radio.receiving = true;                   // both checks report the channel busy
+  clock.now += 5000;
+  d.loop();
+  EXPECT_EQ(1, pool.getOutboundTotal());    // still queued, not dropped at its first check
+  EXPECT_EQ(0, radio.receiving_checks);
+
+  for (int i = 0; i < 12; i++) {
+    clock.now += 500;
+    d.loop();
+  }
+  EXPECT_EQ(0, pool.getOutboundTotal());    // dropped once its own maximum duration is over
+  EXPECT_EQ(0, radio.tx_count);
+}
+
+// The cancelled resend is not the only due packet: the queue never becomes empty. The next packet
+// takes the head and must not inherit the count of the cancelled one.
+TEST_F(DispatcherFixture, CancelledHeadPacketDoesNotPassItsCountToTheNextPacket) {
+  queuePacket(1, 0, 2, 1);                  // a resend, and behind it
+  mesh::Packet* behind = queuePacket(2, 0, 2, 0);   // a lower-priority packet, both due now
+  d.resend_gate_busy = true;
+  d.loop();                                 // the resend is at the head and finds the gate busy
+
+  for (int i = 0; i < 7; i++) {             // it waits there for 3.5 s
+    clock.now += 500;
+    d.loop();
+  }
+
+  pool.free(pool.removeOutboundByIdx(0));   // the resend is cancelled, the other packet stays
+  d.resend_gate_busy = false;
+  radio.receiving = true;                   // the normal carrier sense is busy for that one
+  clock.now += 1000;                        // 4.5 s after the resend started waiting
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);             // not forced: its count has only just begun
+  EXPECT_EQ(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+  EXPECT_EQ(behind, pool.getOutboundByIdx(0));
+}
+
+// A first send becomes due while a resend waits at the gate. It goes ahead of the resend and gets
+// the other channel check: it must not be treated as if it had been waiting all that time.
+TEST_F(DispatcherFixture, PacketThatPreemptsTheHeadGetsItsOwnCount) {
+  queuePacket(1, 0, 2, 1);
+  d.resend_gate_busy = true;
+  d.loop();                                 // the resend's count starts here
+
+  for (int i = 0; i < 7; i++) {             // the gate stays busy for 3.5 s
+    clock.now += 500;
+    d.loop();
+  }
+
+  radio.receiving = true;
+  queuePacket(0, 0, 2, 0);                  // a first send, due now: it goes ahead of the resend
+  clock.now += 600;                         // 4.1 s after the resend started waiting
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);             // not forced onto the busy channel
+  EXPECT_EQ(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+  EXPECT_EQ(2, pool.getOutboundTotal());
+}
+
+// The slot of the cancelled packet is handed out again before checkSend() runs: an ACK cancels a
+// final-hop resend and is forwarded in the same call. The new packet sits at the same address, so
+// only clearing the count when the old packet is released tells the two apart.
+TEST_F(DispatcherFixture, ReleasedHeadPacketEndsItsCountEvenWhenItsSlotIsUsedAgainAtOnce) {
+  mesh::Packet* resend = queuePacket(1, 0, 2, 1);
+  while (pool.getFreeCount() > 0) pool.allocNew();   // pool exhausted: the released slot is the next one handed out
+  d.resend_gate_busy = true;
+  d.loop();                                 // the resend's count starts here
+
+  clock.now += 5000;
+  mesh::Packet* removed = pool.removeOutboundByIdx(0);
+  ASSERT_EQ(resend, removed);
+  d.releasePacket(removed);                 // as the cancel paths in Mesh do
+  mesh::Packet* next = pool.allocNew();     // the same slot, before checkSend() runs again
+  ASSERT_EQ(resend, next);
+  fillDirectPacket(next, 2);
+  pool.queueOutbound(next, 0, 0);
+
+  d.resend_gate_busy = false;
+  radio.receiving = true;
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);             // not forced onto the busy channel
+  EXPECT_EQ(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+
+  for (int i = 0; i < 15; i++) pool.free(pool.allocNew());   // return the slots held to exhaust the pool
+}
+
+// The count is kept in the width of millis(). Across the 49.7-day wrap the elapsed time must come
+// out small; a wider variable on a 64-bit host would turn it into a huge value and force the send.
+TEST_F(DispatcherFixture, BusyCountWrapsLikeMillis) {
+  clock.now = 0xFFFFF800UL;                 // 2048 ms before millis() wraps
+  queuePacket(0, 0xFFFFF800u, 2, 0);        // due now
+  radio.receiving = true;
+  clock.now += 10;
+  d.loop();                                 // the count starts at 0xFFFFF80A
+
+  clock.now += 2500;                        // millis() has wrapped and reads 0x1CE: 2.5 s have passed
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);             // still inside the maximum duration
+  EXPECT_EQ(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
+
+  clock.now += 1600;                        // 4.1 s in total
+  d.loop();
+  EXPECT_EQ(1, radio.tx_count);             // forced once its own 4 s are over
   EXPECT_NE(0, d.errFlags() & ERR_EVENT_CAD_TIMEOUT);
 }
 

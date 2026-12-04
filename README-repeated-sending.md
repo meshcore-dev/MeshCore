@@ -34,6 +34,7 @@ Flow in detail:
 
 - A resend is **never forced**. If the gate reports busy for longer than `getCADFailMaxDuration()` (4 s), the resend gets the check of a first send instead: it is sent when the channel is clear and dropped otherwise. Nothing is lost by dropping it — the first send went out, and the application layer can still retry the message. First sends keep the previous behaviour (forced after 4 s, `ERR_EVENT_CAD_TIMEOUT`).
 - The channel check and the removal from the queue are based on a single clock reading, so the packet that was checked is the packet that is sent.
+- The 4 s limit counts per packet. It starts when the packet at the head of the queue first finds the channel busy, and it ends when that packet is sent, dropped or cancelled, when another packet takes its place, or when nothing is due. A resend that is cancelled while it waits at the gate therefore leaves nothing behind: the next packet gets its own 4 s. (Before, the start time stayed, and the next packet that found the channel busy more than 4 s later was forced, or dropped as a resend, at its first check.)
 - The margin depends on the noise-floor estimator of `RadioLibWrapper` (mean of 64 samples below floor + 14 dB, resampled every 2 s, reset only by `resetAGC()`). A floor that sits too low makes the gate report busy more often and longer; one that sits too high makes it blind to interference. This change does not touch the estimator.
 - While a due resend waits at the gate it is at the head of the queue: first sends (priority 0) still go ahead of it, flood forwards and lower priorities wait behind it for up to 4 s per due resend.
 
@@ -84,7 +85,7 @@ Known limits of this mechanism:
 ## Implementation (core files)
 
 - `src/Dispatcher.cpp` / `.h` – `resendPacket()`, `resendWindowFor()`, `isResendChannelActive()`, `getMaxResendAttempts()`, the send decision in `checkSend()`, pool-shedding skip, resend statistics, per-next-hop echo feedback.
-- `src/Mesh.cpp` / `.h` – forwarding detection and resend cancellation in `onRecvPacket()` (generic DIRECT block + TRACE branch scan), `cancelPendingFinalHopResend()`, final-hop marking (`final_hop_ack_resend`, `no_retry`).
+- `src/Mesh.cpp` / `.h` – forwarding detection and resend cancellation in `onRecvPacket()` (generic DIRECT block + TRACE branch scan), `cancelPendingFinalHopResend()`, final-hop marking (`final_hop_ack_resend`, `no_retry`). A cancelled resend is released through `Dispatcher::releasePacket()`, which also ends its count at the busy channel.
 - `src/Packet.cpp` / `.h` – cached packet hash (`hash`, `hash_hex`), `isRetryMatch()` (strictly downstream copies only; TRACE vs. hash-based), fields `sending_attempts` / `no_retry` / `final_hop_ack_resend`.
 - `src/helpers/SimpleMeshTables.h` – dedicated ACK dedup table (`_acks[]`, 64 entries, keyed on CRC + attempt byte), so multi-ACK/resend duplicates do not evict the flood-dedup entries.
 - `src/helpers/StaticPoolPacketManager.*` – `peek()` / `peekNextOutbound()` (non-consuming) and reset of `sending_attempts` / `no_retry` / `final_hop_ack_resend` / hash cache in `free()` (see below).
@@ -96,7 +97,7 @@ Known limits of this mechanism:
 
 - `test_packet_retry_match` – `isRetryMatch()`: downstream / upstream / same-level copies for normal packets and TRACE, final hop, hash cache follows the TRACE path length.
 - `test_packet_queue` – `PacketQueue::peek()` vs. `get()`, priority, future entries, FIFO, `removeByIdx()`; pool reset in `free()`.
-- `test_dispatcher_resend` – window formula, gate selection, one clock reading per send decision, the 4 s limit, `resendPacket()` rules, pool shedding, echo feedback (table behaviour and through the send path).
+- `test_dispatcher_resend` – window formula, gate selection, one clock reading per send decision, the 4 s limit, the busy count of the packet at the head of the queue (empty queue, cancelled or preempted head, slot used again at once, clock wrap), `resendPacket()` rules, pool shedding, echo feedback (table behaviour and through the send path).
 - `test_mesh_resend_cancel` – `Mesh::onRecvPacket()` with a real pool: upstream copy does not cancel, downstream copy cancels, final hop, TRACE, echo feedback.
 - `test_mesh_tables` – ACK dedup table: CRC + attempt byte, short ACKs, wrap-around, clear.
 

@@ -285,8 +285,11 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
 }
 
 void Dispatcher::checkSend() {
-  if (_mgr->getOutboundCount(_ms->getMillis()) == 0) return;
-  
+  if (_mgr->getOutboundCount(_ms->getMillis()) == 0) {
+    clearCadBusy();   // nothing is due, so nothing is waiting for the channel any more
+    return;
+  }
+
   updateTxBudget();
   
   uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
@@ -309,12 +312,19 @@ void Dispatcher::checkSend() {
   // can still overhear the downstream forward → resend cancellation. First sends keep
   // the CAD-based carrier sense (collision avoidance worth the momentary deafness).
   Packet* pending = _mgr->peekNextOutbound(now);
+  // The count of the busy channel belongs to this one packet. If another packet is at the head
+  // now (the earlier one was cancelled while waiting at the gate, or this one is due and comes
+  // first), it starts its own count: the time the other one waited is not its own.
+  if (pending != cad_busy_pkt) {
+    clearCadBusy();
+  }
   bool resend_lbt = pending && pending->isRouteDirect() && pending->sending_attempts > 0;
   bool channel_busy = resend_lbt ? isResendChannelActive() : _radio->isReceiving();
 
   if (channel_busy) {
     if (cad_busy_start == 0) {
       cad_busy_start = now;   // record when CAD busy state started
+      cad_busy_pkt = pending;
     }
 
     if (now - cad_busy_start > getCADFailMaxDuration()) {
@@ -328,7 +338,7 @@ void Dispatcher::checkSend() {
           MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): channel still busy, dropping queued resend",
                              getLogDateTime());
           if (drop) releasePacket(drop);
-          cad_busy_start = 0;  // reset busy state
+          clearCadBusy();  // reset busy state
           return;
         }
       } else {
@@ -358,7 +368,7 @@ void Dispatcher::checkSend() {
       return;
     }
   }
-  cad_busy_start = 0;  // reset busy state
+  clearCadBusy();  // reset busy state
 
   outbound = _mgr->getNextOutbound(now);
   if (outbound) {
@@ -421,6 +431,9 @@ Packet* Dispatcher::obtainNewPacket() {
 }
 
 void Dispatcher::releasePacket(Packet* packet) {
+  if (packet == cad_busy_pkt) {
+    clearCadBusy();   // a cancelled resend no longer waits for the channel
+  }
   _mgr->free(packet);
 }
 
