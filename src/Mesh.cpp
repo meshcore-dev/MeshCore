@@ -154,20 +154,9 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
     }
 
     // For direct packets with no relay hashes (zero-hop, addressed straight to us),
-    // no further path-based processing applies.
-    // A destination's receipt-ACK for a TXT_MSG we delivered as the final relay hop arrives
-    // exactly this way: zero-path direct, because the destination ACKs its immediate
-    // neighbour (it has no usable multi-hop return path to the originator, so the ACK only
-    // travels one hop). The ACK-relay branch below is gated on is_next_hop, which requires
-    // getPathHashCount() > 0 — unreachable for such an ACK. Cancel any pending final-hop
-    // resend here, before the early-exit, so the resend does not fire after a delivery the
-    // destination has already acknowledged.
-    if (pkt->getPathHashCount() == 0) {
-      if (pkt->getPayloadType() == PAYLOAD_TYPE_ACK) {
-        cancelPendingFinalHopResend();
-      }
-      goto direct_path_done;
-    }
+    // no further path-based processing applies. A zero-hop ACK is handled where the flood ACKs
+    // are handled, in the switch below.
+    if (pkt->getPathHashCount() == 0) goto direct_path_done;
 
     // check for 'early received' ACK
     if (pkt->getPayloadType() == PAYLOAD_TYPE_ACK) {
@@ -184,14 +173,13 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       if (pkt->getPayloadType() == PAYLOAD_TYPE_MULTIPART) {
         return forwardMultipartDirect(pkt, d);
       } else if (pkt->getPayloadType() == PAYLOAD_TYPE_ACK) {
-        // This ACK is addressed back along the return path with us as the next hop, i.e. it
-        // transits back through the very relay that delivered the original message. That is
-        // proof the destination received it: cancel any pending final-hop resend so we do not
-        // needlessly retransmit to the destination.
-        cancelPendingFinalHopResend();
-
         if (!_tables->wasSeen(pkt)) {  // don't retransmit!
           _tables->markSeen(pkt);
+          // This ACK travels back along the return path with us as the next hop, i.e. it passes
+          // through the relay that delivered the message: proof that the destination received it.
+          // Cancel one pending final-hop resend, so that it is not sent needlessly. Only for the
+          // first copy: a repeated one must not cancel a second resend.
+          cancelPendingFinalHopResend();
           removeSelfFromPath(pkt);
           routeDirectRecvAcks(pkt, d);
         }
@@ -237,6 +225,14 @@ direct_path_done:
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete ACK packet", getLogDateTime());
       } else if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
+        // An ACK heard straight from a neighbour, with no relay hashes yet. A destination that
+        // has no return path to the originator sends its ACK as a flood, so it arrives here and
+        // not in the direct branch above. It proves that a message we delivered as the final
+        // relay hop has arrived: cancel the pending final-hop resend. Checked here, before
+        // routeRecvPacket() appends this node's hash, and only for the first copy of the ACK.
+        if (pkt->getPathHashCount() == 0) {
+          cancelPendingFinalHopResend();
+        }
         onAckRecv(pkt, ack_crc);
         action = routeRecvPacket(pkt);
       }
@@ -457,10 +453,13 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
 }
 
 void Mesh::cancelPendingFinalHopResend() {
-  // The destination has ACKed receipt. ACKs are produced in delivery order and (for the
-  // direct zero-path ACKs a companion sends) travel only one hop back to us, so the OLDEST
-  // pending final-hop resend corresponds to the message this ACK acknowledges (FIFO). Cancel
-  // exactly one — the earliest still-queued resend.
+  // A destination has ACKed receipt. ACKs are produced in delivery order, so the OLDEST pending
+  // final-hop resend is taken as the one for the message this ACK acknowledges (FIFO). Cancel
+  // exactly one — the earliest still-queued resend. Called when an ACK is heard straight from a
+  // neighbour (no relay hashes yet: the flood ACK of a destination without a return path, or a
+  // zero-hop direct ACK) and when an ACK travels back along the return path with us as next hop.
+  // The message is encrypted for the relay, so the ACK cannot be matched to it: an ACK for
+  // another message, or of another neighbour, can cancel this resend instead.
   //
   // The sending_attempts > 0 guard is essential: it selects only actual resends (the attempt
   // counter is bumped in resendPacket() before re-queueing) and never the original final-hop

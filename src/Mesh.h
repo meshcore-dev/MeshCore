@@ -31,7 +31,7 @@ class Mesh : public Dispatcher {
 
   void removeSelfFromPath(Packet* packet);
   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
-  void cancelPendingFinalHopResend();  // drop a queued final-hop resend when the destination's ACK transits back
+  void cancelPendingFinalHopResend();  // drop one queued final-hop resend when an ACK of the destination is heard
   //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
   DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
 

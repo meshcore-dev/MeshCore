@@ -63,13 +63,20 @@ At the final forwarding hop (destination does not forward) the packet is flagged
 
 ### Final-hop handling
 
-On the final relay hop there is no downstream forward to overhear — the destination does not forward. For **TXT_MSG with ACK** the destination acknowledges receipt with an ACK. This hop is allowed exactly one ACK-cancellable resend (flag `final_hop_ack_resend`, set for `TXT_MSG` only). `Mesh::cancelPendingFinalHopResend()` cancels the oldest queued final-hop resend as soon as an ACK is heard. A resend already on air is deliberately not aborted (the destination dedups the duplicate via `wasSeen`).
+On the final relay hop there is no downstream forward to overhear — the destination does not forward. For **TXT_MSG with ACK** the destination acknowledges receipt with an ACK. This hop is allowed exactly one ACK-cancellable resend (flag `final_hop_ack_resend`, set for `TXT_MSG` only). `Mesh::cancelPendingFinalHopResend()` cancels the oldest queued final-hop resend when an ACK of the destination is heard. A resend already on air is deliberately not aborted (the destination dedups the duplicate via `wasSeen`).
+
+The ACK reaches the relay in one of two ways, and both cancel:
+
+- **Straight from a neighbour**, with no relay hashes yet. A destination that has no return path to the originator (`out_path_len == OUT_PATH_UNKNOWN`) sends its ACK as a flood. A repeater or room server that answers a legacy CLI message sends a zero-hop direct ACK. Both are handled in `Mesh::onRecvPacket()` where the flood ACKs are handled, before this node appends its own hash.
+- **Back along the return path**, with this relay as the next hop.
+
+Each ACK cancels at most one resend: only its first copy counts. A copy that another relay has already passed on (one or more relay hashes) does not count, and neither does a packet too short to be an ACK.
 
 Known limits of this mechanism:
 
-- A relay cannot compute the ACK CRC (it only sees the encrypted message), so the ACK is **not matched to the message**. The resend is cancelled on any zero-path direct ACK we hear and on any ACK that passes through us. On a repeater that is the final hop for several destinations, an ACK for one message can cancel the resend for another.
-- The resend always fires when the ACK returns along a different path, or when no ACK is sent.
-- Repeaters only acknowledge `TXT_TYPE_PLAIN`. A CLI command sent to a repeater therefore always gets one extra copy on its last hop.
+- A relay cannot compute the ACK CRC (it only sees the encrypted message), so the ACK is **not matched to the message**: the oldest queued final-hop resend is taken, and an ACK for another message cancels that one instead. An ACK heard straight from a neighbour counts whoever sent it, so on a busy repeater the resend for one destination can be cancelled by the ACK of another.
+- The resend always fires when the ACK goes back through a different first hop (even if that copy is overheard here), when no ACK is sent, or when it arrives only after the resend. Repeaters only acknowledge `TXT_TYPE_PLAIN`: a CLI command sent to a repeater, and its reply, therefore always get one extra copy on their last hop.
+- Of the two ACKs that a destination with `multi_ack` on sends, only the plain one cancels; the one wrapped in a multipart packet does not.
 
 ## Configuration
 
@@ -98,7 +105,7 @@ Known limits of this mechanism:
 - `test_packet_retry_match` – `isRetryMatch()`: downstream / upstream / same-level copies for normal packets and TRACE, final hop, hash cache follows the TRACE path length.
 - `test_packet_queue` – `PacketQueue::peek()` vs. `get()`, priority, future entries, FIFO, `removeByIdx()`; pool reset in `free()`.
 - `test_dispatcher_resend` – window formula, gate selection, one clock reading per send decision, the 4 s limit, the busy count of the packet at the head of the queue (empty queue, cancelled or preempted head, slot used again at once, clock wrap), `resendPacket()` rules, pool shedding, echo feedback (table behaviour and through the send path).
-- `test_mesh_resend_cancel` – `Mesh::onRecvPacket()` with a real pool: upstream copy does not cancel, downstream copy cancels, final hop, TRACE, echo feedback.
+- `test_mesh_resend_cancel` – `Mesh::onRecvPacket()` with a real pool: upstream copy does not cancel, downstream copy cancels, final hop, TRACE, echo feedback. The final-hop resend cancelled by the destination's ACK: sent as flood or transport flood, zero-hop direct, relayed back through this relay; one resend per ACK; the forwarded ACK does not inherit the wait of the cancelled resend.
 - `test_mesh_tables` – ACK dedup table: CRC + attempt byte, short ACKs, wrap-around, clear.
 
 ## Note: pool-reuse fix
@@ -107,6 +114,6 @@ Known limits of this mechanism:
 
 ## Status & scope
 
-- Rebased on `upstream/dev`. Commits: simulator hooks, the resend feature, the TRACE resend fixes (found by @Kernel-Error, measured by @m0urs — see m0urs/MeshCore#25, m0urs/MeshCore#26), `set/get max.resend` in the companion CLI, and the fixes from the review of 2026-12-02: strictly downstream cancel, ACK table key, send decision without forced resend, hash cache, simulator-only `thread_local`, echo feedback for links that never echo.
+- Rebased on `upstream/dev`. Commits: simulator hooks, the resend feature, the TRACE resend fixes (found by @Kernel-Error, measured by @m0urs — see m0urs/MeshCore#25, m0urs/MeshCore#26), `set/get max.resend` in the companion CLI, the fixes from the review of 2026-12-02 (strictly downstream cancel, ACK table key, send decision without forced resend, hash cache, simulator-only `thread_local`, echo feedback for links that never echo), and the fixes from the review of 2026-12-04 (the busy count of a packet ends when it leaves the queue, an ACK sent as flood cancels the final-hop resend).
 - Applies exclusively to **DIRECT/TRACE-routed** traffic. Flood traffic is unaffected.
 - Only active when `max.resend > 0` (default `2`).
