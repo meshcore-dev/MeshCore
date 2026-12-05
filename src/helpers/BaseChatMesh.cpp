@@ -852,7 +852,11 @@ void BaseChatMesh::resetPathTo(ContactInfo& recipient) {
   recipient.out_path_len = OUT_PATH_UNKNOWN;
 }
 
-static ContactInfo* table;  // pass via global :-(
+#ifdef MESHCORE_SIMULATOR
+  static thread_local ContactInfo *table; // the simulator runs several nodes in one process
+#else
+  static ContactInfo* table;  // pass via global :-(
+#endif
 
 static int cmp_adv_timestamp(const void *a, const void *b) {
   int a_idx = *((int *)a);
