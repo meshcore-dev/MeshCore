@@ -19,11 +19,13 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
   #if defined(PIN_USER_BTN_ANA)
   MomentaryButton analog_btn(PIN_USER_BTN_ANA, 1000, 20);
   #endif
+  UITask ui_task(&board, &display);
 #endif
 
 #if ENV_INCLUDE_GPS
   #include <helpers/sensors/MicroNMEALocationProvider.h>
-  MicroNMEALocationProvider nmea = MicroNMEALocationProvider(Serial1);
+  NmeaGpsDriver gps_driver(Serial1);
+  MicroNMEALocationProvider nmea(gps_driver, &rtc_clock);
   InheroMr2SensorManager sensors(nmea);
 #else
   InheroMr2SensorManager sensors;
