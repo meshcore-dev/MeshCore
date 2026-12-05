@@ -114,6 +114,9 @@ void setup() {
   the_mesh.sendSelfAdvertisement(16000, false);
 #endif
 
+#if defined(NRF52_PLATFORM)
+  board.startWatchdog(NRF52_WATCHDOG_SECS);
+#endif
   board.onBootComplete();
 }
 
@@ -161,6 +164,9 @@ void loop() {
   }
 
   board.loop();   // let the board feed its watchdog, run periodic housekeeping
+#if defined(NRF52_PLATFORM)
+  board.feedWatchdog();
+#endif
 
 #ifdef ETHERNET_ENABLED
   ethernet_loop_maintain();

@@ -6,6 +6,11 @@
 
 #if defined(NRF52_PLATFORM)
 
+// Internal hardware watchdog timeout. 0 leaves the watchdog off.
+#ifndef NRF52_WATCHDOG_SECS
+  #define NRF52_WATCHDOG_SECS 30
+#endif
+
 #ifdef NRF52_POWER_MANAGEMENT
 // Shutdown Reason Codes (stored in GPREGRET before SYSTEMOFF)
 #define SHUTDOWN_REASON_NONE          0x00
@@ -60,6 +65,10 @@ public:
   bool isExternalPowered() override;
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op
+
+  // The watchdog only counts while the CPU is awake, so idle sleep never trips it.
+  void startWatchdog(uint32_t timeout_secs);
+  void feedWatchdog() { if (NRF_WDT->RUNSTATUS) NRF_WDT->RR[0] = WDT_RR_RR_Reload; }
 
 #ifdef NRF52_POWER_MANAGEMENT
   uint16_t getBootVoltage() override { return boot_voltage_mv; }
