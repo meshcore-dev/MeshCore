@@ -438,7 +438,14 @@ static uint8_t init_veml7700(TwoWire* wire, uint8_t) {
   return VEML7700.begin(wire) ? 1 : 0;
 }
 static void query_veml7700(uint8_t ch, uint8_t, CayenneLPP& lpp) {
-  lpp.addLuminosity(ch, (uint16_t)VEML7700.readLux(VEML_LUX_AUTO));
+  const float lux_reading = VEML7700.readLux(VEML_LUX_AUTO);
+  uint16_t lux_reading_uint;
+
+  if(lux_reading > UINT16_MAX) lux_reading_uint = UINT16_MAX;
+  else if (lux_reading < 0) lux_reading_uint = 0;
+  else lux_reading_uint = (uint16_t) lux_reading;
+
+  lpp.addLuminosity(ch, lux_reading_uint);
 }
 #endif
 
