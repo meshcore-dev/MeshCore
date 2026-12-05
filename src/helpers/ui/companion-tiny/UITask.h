@@ -104,6 +104,7 @@ public:
   void toggleBuzzer();
   bool getGPSState();
   void toggleGPS();
+  void triggerGPS();
 
   // MeshEventListener
   void onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) override;
