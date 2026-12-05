@@ -1,6 +1,7 @@
 #include "SensorMesh.h"
 #include <helpers/RoutingPolicy.h>
 #include <helpers/sensors/LPPDataHelpers.h>
+#include <helpers/UTF8Helpers.h>
 
 /* ------------------------------ Config -------------------------------- */
 
@@ -81,14 +82,48 @@ static File openAppend(FILESYSTEM* _fs, const char* fname) {
 
 /* --------------------- Cayenne LPP helpers ----------------------------*/
 
+static const uint8_t* findTelemValueRaw(const uint8_t* buf, uint8_t size, uint8_t channel, uint8_t type) {
+  uint8_t i = 0;
+
+  while (i + 2 < size) {
+    uint8_t ch = buf[i++];  // Get channel #
+    uint8_t t = buf[i++];  // Get data type
+    uint8_t sz = LPPData::getDataSize(t);
+
+    if (ch == channel && t == type) return &buf[i];
+    i += sz;  // skip
+  }
+  return NULL;   // not found
+}
+
+static uint8_t copyTelemWithoutGPS(uint8_t* dest, const uint8_t* buf, uint8_t size) {
+  uint8_t i = 0, n = 0;
+
+  while (i + 2 < size) {
+    uint8_t sz = 2 + LPPData::getDataSize(buf[i + 1]);   // channel, type, data
+    if (i + sz > size) break;   // truncated record
+    if (buf[i + 1] != LPP_GPS) {
+      memcpy(&dest[n], &buf[i], sz);
+      n += sz;
+    }
+    i += sz;
+  }
+  return n;
+}
+
+static bool hasGPSDelta(const uint8_t* deltas, uint8_t len) {
+  for (uint8_t i = 0; i + 2 < len; i += 2 + LPPData::getDataSize(deltas[i + 1])) {
+    if (deltas[i + 1] == LPP_GPS) return true;
+  }
+  return false;
+}
+
 static float findTelemValue(const uint8_t* buf, uint8_t size, uint8_t channel, uint8_t type, float def_value) {
   uint8_t i = 0;
 
   while (i + 2 < size) {
-    // Get channel #
-    uint8_t ch = buf[i++];
-    // Get data type
-    uint8_t t = buf[i++];
+    uint8_t ch = buf[i++];  // Get channel #
+    uint8_t t = buf[i++];  // Get data type
     uint8_t sz = LPPData::getDataSize(t);
 
     if (ch == channel && t == type) {
@@ -101,6 +136,8 @@ static float findTelemValue(const uint8_t* buf, uint8_t size, uint8_t channel, u
 
 /* ------------------ end Cayenne LPP helpers ----------------------*/
 
+#include <helpers/GPSLocHelper.h>
+
 bool SensorMesh::telemHasChanged(ClientInfo* c) {
   auto buf = telemetry.getBuffer();
   uint8_t size = telemetry.getSize();
@@ -112,11 +149,29 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
     uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
     uint8_t sz = LPPData::getDataSize(t);
 
-    float min_delta = LPPData::getFloat(&c->extra.sensor.min_deltas[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
-    float pv = LPPData::getFloat(&c->extra.sensor.prev_telem[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
+    if (t == LPP_GPS) {  // special case for movement detection
+      // NOTE: actual min_delta is NOT LPP_GPS but should be a LPP_DISTANCE value (4 byte, unsigned)
+      float min_distance = LPPData::getFloat(&c->extra.sensor.min_deltas[i + 2], LPPData::getDataSize(LPP_DISTANCE), LPPData::getMultiplier(LPP_DISTANCE), false);
+      float prev_lat, prev_lon, _alt;
+      LPPData::readGPS(&c->extra.sensor.prev_telem[i + 2], prev_lat, prev_lon, _alt);
+      float curr_lat, curr_lon;
+      {
+        const uint8_t* curr = findTelemValueRaw(buf, size, ch, t);
+        if (curr) {
+          LPPData::readGPS(curr, curr_lat, curr_lon, _alt);
+        } else {
+          curr_lat = curr_lon = 0.0f;
+        }
+      }
+      float dist = GPSLocHelper::calcGreatArcMeters(prev_lat, prev_lon, curr_lat, curr_lon);
+      if (dist > min_distance) changed = true;   // Yes, has Moved!
+    } else {
+      float min_delta = LPPData::getFloat(&c->extra.sensor.min_deltas[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
+      float pv = LPPData::getFloat(&c->extra.sensor.prev_telem[i + 2], sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
 
-    float v = findTelemValue(buf, size, ch, t, 0.0f);
-    if (abs(v - pv) > min_delta) changed = true;   // Yes, has changed
+      float v = findTelemValue(buf, size, ch, t, 0.0f);
+      if (abs(v - pv) > min_delta) changed = true;   // Yes, has changed
+    }
 
     i += 2 + sz;  // skip
   }
@@ -130,10 +185,17 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
 
       c->extra.sensor.prev_telem[i] = ch;
       c->extra.sensor.prev_telem[i + 1] = t;
-
-      float v = findTelemValue(buf, size, ch, t, 0.0f);
-      LPPData::putFloat(&c->extra.sensor.prev_telem[i + 2], v, sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
-
+      if (t == LPP_GPS) {  // special case for GPS data
+        const uint8_t* v_ptr = findTelemValueRaw(buf, size, ch, t);
+        if (v_ptr) {
+          memcpy(&c->extra.sensor.prev_telem[i + 2], v_ptr, 9);  // LPP_GPS format: 3 x 3 byte values
+        } else {
+          memset(&c->extra.sensor.prev_telem[i + 2], 0, 9);
+        }
+      } else {
+        float v = findTelemValue(buf, size, ch, t, 0.0f);
+        LPPData::putFloat(&c->extra.sensor.prev_telem[i + 2], v, sz, LPPData::getMultiplier(t), LPPData::isSigned(t));
+      }
       i += 2 + sz;  // skip
     }
   }
@@ -151,7 +213,12 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     telemetry.reset();
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
     // query other sensors -- target specific
-    sensors.querySensors(0xFF & perm_mask, telemetry);  // allow all telemetry permissions for admin or guest
+    if ((perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST) {
+      perm_mask = 0x00;  // just base telemetry allowed
+    } else if (from->shared_login) {
+      perm_mask &= ~TELEM_PERM_LOCATION;   // shared read-only password, no location
+    }
+    sensors.querySensors(perm_mask, telemetry);
     // TODO: let requester know permissions they have:  telemetry.addPresence(TELEM_CHANNEL_SELF, perms);
     float temperature = board.getMCUTemperature();
     if (!isnan(temperature)) {   // Supported boards with built-in temperature sensor. ESP32-C3 may return NAN
@@ -223,7 +290,8 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
       r = region_map.getDefaultRegion();
     }
     uint8_t reply_len;
-    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)) {
+    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)
+        && !(from->shared_login && hasGPSDelta(&payload[8], min_deltas_len))) {   // no movement alerts without location access
       from->extra.sensor.scope_region_id = r->id;
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
       from->extra.sensor.min_deltas_len = min_deltas_len;
@@ -375,14 +443,23 @@ uint8_t SensorMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* 
       return 0;
     }
   } else {
-    if (strcmp((char *) data, _prefs.password) != 0) {  // check for valid admin password
+    uint8_t perms;
+    if (strcmp((char *) data, _prefs.password) == 0) {  // check for valid admin password
+      perms = PERM_ACL_ADMIN;
+    } else if (_prefs.ro_password[0] && strcmp((char *) data, _prefs.ro_password) == 0) {  // check read-only password
+      perms = PERM_ACL_READ_ONLY;
+    } else if (_prefs.guest_password[0] && strcmp((char *) data, _prefs.guest_password) == 0) {  // check guest password (blank = disabled)
+      perms = PERM_ACL_GUEST;
+    } else {
     #if MESH_DEBUG
       MESH_DEBUG_PRINTLN("Invalid password: %s", &data[0]);
     #endif
       return 0;
     }
 
-    client = acl.putClient(sender, PERM_RECV_ALERTS_HI | PERM_RECV_ALERTS_LO);  // add to contacts (if not already known)
+    bool shared_pw = perms != PERM_ACL_ADMIN;
+    client = acl.putClient(sender, shared_pw ? 0 : PERM_RECV_ALERTS_HI | PERM_RECV_ALERTS_LO, shared_pw);  // add to contacts (if not already known)
+    if (client == NULL) return 0;
     if (sender_timestamp <= client->last_timestamp) {
       MESH_DEBUG_PRINTLN("Possible login replay attack!");
       return 0;  // FATAL: client table is full -OR- replay attack
@@ -390,12 +467,19 @@ uint8_t SensorMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* 
 
     MESH_DEBUG_PRINTLN("Login success!");
     client->last_timestamp = sender_timestamp;
-    client->last_activity = getRTCClock()->getCurrentTime();
-    client->permissions |= PERM_ACL_ADMIN;
+    bool saved = client->permissions != 0 && !client->shared_login;
+    if (!shared_pw) {
+      if (!saved) client->permissions |= PERM_RECV_ALERTS_HI | PERM_RECV_ALERTS_LO;  // same defaults as a new admin
+      client->permissions |= PERM_ACL_ADMIN;
+      client->shared_login = false;
+      dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+    } else if (!saved) {  // shared passwords don't change saved entries
+      client->permissions = perms;
+      client->shared_login = true;
+    }
     memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
-
-    dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
   }
+  client->last_activity = getRTCClock()->getCurrentTime();
 
   if (is_flood) {
     client->out_path_len = OUT_PATH_UNKNOWN;  // need to rediscover out_path
@@ -496,21 +580,26 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
       Serial.printf("\n");
     }
     reply[0] = 0;
-  } else if (memcmp(command, "io ", 2) == 0) { // io {value}: write, io: read 
+  } else if (strcmp(command, "io") == 0 || memcmp(command, "io ", 3) == 0) { // io {value}: write, io: read
     if (command[2] == ' ') { // it's a write
-      uint32_t val;
+      uint32_t val = 0;
       uint32_t g = board.getGpio();
+      bool ok;
       if (command[3] == 'r') { // reset bits
-        sscanf(&command[4], "%x", &val);
-        val = g & ~val;    
+        ok = sscanf(&command[4], "%x", &val) == 1;
+        val = g & ~val;
       } else if (command[3] == 's') { // set bits
-        sscanf(&command[4], "%x", &val);
-        val |= g;    
+        ok = sscanf(&command[4], "%x", &val) == 1;
+        val |= g;
       } else if (command[3] == 't') { // toggle bits
-        sscanf(&command[4], "%x", &val);
-        val ^= g;    
+        ok = sscanf(&command[4], "%x", &val) == 1;
+        val ^= g;
       } else { // set value
-        sscanf(&command[3], "%x", &val);
+        ok = sscanf(&command[3], "%x", &val) == 1;
+      }
+      if (!ok) {
+        strcpy(reply, "Err - bad params");
+        return;
       }
       board.setGpio(val);
     }
@@ -644,7 +733,12 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
     memcpy(&sender_timestamp, data, 4);  // timestamp (by sender's RTC clock - which could be wrong)
     uint8_t flags = (data[4] >> 2);   // message attempt number, and other flags
 
-    if (sender_timestamp > from->last_timestamp) {  // prevent replay attacks
+    if (!mesh::isValidUtf8TextAndPadding(&data[5], len - 5)) {
+      MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload! (id prefix: %02X:%02X)", from->id.pub_key[0], from->id.pub_key[1]);
+      _err_flags |= ERR_EVENT_DIAG1;   // report in next Get Stats
+    } else if (_reply_echo.matches(data, 5 + strnlen((const char *)&data[5], len - 5))) {
+      MESH_DEBUG_PRINTLN("onPeerDataRecv: text is our own CLI reply");
+    } else if (sender_timestamp > from->last_timestamp) {  // prevent replay attacks
       if (flags == TXT_TYPE_PLAIN) {
         bool handled = handleIncomingMsg(*from, sender_timestamp, &data[5], flags, len - 5);
         if (handled) { // if msg was handled then send an ack
@@ -667,7 +761,8 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
         // len can be > original length, but 'text' will be padded with zeroes
         data[len] = 0; // need to make a C string again, with null terminator
 
-        uint8_t temp[166];
+        // 5-byte datagram header + 3-byte reflected CLI prefix + 160-byte reply text + NUL
+        uint8_t temp[169];
         char *command = (char *) &data[5];
         char *reply = (char *) &temp[5];
         handleCommand(from, sender_timestamp, command, reply);
@@ -681,6 +776,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
           }
           memcpy(temp, &timestamp, 4);   // mostly an extra blob to help make packet_hash unique
           temp[4] = (TXT_TYPE_CLI_DATA << 2);
+          _reply_echo.note(temp, 5 + text_len);
 
           auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, from->id, secret, temp, 5 + text_len);
           if (reply) {
@@ -1049,11 +1145,16 @@ void SensorMesh::loop() {
       if (telemHasChanged(c)) {
         TransportKey scope;
         if (region_map.getTransportKeysFor(*r, &scope, 1) > 0) {
-          uint8_t tlen = telemetry.getSize();
+          uint8_t tlen;
           memcpy(reply_data, &c->extra.sensor.push_tag, 4);
           uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
           memcpy(&reply_data[4], &timestamp, 4);
-          memcpy(&reply_data[8], telemetry.getBuffer(), tlen);
+          if (c->shared_login) {
+            tlen = copyTelemWithoutGPS(&reply_data[8], telemetry.getBuffer(), telemetry.getSize());   // shared read-only password, no location
+          } else {
+            tlen = telemetry.getSize();
+            memcpy(&reply_data[8], telemetry.getBuffer(), tlen);
+          }
 
           mesh::Packet* reply = createDatagram(PAYLOAD_TYPE_RESPONSE, c->id, c->shared_secret, reply_data, 8 + tlen);
           if (reply) {
