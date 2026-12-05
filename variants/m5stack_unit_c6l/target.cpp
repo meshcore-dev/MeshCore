@@ -4,7 +4,7 @@
 UnitC6LBoard board;
 
 #if defined(P_LORA_SCLK)
-  static SPIClass spi(0);
+  SPIClass spi(0);  // Not static - shared with the display when one is configured
   RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY, spi);
 #else
   RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY);
@@ -15,6 +15,11 @@ WRAPPER_CLASS radio_driver(radio, board);
 ESP32RTCClock fallback_clock;
 AutoDiscoverRTCClock rtc_clock(fallback_clock);
 SensorManager sensors;
+
+#ifdef DISPLAY_CLASS
+  DISPLAY_CLASS display(&spi, DISPLAY_WIDTH, DISPLAY_HEIGHT,
+                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS);
+#endif
 
 bool radio_init() {
   fallback_clock.begin();
@@ -32,4 +37,3 @@ mesh::LocalIdentity radio_new_identity() {
   RadioNoiseListener rng(radio);
   return mesh::LocalIdentity(&rng);  // create new random identity
 }
-
