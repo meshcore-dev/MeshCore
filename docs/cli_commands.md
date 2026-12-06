@@ -6,6 +6,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 - [Operational](#operational)
 - [Neighbors](#neighbors-repeater-only)
+- [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
 - [Information](#info)
@@ -126,6 +127,19 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Usage:** 
 - `discover.neighbors`
+
+---
+
+## Posts (Room Server Only)
+
+### Post a message as the room server
+**Usage:**
+- `room.post <message>`
+
+**Parameters:**
+- `message`: The text of the post
+
+**Note:** The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.
 
 ---
 
@@ -419,6 +433,23 @@ Refer to the node's manual for the correct settings to use.
 **Set by build flag:** `ROOM_PASSWORD` (Room Server only)
 
 **Default:** `<blank>`
+
+---
+
+#### View or change this node's read-only password
+**Usage:**
+- `get ro.password`
+- `set ro.password <password>`
+- `set ro.password` (clears it)
+
+**Parameters:**
+- `password`: Read-only password, must differ from the admin and guest passwords
+
+**Default:** `<blank>` (read-only logins disabled)
+
+**Note:** Repeater and Sensor only. Logins with this password get the read-only role (full telemetry, subscriptions) but are not saved to the ACL, so changing it revokes access after the next reboot. On a sensor, location is withheld from these logins.
+
+**Note:** On a sensor, a blank guest password disables guest logins.
 
 ---
 
