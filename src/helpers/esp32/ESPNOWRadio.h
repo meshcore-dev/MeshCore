@@ -15,6 +15,7 @@ public:
     // no-op
   }
   void powerOff() { /* no-op */ }
+  void idle() { /* no-op: no Rx state to restart */ }
 
   void init();
   int recvRaw(uint8_t* bytes, int sz) override;
