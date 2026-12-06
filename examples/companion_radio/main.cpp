@@ -1,6 +1,7 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#include <helpers/ntp/NtpClock.h>
 
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
@@ -220,6 +221,11 @@ void setup() {
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
 #endif
 
+#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
+  ntp::begin();
+  ntp::loadPreferences(the_mesh.getNodePrefs()->getCustom());
+#endif
+
 // add wifi interface
 #ifdef ENABLE_WIFI_INTERFACE
   // use wifi ssid and password from prefs if ssid is not empty, otherwise use the build flag defaults
@@ -356,6 +362,9 @@ void loop() {
   loopCore();
 #ifdef DISPLAY_CLASS
   ui_task.loop();
+#endif
+#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
+  ntp::loop(rtc_clock);
 #endif
   rtc_clock.tick();
   board.loop();
