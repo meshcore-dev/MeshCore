@@ -20,6 +20,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
   - [GPS](#gps-when-gps-support-is-compiled-in)
   - [Sensors](#sensors-when-sensor-support-is-compiled-in)
   - [Bridge](#bridge-when-bridge-support-is-compiled-in)
+  - [Network time](#network-time)
   - [Ethernet](#ethernet-when-ethernet-support-is-compiled-in)
 
 ---
@@ -1320,6 +1321,20 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Note:** Returns an error on boards without power management support.
 
 ---
+
+### Network time
+
+Wi-Fi and Ethernet companion builds and RAK13800 Ethernet repeaters and room servers sync
+their clock when the network connects and every three hours by default. Set
+`NTP_SYNC_INTERVAL_MS` at build time to change the interval. ESP32 uses the server
+advertised by DHCP when available. Other clients and ESP32 networks without a DHCP
+time server use `pool.ntp.org` over UDP port 123.
+
+- `ntp` or `ntp status` shows the current state and, once synced and online, the last accepted UTC epoch.
+- `ntp sync` requests a fresh reading when the network is available.
+- `ntp off` and `ntp on` disable or enable sync. The aliases `set ntp off` and `set ntp on` also work. The setting survives a reboot.
+
+NTP commands ignore letter case and trailing whitespace.
 
 ### Ethernet (when Ethernet support is compiled in)
 

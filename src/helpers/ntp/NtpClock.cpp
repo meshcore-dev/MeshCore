@@ -1,141 +1,257 @@
-#include "NtpClock.h"
+#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
 
+#include "NtpClock.h"
 #include <Arduino.h>
+#include <RTClib.h>
+#include <ctype.h>
+#include <strings.h>
+#include <helpers/KeyValueStore.h>
+
+#if defined(NRF52_PLATFORM)
+#include <RAK13800_W5100S.h>
+#include <Dns.h>
+#include <Adafruit_nRFCrypto.h>
+#else
+#include <WiFi.h>
+#include <WiFiUdp.h>
 #include <atomic>
+#include <lwip/dns.h>
+#include <sys/time.h>
+#if defined(ESP32)
 #include <esp_netif.h>
 #include <esp_sntp.h>
-#include <helpers/KeyValueStore.h>
 #include <lwip/apps/sntp.h>
-#include <lwip/dns.h>
 #include <lwip/tcpip.h>
+#ifdef ETHERNET_USE_CH390
+#include <ESP32_CH390.h>
+#endif
+#endif
+#endif
+
+#ifndef NTP_SYNC_INTERVAL_MS
+#ifdef CONFIG_LWIP_SNTP_UPDATE_DELAY
+#define NTP_SYNC_INTERVAL_MS CONFIG_LWIP_SNTP_UPDATE_DELAY
+#else
+#define NTP_SYNC_INTERVAL_MS (3UL * 60 * 60 * 1000)
+#endif
+#endif
 
 namespace {
 constexpr char fallbackHost[] = "pool.ntp.org";
-constexpr uint8_t fallbackSlot = CONFIG_LWIP_DHCP_MAX_NTP_SERVERS;
-static_assert(fallbackSlot < SNTP_MAX_SERVERS, "SNTP needs a slot after the DHCP servers");
-
-enum NtpRequest : uintptr_t { Online = 1, Enabled = 2, SyncNow = 4 };
-
-KeyValueStore* prefs = nullptr;
-bool available = false;
+constexpr uint16_t port = 123;
+constexpr uint32_t retryMs = 30000;
+constexpr uint32_t pending = UINT32_MAX;
+enum Phase { Idle, Resolving, Waiting };
+Phase phase = Idle;
+KeyValueStore* prefs;
 bool enabled = true;
-bool syncNow = false;
-uint32_t nextPoll = 0;
-int64_t minimumEpoch = 0;
+bool online = false;
+uint32_t nextPoll = 0, nextAttempt = 0;
+uint32_t minimumEpoch, maximumEpoch;
+IPAddress server;
+ntp::Cookie cookie;
 ntp::LastReply last;
-std::atomic<uint32_t> receivedTime{0};
 
-// The following state is used only by the lwIP thread.
-bool wasOnline = false;
-bool resolving = false;
-uint32_t nextLookup = 0;
-ip_addr_t fallbackAddress{};
+// EthernetUDP uses the RAK13800's W5100S hardware sockets. WiFiUDP uses lwIP on
+// ESP32 and Pico, so it also works over the ESP32's CH390 Ethernet interface.
+#if defined(NRF52_PLATFORM)
+EthernetUDP udp;
+uint32_t resolved = 0;
 
-void fallbackResolved(const char*, const ip_addr_t* address, void*) {
-  resolving = false;
-  if (address && wasOnline) fallbackAddress = *address;
+void startLookup() {
+  DNSClient dns;
+  dns.begin(Ethernet.dnsServerIP());
+  IPAddress ip;
+  // The RAK DNS API is synchronous. Limit its wait on the radio loop.
+  resolved = dns.getHostByName(fallbackHost, ip, 1000) == 1 && uint32_t(ip) != pending
+             ? uint32_t(ip) : 0;
+}
+#else
+WiFiUDP udp;
+std::atomic<uint32_t> resolved{0};
+
+void resolvedHost(const char*, const ip_addr_t* ip, void*) {
+  const uint32_t address = ip && IP_IS_V4(ip) ? ip4_addr_get_u32(ip_2_ip4(ip)) : 0;
+  resolved = address == pending ? 0 : address;
 }
 
-void pollNtp(void* arg) {
-  const auto request = reinterpret_cast<uintptr_t>(arg);
-  const bool online = request & Online;
-  if (wasOnline && !online) {
-    for (uint8_t slot = 0; slot < fallbackSlot; ++slot) sntp_setserver(slot, nullptr);
-    ip_addr_set_zero(&fallbackAddress);
-    nextLookup = sys_now();
-  }
-  wasOnline = online;
-
-  if (!online || !(request & Enabled)) {
-    if (sntp_enabled()) sntp_stop();
+void lookup(void*) {
+#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
+  // lwIP records the DHCP time server here even with its SNTP polling stopped.
+  const ip_addr_t* dhcp = sntp_getserver(0);
+  if (!ip_addr_isany(dhcp)) {
+    resolvedHost(nullptr, dhcp, nullptr);
     return;
   }
-
-  const bool hasDhcp = !ip_addr_isany(sntp_getserver(0));
-  const uint32_t now = sys_now();
-  if (!hasDhcp && !resolving && ((request & SyncNow) || static_cast<int32_t>(now - nextLookup) >= 0)) {
-    // Resolve outside SNTP so stopping SNTP cannot leave it with a pending DNS callback.
-    ip_addr_t address;
-    const err_t result = dns_gethostbyname_addrtype(fallbackHost, &address, fallbackResolved,
-                                                  nullptr, LWIP_DNS_ADDRTYPE_IPV4);
-    resolving = result == ERR_INPROGRESS;
-    if (result == ERR_OK) fallbackAddress = address;
-    nextLookup = now + (ip_addr_isany(&fallbackAddress) ? 30000 : sntp_get_sync_interval());
-  }
-
-  // DHCP may replace the server on a lease renewal.
-  const ip_addr_t* fallback = hasDhcp ? IP_ANY_TYPE : &fallbackAddress;
-  if (!ip_addr_cmp(sntp_getserver(fallbackSlot), fallback)) sntp_setserver(fallbackSlot, fallback);
-  if ((request & SyncNow) && sntp_enabled()) sntp_stop();
-  if (!sntp_enabled() && (hasDhcp || !ip_addr_isany(&fallbackAddress))) {
-    sntp_init();
-  }
-}
+#endif
+  ip_addr_t ip;
+  const err_t result = dns_gethostbyname_addrtype(fallbackHost, &ip, resolvedHost, nullptr,
+                                                  LWIP_DNS_ADDRTYPE_IPV4);
+  if (result != ERR_INPROGRESS) resolvedHost(nullptr, result == ERR_OK ? &ip : nullptr, nullptr);
 }
 
-// Apply NTP replies through the MeshCore clock on the firmware loop.
-extern "C" void sntp_sync_time(struct timeval* time) {
-  if (time->tv_sec >= minimumEpoch) receivedTime.store(static_cast<uint32_t>(time->tv_sec));
+void startLookup() {
+  resolved = pending;
+#if defined(ESP32)
+  if (tcpip_try_callback(lookup, nullptr) != ERR_OK) resolved = 0;
+#else
+  ethernet_arch_lwip_begin();
+  lookup(nullptr);
+  ethernet_arch_lwip_end();
+#endif
+}
+#endif
+
+bool networkReady() {
+#ifdef ETHERNET_USE_CH390
+  if (uint32_t(CH390.localIP()) != 0) return true;
+#endif
+#ifdef ENABLE_WIFI_INTERFACE
+  if (WiFi.status() == WL_CONNECTED && uint32_t(WiFi.localIP()) != 0) return true;
+#endif
+#ifdef NRF52_PLATFORM
+  return Ethernet.hardwareStatus() != EthernetNoHardware &&
+         Ethernet.linkStatus() != LinkOFF && uint32_t(Ethernet.localIP()) != 0;
+#else
+  return false;
+#endif
+}
+
+bool sendRequest() {
+  uint8_t packet[ntp::packetSize] = {0x23};  // NTPv4 client
+#if defined(NRF52_PLATFORM)
+  if (!nRFCrypto.Random.generate(cookie, sizeof(cookie))) return false;
+#elif defined(ESP32)
+  esp_fill_random(cookie, sizeof(cookie));
+#else
+  const uint32_t random[] = {rp2040.hwrand32(), rp2040.hwrand32()};
+  memcpy(cookie, random, sizeof(cookie));
+#endif
+  // The server echoes this transmit timestamp in its originate field, so we can
+  // match the reply to this request even before the local clock is set.
+  memcpy(packet + 40, cookie, sizeof(cookie));
+  return udp.begin(0) && udp.beginPacket(server, port) &&
+         udp.write(packet, sizeof(packet)) == sizeof(packet) && udp.endPacket();
+}
+
+void finish(uint32_t delayMs) {
+  // Release the socket between polls so other services can use it on the W5100S.
+  if (phase == Waiting) udp.stop();
+  phase = Idle;
+  nextAttempt = millis() + delayMs;
+}
 }
 
 namespace ntp {
 
 void begin(uint32_t minEpoch) {
-  minimumEpoch = minEpoch;
-  available = esp_netif_init() == ESP_OK;
-  if (available) esp_sntp_servermode_dhcp(true);
+  const uint32_t buildFloor = DateTime(__DATE__, __TIME__).unixtime() - 86400;
+  minimumEpoch = minEpoch ? minEpoch : buildFloor;
+  maximumEpoch = buildFloor + 10UL * 365 * 86400;
+#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
+  if (esp_netif_init() == ESP_OK) esp_sntp_servermode_dhcp(true);
+#endif
 }
 
 void loadPreferences(KeyValueStore* store) {
   prefs = store;
   char value[8] = {};
   enabled = !prefs || !prefs->getByKey("ntp", value, sizeof(value) - 1) || strcmp(value, "off") != 0;
-  nextPoll = millis();
+  nextPoll = nextAttempt = millis();
+}
+
+void loop(mesh::RTCClock& clock) {
+  if (int32_t(millis() - nextPoll) >= 0) loop(clock, networkReady());
 }
 
 void loop(mesh::RTCClock& clock, bool networkReady) {
-  if (!available) return;
-  const uint32_t time = receivedTime.exchange(0);
-  if (enabled && networkReady && time) last.accept(clock, time);
-
   const uint32_t now = millis();
-  if (static_cast<int32_t>(now - nextPoll) < 0) return;
-  const uintptr_t request = (networkReady ? Online : 0) | (enabled ? Enabled : 0)
-                            | (syncNow ? SyncNow : 0);
-  if (tcpip_try_callback(pollNtp, reinterpret_cast<void*>(request)) == ERR_OK) syncNow = false;
+  if (int32_t(now - nextPoll) < 0) return;
   nextPoll = now + 1000;
+  if (!networkReady) {
+#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
+    // lwIP retains option 42 when the next lease supplies no time server.
+    if (online) esp_sntp_setserver(0, nullptr);
+#endif
+    online = false;
+    finish(0);
+    return;
+  }
+  online = true;
+  if (!enabled) return;
+  if (phase == Idle) {
+    // After a disconnect let any old DNS callback finish before issuing a fresh lookup.
+    if (int32_t(now - nextAttempt) < 0 || resolved == pending) return;
+    phase = Resolving;
+    startLookup();
+  }
+  nextPoll = now + 100;
+  if (phase == Resolving) {
+    const uint32_t ip = resolved;
+    if (ip == pending) return;
+    server = IPAddress(ip);
+    phase = Waiting;
+    if (ip && sendRequest()) nextAttempt = millis() + 2000;
+    else finish(retryMs);
+    return;
+  }
+  if (int32_t(now - nextAttempt) >= 0) {
+    finish(retryMs);
+    return;
+  }
+  if (udp.parsePacket() <= 0) return;
+  const bool fromServer = udp.remoteIP() == server && udp.remotePort() == port;
+  uint8_t packet[packetSize];
+  const int size = udp.read(packet, sizeof(packet));
+#if defined(ESP32)
+  udp.flush();  // WiFiUDP needs unread extension bytes discarded before the next parsePacket()
+#endif
+  if (!fromServer || size <= 0) return;
+  const uint32_t epoch = replyEpoch(packet, size, cookie, minimumEpoch, maximumEpoch);
+  if (!epoch) return;
+#if !defined(NRF52_PLATFORM)
+  if (time_t(epoch) < 0) return;  // older ESP32 SDKs use a signed 32-bit time_t
+#endif
+  last.accept(clock, epoch);
+#if !defined(NRF52_PLATFORM)
+  // A board with an external RTC can have a separate libc clock.
+  if (time(nullptr) != time_t(epoch)) {
+    timeval tv = {time_t(epoch), 0};
+    settimeofday(&tv, nullptr);
+  }
+#endif
+  finish(NTP_SYNC_INTERVAL_MS);
 }
 
 bool handleCommand(const char* command, char* reply, size_t replySize, const char* waitingFor) {
-  if (strcmp(command, "ntp") == 0 || strcmp(command, "ntp status") == 0) {
-    if (!available) snprintf(reply, replySize, "NTP unavailable");
-    else if (!enabled) snprintf(reply, replySize, "NTP off");
-    else if (waitingFor) snprintf(reply, replySize, "NTP on, waiting for %s", waitingFor);
-    else if (!last.received) snprintf(reply, replySize, "NTP on, waiting for server");
-    else {
-      snprintf(reply, replySize, "NTP on, last reply %lu UTC epoch", (unsigned long)last.received);
-    }
-  } else if (strcmp(command, "ntp on") == 0 || strcmp(command, "ntp off") == 0) {
-    const bool turnOn = strcmp(command, "ntp on") == 0;
-    if (!available) snprintf(reply, replySize, "NTP unavailable");
-    else if (enabled != turnOn && (!prefs || !prefs->setByKey("ntp", turnOn ? "on" : "off"))) {
+  size_t length = strlen(command);
+  while (length && isspace(static_cast<unsigned char>(command[length - 1]))) --length;
+  const auto matches = [&](const char* name) {
+    return length == strlen(name) && strncasecmp(command, name, length) == 0;
+  };
+  const bool turnOn = matches("ntp on") || matches("set ntp on");
+  if (matches("ntp") || matches("ntp status")) {
+    if (!enabled) snprintf(reply, replySize, "NTP off");
+    else if (waitingFor || !online) {
+      snprintf(reply, replySize, "NTP on, waiting for %s", waitingFor ? waitingFor : "network");
+    } else if (!last.received) snprintf(reply, replySize, "NTP on, waiting for server");
+    else snprintf(reply, replySize, "NTP on, last reply %lu UTC epoch", (unsigned long)last.received);
+  } else if (turnOn || matches("ntp off") || matches("set ntp off")) {
+    if (enabled != turnOn && (!prefs || !prefs->setByKey("ntp", turnOn ? "on" : "off"))) {
       snprintf(reply, replySize, "Error saving NTP setting");
     } else {
       if (enabled != turnOn) {
         enabled = turnOn;
         last = {};
-        receivedTime.exchange(0);
-        syncNow = false;
         nextPoll = millis();
+        finish(0);
       }
       snprintf(reply, replySize, "OK - NTP %s", turnOn ? "on" : "off");
     }
-  } else if (strcmp(command, "ntp sync") == 0) {
-    if (!available) snprintf(reply, replySize, "NTP unavailable");
-    else if (!enabled) snprintf(reply, replySize, "Enable NTP with ntp on");
+  } else if (matches("ntp sync")) {
+    if (!enabled) snprintf(reply, replySize, "Enable NTP with ntp on");
     else {
-      syncNow = true;
-      nextPoll = millis();
+      if (phase == Idle) nextAttempt = nextPoll = millis();
       snprintf(reply, replySize, "OK - NTP sync requested");
     }
   } else {
@@ -144,3 +260,4 @@ bool handleCommand(const char* command, char* reply, size_t replySize, const cha
   return true;
 }
 }
+#endif

@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <SPI.h>
+#include <helpers/ntp/NtpClock.h>
 #include <RAK13800_W5100S.h>
 #include <helpers/nrf52/EthernetMac.h>
 
@@ -116,6 +117,7 @@ static void ethernet_check_client() {
 // Call from loop() to maintain DHCP and check for new clients
 static void ethernet_loop_maintain() {
   if (ethernet_running) {
+    ntp::loop(rtc_clock);
     ethernet_check_client();
     Ethernet.maintain();
   }
