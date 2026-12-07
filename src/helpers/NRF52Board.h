@@ -35,8 +35,6 @@ protected:
 
 #ifdef NRF52_POWER_MANAGEMENT
   void pwrmgtInit();
-  uint32_t reset_reason;              // RESETREAS register value
-  uint8_t shutdown_reason;            // GPREGRET value (why we entered last SYSTEMOFF)
   uint16_t boot_voltage_mv;           // Battery voltage at boot (millivolts)
 
   bool checkBootVoltage(const PowerMgtConfig* config);
@@ -63,11 +61,11 @@ public:
   void feedWatchdogTimer();
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op
+  uint32_t getResetReason() const override;
+  uint8_t getShutdownReason() const override;
 
 #ifdef NRF52_POWER_MANAGEMENT
   uint16_t getBootVoltage() override { return boot_voltage_mv; }
-  virtual uint32_t getResetReason() const override { return reset_reason; }
-  uint8_t getShutdownReason() const override { return shutdown_reason; }
   const char* getResetReasonString(uint32_t reason) override;
   const char* getShutdownReasonString(uint8_t reason) override;
   bool isPwrMgtInitialised() const override { return pwrmgt_initialised; }
