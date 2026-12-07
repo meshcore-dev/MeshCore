@@ -154,7 +154,7 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     packet->header = save;
   }
 
-  if (from && from->type == ADV_TYPE_NONE && from < &contacts[MAX_ANON_CONTACTS]) {   // already in contacts, but from a temporary ANON_REQ ?
+  if (from && from->type == ADV_TYPE_NONE) {   // already in contacts, but from a temporary ANON_REQ ?
     memset(from, 0, sizeof(*from));  // clear the anon/temp slot
     from = NULL;  // do normal 'add' flow
   }
