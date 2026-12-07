@@ -4,10 +4,31 @@
 
 #include <bluefruit.h>
 #include <nrf_soc.h>
+#include <nrf_wdt.h>
 
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
 #endif
+
+// Power Management global variables
+static uint32_t reset_reason = 0;     // Reset/Startup reason
+static uint8_t shutdown_reason = 0;   // Shutdown reason
+
+// Early constructor - runs before SystemInit() clears the registers
+// Priority 101 ensures this runs before SystemInit (102) and before
+// any C++ static constructors (default 65535)
+static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
+  reset_reason = NRF_POWER->RESETREAS;
+  shutdown_reason = NRF_POWER->GPREGRET2;
+}
+
+uint32_t NRF52Board::getResetReason() const {
+  return reset_reason;
+}
+
+uint8_t NRF52Board::getShutdownReason() const {
+  return shutdown_reason;
+}
 
 static BLEDfu bledfu;
 
@@ -26,32 +47,50 @@ static void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
 void NRF52Board::begin() {
   startup_reason = BD_STARTUP_NORMAL;
 
+  // init watchdog timer
+  #if defined(WATCHDOG_TIMER_SECONDS) && WATCHDOG_TIMER_SECONDS > 0
+  initWatchdogTimer(WATCHDOG_TIMER_SECONDS);
+  #endif
+
   #ifdef USE_CC310_HW_CRYPTO
     // CC310 TRNG is higher quality and environment-independent vs radio RSSI noise.
     nRFCrypto.begin();
   #endif
 }
 
+void NRF52Board::loop() {
+  #ifdef WATCHDOG_TIMER_SECONDS
+  feedWatchdogTimer();
+  #endif
+}
+
+void NRF52Board::initWatchdogTimer(uint32_t timeout_seconds) {
+  
+  // convert seconds to 32.768 kHz ticks
+  uint32_t ticks = (uint32_t)timeout_seconds * 32768UL;
+
+  // init watchdog
+  nrf_wdt_behaviour_set(NRF_WDT, NRF_WDT_BEHAVIOUR_PAUSE_SLEEP_HALT);
+  nrf_wdt_reload_value_set(NRF_WDT, ticks);
+  nrf_wdt_reload_request_enable(NRF_WDT, NRF_WDT_RR0);
+
+  // start watchdog
+  nrf_wdt_task_trigger(NRF_WDT, NRF_WDT_TASK_START);
+
+  // initial feed
+  feedWatchdogTimer();
+
+}
+
+void NRF52Board::feedWatchdogTimer() {
+  nrf_wdt_reload_request_set(NRF_WDT, NRF_WDT_RR0);
+}
+
 #ifdef NRF52_POWER_MANAGEMENT
 #include "nrf.h"
 
-// Power Management global variables
-uint32_t g_nrf52_reset_reason = 0;     // Reset/Startup reason
-uint8_t g_nrf52_shutdown_reason = 0;   // Shutdown reason
-
-// Early constructor - runs before SystemInit() clears the registers
-// Priority 101 ensures this runs before SystemInit (102) and before
-// any C++ static constructors (default 65535)
-static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
-  g_nrf52_reset_reason = NRF_POWER->RESETREAS;
-  g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;
-}
-
 void NRF52Board::pwrmgtInit() {
   if (pwrmgt_initialised) return;
-  // Copy early-captured register values
-  reset_reason = g_nrf52_reset_reason;
-  shutdown_reason = g_nrf52_shutdown_reason;
   boot_voltage_mv = 0;  // Will be set by checkBootVoltage()
 
   // Clear registers for next boot
