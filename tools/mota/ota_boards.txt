@@ -1,0 +1,69 @@
+# OTA (mOTA) build allowlist -- read by tools/mota/ota_enable.py (via pio_ota.py and gen_targets.py).
+#
+# Policy (fixed in ota_enable.py):
+#   ESP32 (espressif32)   enabled for EVERY variant, minus the `exclude` / `single-app` rules below.
+#   nRF52 (nordicnrf52)   disabled unless the env's VARIANT DIRECTORY is listed with `nrf52`. The directory is taken
+#                         from the env's own `+<../variants/<dir>>` src filter / `-I variants/<dir>` flag, not from
+#                         `board` (board=rak4631 is shared by several variants).
+#   examples/kiss_modem   never enabled (the OTA code is inert there).   RP2040 / STM32 / native: never enabled.
+#
+# Syntax: one rule per line, '#' starts a comment, fields are whitespace separated, globs are fnmatch (case-sensitive).
+#   exclude <env-glob> [<env-glob> ...]     never enable matching env names (any platform)
+#   single-app <partitions.csv> [...]       ESP32: never enable an env whose board_build.partitions is one of these
+#                                           (single app slot: an update could be fetched but never applied)
+#   nrf52 <variant-dir>                     enable all envs of this nRF52 variant directory
+#   tag <variant-dir> <env-glob> <HwTag>    hardware tag (MOTA_HW_ID, <= 32 bytes; apply refuses a .mota whose tag differs)
+#                                           for envs of that directory matching the glob; first match wins.
+#                                           Without a matching `tag` rule the tag is the variant directory name.
+#                                           Tags are baked into fielded devices: do not rename one once released.
+
+# ---------------------------------------------------------------- ESP32 exclusions
+# max_app_4MB.csv = a single ~4MB app slot, no OTA partition -> OTA can never apply.
+exclude Meshimi_repeater_ Meshimi_companion_radio_ble_
+# Safety net for future envs / boards (every table in use today other than max_app_4MB.csv has two app slots).
+single-app max_app_4MB.csv huge_app.csv no_ota.csv noota_3g.csv minimal.csv
+
+# ---------------------------------------------------------------- nRF52 variants (single-slot, bootloader applies)
+# RAK4631 bootloader (OTAFIX): the reference target.
+nrf52 rak4631
+nrf52 rak_wismesh_tag                 # board=rak4631
+# These rely on the RAK4631 bootloader (board=rak4631).
+nrf52 gat562_30s_mesh_kit
+nrf52 gat562_mesh_evb_pro
+nrf52 gat562_mesh_tracker_pro
+nrf52 gat562_mesh_watch13
+nrf52 muziworks_r1_neo
+# No OTAFIX bootloader build for the T096 yet: relay / seed only (apply is refused gracefully) until one exists.
+nrf52 heltec_t096
+# T-Echo bootloader; techo_card and techo_lite reuse it.
+nrf52 lilygo_techo
+nrf52 lilygo_techo_card
+nrf52 lilygo_techo_lite
+# Bootloader status not recorded here.
+nrf52 heltec_t114
+nrf52 ikoka_handheld_nrf
+nrf52 ikoka_nano_nrf
+nrf52 ikoka_stick_nrf
+nrf52 promicro
+nrf52 t1000-e
+nrf52 thinknode_m1
+nrf52 thinknode_m3
+nrf52 thinknode_m6
+nrf52 wio-tracker-l1                  # also builds the WioTrackerL1Eink_* envs (variants/wio-tracker-l1-eink/platformio.ini)
+nrf52 xiao_nrf52
+# Newly enabled; bootloader status unknown.
+nrf52 sensecap_solar
+nrf52 minewsemi_me25ls01
+
+# ---------------------------------------------------------------- hardware tags
+# Already carried by fielded devices -- keep exactly.
+tag rak4631      *  RAK4631
+tag heltec_v3    Heltec_WSL3_*  Heltec_WSL3   # Wireless Stick Lite V3: a different board built from the heltec_v3 dir
+tag heltec_v3    *  Heltec_v3
+tag heltec_t096  *  Heltec_t096
+
+# Physically different boards that share a variant directory (no tag in the field yet, so safe to split now).
+tag wio-tracker-l1  WioTrackerL1Eink_*  wio-tracker-l1-eink
+tag xiao_c6         WHY2025_badge_*     WHY2025_badge
+tag heltec_v4       heltec_v4_tft*      heltec_v4_tft
+# Everything else: tag = variant directory name (e.g. xiao_nrf52, lilygo_techo, heltec_v4).
