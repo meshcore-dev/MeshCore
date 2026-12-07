@@ -46,6 +46,40 @@ static File openWrite(FILESYSTEM* fs, const char* filename) {
   static uint32_t _ContactsChannelsTotalBlocks = 0;
 #endif
 
+#if defined(NRF52_PLATFORM)
+// Survives a watchdog or soft reset (RAM is kept, .noinit is not zeroed at startup).
+// The magic check catches the random RAM contents after a full power loss.
+#define BLOB_GUARD_MAGIC  0xB10B5AFEUL
+struct BlobGuard {
+  uint32_t magic;
+  uint8_t busy;      // set while /adv_blobs is being accessed
+  uint8_t hangs;     // resets that hit while busy, since the last good write
+};
+static BlobGuard _blob_guard __attribute__((section(".noinit")));
+static bool _blob_recreate = false;
+static bool _blobs_disabled = false;
+
+static void checkBlobGuard() {
+  if (_blob_guard.magic != BLOB_GUARD_MAGIC) {
+    _blob_guard.magic = BLOB_GUARD_MAGIC;
+    _blob_guard.busy = 0;
+    _blob_guard.hangs = 0;
+    return;
+  }
+  if (_blob_guard.busy) {
+    _blob_guard.busy = 0;
+    if (_blob_guard.hangs < 0xFF) _blob_guard.hangs++;
+  }
+  if (_blob_guard.hangs == 1) {
+    _blob_recreate = true;
+    MESH_DEBUG_PRINTLN("DataStore: reset during /adv_blobs access, recreating it");
+  } else if (_blob_guard.hangs >= 2) {
+    _blobs_disabled = true;
+    MESH_DEBUG_PRINTLN("DataStore: repeated reset during /adv_blobs access, blob store disabled");
+  }
+}
+#endif
+
 void DataStore::begin() {
 #if defined(RP2040_PLATFORM)
   identity_store.begin();
@@ -53,6 +87,9 @@ void DataStore::begin() {
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   _ContactsChannelsTotalBlocks = _getContactsChannelsFS()->_getFS()->cfg->block_count;
+  #if defined(NRF52_PLATFORM)
+  checkBlobGuard();
+  #endif
   checkAdvBlobFile();
   #if defined(EXTRAFS) || defined(QSPIFLASH)
   migrateToSecondaryFS();
@@ -498,7 +535,12 @@ void DataStore::migrateToSecondaryFS() {
   }
 }
 
+
 uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) {
+#if defined(NRF52_PLATFORM)
+  if (_blobs_disabled || _blob_recreate) return 0;
+  _blob_guard.busy = 1;
+#endif
   File file = openRead(_getContactsChannelsFS(), "/adv_blobs");
   uint8_t len = 0;  // 0 = not found
   if (file) {
@@ -512,11 +554,22 @@ uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_b
     }
     file.close();
   }
+#if defined(NRF52_PLATFORM)
+  _blob_guard.busy = 0;
+#endif
   return len;
 }
 
 bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], uint8_t len) {
   if (len < PUB_KEY_SIZE+4+SIGNATURE_SIZE || len > MAX_ADVERT_PKT_LEN) return false;
+#if defined(NRF52_PLATFORM)
+  if (_blobs_disabled) return false;
+  _blob_guard.busy = 1;
+  if (_blob_recreate) {
+    _getContactsChannelsFS()->remove("/adv_blobs");
+    _blob_recreate = false;
+  }
+#endif
   checkAdvBlobFile();
   File file = _getContactsChannelsFS()->open("/adv_blobs", FILE_O_WRITE);
   if (file) {
@@ -548,8 +601,15 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
     file.write((uint8_t *) &tmp, sizeof(tmp));
 
     file.close();
+#if defined(NRF52_PLATFORM)
+    _blob_guard.busy = 0;
+    _blob_guard.hangs = 0;
+#endif
     return true;
   }
+#if defined(NRF52_PLATFORM)
+  _blob_guard.busy = 0;
+#endif
   return false; // error
 }
 bool DataStore::deleteBlobByKey(const uint8_t key[], int key_len) {
