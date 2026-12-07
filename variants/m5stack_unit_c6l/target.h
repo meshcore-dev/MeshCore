@@ -10,7 +10,10 @@
 #include <helpers/SensorManager.h>
 
 #ifdef DISPLAY_CLASS
+  #include <helpers/ui/SSD1306SPIDisplay.h>
+  #include <UITask.h>   // needs -I(nclude) path setting
   extern DISPLAY_CLASS display;
+  extern UITask ui_task;
 #endif
 
 #if defined(P_LORA_SCLK)
