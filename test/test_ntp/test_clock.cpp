@@ -13,6 +13,17 @@ public:
   }
 };
 
+TEST(NtpClock, FourAttemptsPerRoundWithOrWithoutDhcp) {
+  for (bool dhcp : {false, true}) {
+    ntp::SyncRound round;
+    for (unsigned attempt = 1; attempt <= 4; ++attempt) {
+      if (dhcp) EXPECT_EQ(round.afterFailure(true), ntp::SyncRound::TryConfiguredHost);
+      const auto next = attempt < 4 ? ntp::SyncRound::RetryLater : ntp::SyncRound::Done;
+      EXPECT_EQ(round.afterFailure(false), next);
+    }
+  }
+}
+
 TEST(NtpClock, CorrectsAheadAndBehindClocks) {
   TestClock clock;
   ntp::LastReply reply;
@@ -30,6 +41,22 @@ TEST(NtpClock, CorrectsAheadAndBehindClocks) {
   EXPECT_EQ(reply.received, 1100U);
   EXPECT_EQ(clock.now, 1100U);
   EXPECT_EQ(clock.adjustments, 2);
+}
+
+TEST(NtpClock, LimitsAutomaticBackstepsAfterFirstSuccess) {
+  TestClock clock;
+  ntp::LastReply reply;
+  const int64_t limit = ntp::maxBackstepSecs;
+  EXPECT_TRUE(reply.accept(clock, 1));
+  EXPECT_TRUE(reply.accept(clock, 2, false, 2 + limit));
+  EXPECT_FALSE(reply.accept(clock, 1, false, 2 + limit));
+  EXPECT_EQ(reply.received, 2U);
+  EXPECT_EQ(clock.now, 2U);
+  EXPECT_TRUE(reply.accept(clock, 1, true, 2 + limit));
+  EXPECT_EQ(clock.now, 1U);
+  EXPECT_TRUE(reply.accept(clock, UINT32_MAX));
+  EXPECT_EQ(clock.now, UINT32_MAX);
+  EXPECT_EQ(reply.accept(clock, 1), UINT32_MAX - 1U <= limit);
 }
 
 class NtpPacket : public ::testing::Test {
@@ -50,7 +77,7 @@ protected:
   }
 
   uint32_t read(size_t size = ntp::packetSize) {
-    return ntp::replyEpoch(packet, size, cookie, epoch, 2100000000U);
+    return ntp::replyEpoch(packet, size, cookie, epoch);
   }
 };
 
@@ -83,8 +110,8 @@ TEST_F(NtpPacket, RequiresMatchingOriginAndPlausibleTimestamps) {
   packet[31] ^= 1;
   setTransmit(epoch - 1);
   EXPECT_EQ(read(), 0U);
-  setTransmit(2100000001U);
-  EXPECT_EQ(read(), 0U);
+  setTransmit(2500000000U);  // A node can outlive its firmware build by decades.
+  EXPECT_EQ(read(), 2500000000U);
   memset(packet + 40, 0, 8);
   EXPECT_EQ(read(), 0U);
   setTransmit(epoch);

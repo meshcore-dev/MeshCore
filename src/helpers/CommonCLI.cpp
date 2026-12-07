@@ -45,7 +45,7 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
   //    fs->remove("/com_prefs");  // remove old
     }
   }
-#ifdef ETHERNET_ENABLED
+#if defined(ETHERNET_ENABLED) && !defined(NTP_DISABLED)
   ntp::begin();
   ntp::loadPreferences(_prefs->getCustom());
 #endif
@@ -186,8 +186,8 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 }
 
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
-#ifdef ETHERNET_ENABLED
-    if (ntp::handleCommand(command, reply, 48)) {
+#if defined(ETHERNET_ENABLED) && !defined(NTP_DISABLED)
+    if (ntp::handleCommand(command, reply, 160 - 3)) {  // allow for the reflected CLI prefix
       if (_prefs->isDirty()) savePrefs();
       return;
     }

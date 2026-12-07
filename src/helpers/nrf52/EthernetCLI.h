@@ -117,7 +117,9 @@ static void ethernet_check_client() {
 // Call from loop() to maintain DHCP and check for new clients
 static void ethernet_loop_maintain() {
   if (ethernet_running) {
+#ifndef NTP_DISABLED
     ntp::loop(rtc_clock);
+#endif
     ethernet_check_client();
     Ethernet.maintain();
   }

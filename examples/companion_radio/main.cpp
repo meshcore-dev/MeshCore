@@ -221,7 +221,7 @@ void setup() {
   interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
 #endif
 
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
+#if !defined(NTP_DISABLED) && (defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED))
   ntp::begin();
   ntp::loadPreferences(the_mesh.getNodePrefs()->getCustom());
 #endif
@@ -363,7 +363,7 @@ void loop() {
 #ifdef DISPLAY_CLASS
   ui_task.loop();
 #endif
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
+#if !defined(NTP_DISABLED) && (defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED))
   ntp::loop(rtc_clock);
 #endif
   rtc_clock.tick();

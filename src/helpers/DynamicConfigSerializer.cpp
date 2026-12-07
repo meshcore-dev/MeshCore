@@ -21,10 +21,12 @@ bool DynamicConfigSerializer::setByKeyPrv(const char* key, const char* value) {
   new_config[0] = 0;
 
   int keylen = strlen(key);
+  bool replacing = false;
   for (int i = 0; i < n; i++) {
     const char* item = parts[i];
-    if (item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
+    if (strncmp(item, key, keylen) == 0 && item[keylen] == KEY_SEP_CHAR) {
       // key exists, so omit old value from this pass (will append new value at end)
+      replacing = true;
     } else {
       if (new_config[0]) {
         strcat(new_config, PROP_SEP_STR);
@@ -32,6 +34,7 @@ bool DynamicConfigSerializer::setByKeyPrv(const char* key, const char* value) {
       strcat(new_config, item);
     }
   }
+  if (n == 8 && !replacing) return false;  // getByKey and structure can read eight entries
   // now append new key/value (if it fits)
   if (strlen(new_config) + strlen(key) + strlen(value) + 2 < sizeof(_config)-1) {
     if (new_config[0]) {
@@ -66,7 +69,7 @@ bool DynamicConfigSerializer::getByKey(const char* key, char* value, size_t max_
   int keylen = strlen(key);
   for (int i = 0; i < n; i++) {
     const char* item = parts[i];
-    if (item[keylen] == KEY_SEP_CHAR && memcmp(item, key, keylen) == 0) {
+    if (strncmp(item, key, keylen) == 0 && item[keylen] == KEY_SEP_CHAR) {
       strncpy(value, &item[keylen+1], max_len);
       value[max_len] = 0;
       return true;

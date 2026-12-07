@@ -2078,8 +2078,8 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     command += 3;
   }
 
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
-  if (ntp::handleCommand(command, reply, 48)) {
+#if !defined(NTP_DISABLED) && (defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED))
+  if (ntp::handleCommand(command, reply, 160 - 3)) {  // allow for the reflected CLI prefix
     if (_prefs.isDirty()) savePrefs();
     return true;
   }

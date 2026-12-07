@@ -274,6 +274,18 @@ TEST(DynamicConfigSerializer, GetUnknown_Fail) {
     EXPECT_FALSE(g2);
 }
 
+TEST(DynamicConfigSerializer, FullStoreRejectsNewKeyButCanUpdateExistingKey) {
+    DynamicConfigSerializer data;
+    for (const char* key : {"a", "b", "c", "d", "e", "f", "g", "ntp_host"}) {
+        ASSERT_TRUE(data.setByKey(key, "1"));
+    }
+    EXPECT_FALSE(data.setByKey("extra", "2"));
+    EXPECT_TRUE(data.setByKey("ntp_host", "time.lan"));
+    char host[16];
+    ASSERT_TRUE(data.getByKey("ntp_host", host, sizeof(host) - 1));
+    EXPECT_STREQ("time.lan", host);
+}
+
 TEST(DynamicConfigSerializer, SaveCustom_Basic) {
     MockPrintStream s;
     DynamicConfigSerializer data;
