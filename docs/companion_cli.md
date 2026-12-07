@@ -442,7 +442,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 
 ### Network time
 
-Wi-Fi and Ethernet builds support `ntp status`, `ntp sync`, `ntp on`, and `ntp off`.
+Wi-Fi and Ethernet builds support `ntp status`, `ntp sync`, `ntp host [hostname|reset]`, `ntp on`, and `ntp off`.
 See [Network time](cli_commands.md#network-time) for server selection and polling.
 
 ### Wifi

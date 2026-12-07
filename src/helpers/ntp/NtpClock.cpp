@@ -5,6 +5,7 @@
 #include <RTClib.h>
 #include <ctype.h>
 #include <strings.h>
+#include <helpers/ConfigSerializer.h>
 #include <helpers/KeyValueStore.h>
 
 #if defined(NRF52_PLATFORM)
@@ -36,21 +37,38 @@
 #endif
 #endif
 
+#ifndef NTP_HOST
+#define NTP_HOST "pool.ntp.org"
+#endif
+static_assert(NTP_SYNC_INTERVAL_MS > 0 && NTP_SYNC_INTERVAL_MS <= INT32_MAX,
+              "NTP_SYNC_INTERVAL_MS must fit a positive signed millis() difference");
+
 namespace {
-constexpr char fallbackHost[] = "pool.ntp.org";
 constexpr uint16_t port = 123;
-constexpr uint32_t retryMs = 30000;
+constexpr uint32_t retryMs = 15000;
 constexpr uint32_t pending = UINT32_MAX;
 enum Phase { Idle, Resolving, Waiting };
 Phase phase = Idle;
+enum SyncResult { NoResult, Synced, NetworkFailure, BackstepDeclined };
+SyncResult lastResult = NoResult;
+ntp::SyncRound syncRound;
+bool usingDhcp = false;
 KeyValueStore* prefs;
+using HostName = char[CONFIG_MAX_TOKEN_LEN];
+const char* lookupHost = NTP_HOST;
 bool enabled = true;
 bool online = false;
 uint32_t nextPoll = 0, nextAttempt = 0;
-uint32_t minimumEpoch, maximumEpoch;
+uint32_t minimumEpoch;
 IPAddress server;
 ntp::Cookie cookie;
 ntp::LastReply last;
+
+const char* configuredHost(HostName& saved) {
+  saved[0] = saved[sizeof(saved) - 1] = 0;
+  return prefs && prefs->getByKey("ntp_host", saved, sizeof(saved) - 1) && saved[0]
+         ? saved : NTP_HOST;
+}
 
 // EthernetUDP uses the RAK13800's W5100S hardware sockets. WiFiUDP uses lwIP on
 // ESP32 and Pico, so it also works over the ESP32's CH390 Ethernet interface.
@@ -58,12 +76,12 @@ ntp::LastReply last;
 EthernetUDP udp;
 uint32_t resolved = 0;
 
-void startLookup() {
+void startLookup(bool) {
   DNSClient dns;
   dns.begin(Ethernet.dnsServerIP());
   IPAddress ip;
-  // The RAK DNS API is synchronous. Limit its wait on the radio loop.
-  resolved = dns.getHostByName(fallbackHost, ip, 1000) == 1 && uint32_t(ip) != pending
+  // The RAK driver waits up to three times per DNS query on the mesh loop.
+  resolved = dns.getHostByName(lookupHost, ip, 250) == 1 && uint32_t(ip) != pending
              ? uint32_t(ip) : 0;
 }
 #else
@@ -75,32 +93,50 @@ void resolvedHost(const char*, const ip_addr_t* ip, void*) {
   resolved = address == pending ? 0 : address;
 }
 
-void lookup(void*) {
-#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
-  // lwIP records the DHCP time server here even with its SNTP polling stopped.
-  const ip_addr_t* dhcp = sntp_getserver(0);
-  if (!ip_addr_isany(dhcp)) {
-    resolvedHost(nullptr, dhcp, nullptr);
-    return;
-  }
-#endif
+void lookupConfiguredHost(void*) {
   ip_addr_t ip;
-  const err_t result = dns_gethostbyname_addrtype(fallbackHost, &ip, resolvedHost, nullptr,
+  const err_t result = dns_gethostbyname_addrtype(lookupHost, &ip, resolvedHost, nullptr,
                                                   LWIP_DNS_ADDRTYPE_IPV4);
   if (result != ERR_INPROGRESS) resolvedHost(nullptr, result == ERR_OK ? &ip : nullptr, nullptr);
 }
 
-void startLookup() {
+#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
+void lookupPreferred(void*) {
+  // lwIP records the DHCP time server here even with its SNTP polling stopped.
+  const ip_addr_t* dhcp = sntp_getserver(0);
+  if (!ip_addr_isany(dhcp)) {
+    usingDhcp = true;  // Published to the firmware loop with the resolved address.
+    resolvedHost(nullptr, dhcp, nullptr);
+  } else {
+    lookupConfiguredHost(nullptr);
+  }
+}
+#endif
+
+void startLookup(bool preferDhcp) {
   resolved = pending;
 #if defined(ESP32)
+  auto lookup = lookupConfiguredHost;
+#if LWIP_DHCP_GET_NTP_SRV
+  usingDhcp = false;
+  if (preferDhcp) lookup = lookupPreferred;
+#endif
   if (tcpip_try_callback(lookup, nullptr) != ERR_OK) resolved = 0;
 #else
   ethernet_arch_lwip_begin();
-  lookup(nullptr);
+  lookupConfiguredHost(nullptr);
   ethernet_arch_lwip_end();
 #endif
 }
 #endif
+
+void resolveServer(bool preferDhcp) {
+  // lwIP can read the name after this call returns and the CLI has changed the preference.
+  static HostName saved;
+  lookupHost = configuredHost(saved);
+  phase = Resolving;
+  startLookup(preferDhcp);
+}
 
 bool networkReady() {
 #ifdef ETHERNET_USE_CH390
@@ -140,14 +176,90 @@ void finish(uint32_t delayMs) {
   phase = Idle;
   nextAttempt = millis() + delayMs;
 }
+
+void restartRound() {
+  syncRound = {};
+  finish(0);
+  nextPoll = nextAttempt;
+}
+
+void finishRound(SyncResult result) {
+  lastResult = result;
+  syncRound = {};
+  finish(NTP_SYNC_INTERVAL_MS);
+}
+
+void serverFailed() {
+  const auto next = syncRound.afterFailure(usingDhcp);
+  if (next == ntp::SyncRound::TryConfiguredHost) {
+    finish(0);
+    resolveServer(false);
+  } else if (next == ntp::SyncRound::RetryLater) {
+    finish(retryMs);
+  } else {
+    finishRound(NetworkFailure);
+  }
+}
+
+bool validHost(const char* host, size_t length) {
+  size_t label = 0;
+  for (size_t i = 0; i < length; ++i) {
+    if (host[i] == '.') {
+      if (!label || host[i - 1] == '-') return false;
+      label = 0;
+    } else {
+      if (!isalnum(static_cast<unsigned char>(host[i])) && !(label && host[i] == '-')) return false;
+      if (++label > 63) return false;
+    }
+  }
+  return length && host[length - 1] != '-';
+}
+
+void hostCommand(const char* arg, size_t length, char* reply, size_t replySize) {
+  HostName saved;
+  const char* host = configuredHost(saved);
+  if (length == 0) {
+#if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
+    char address[16] = {};
+    if (networkReady()) {
+      esp_netif_tcpip_exec([](void* out) -> esp_err_t {
+        const ip_addr_t* ip = sntp_getserver(0);
+        if (!ip_addr_isany(ip) && IP_IS_V4(ip)) ip4addr_ntoa_r(ip_2_ip4(ip), static_cast<char*>(out), 16);
+        return ESP_OK;
+      }, address);
+    }
+    if (address[0]) {
+      snprintf(reply, replySize, "DHCP %s, host %s", address, host);
+      return;
+    }
+#endif
+    snprintf(reply, replySize, "Host %s", host);
+    return;
+  }
+
+  const bool reset = length == 5 && strncasecmp(arg, "reset", 5) == 0;
+  if (!reset && (length >= sizeof(saved) || !validHost(arg, length))) {
+    snprintf(reply, replySize, "Invalid NTP host");
+    return;
+  }
+  if (reset) length = 0;
+  if (strlen(saved) != length || memcmp(saved, arg, length)) {
+    memcpy(saved, arg, length);
+    saved[length] = 0;
+    if (!prefs || !prefs->setByKey("ntp_host", saved)) {
+      snprintf(reply, replySize, "Error saving NTP host");
+      return;
+    }
+  }
+  if (enabled) restartRound();
+  snprintf(reply, replySize, "OK");
+}
 }
 
 namespace ntp {
 
 void begin(uint32_t minEpoch) {
-  const uint32_t buildFloor = DateTime(__DATE__, __TIME__).unixtime() - 86400;
-  minimumEpoch = minEpoch ? minEpoch : buildFloor;
-  maximumEpoch = buildFloor + 10UL * 365 * 86400;
+  minimumEpoch = minEpoch ? minEpoch : DateTime(__DATE__, __TIME__).unixtime() - 2UL * 86400;
 #if defined(ESP32) && LWIP_DHCP_GET_NTP_SRV
   if (esp_netif_init() == ESP_OK) esp_sntp_servermode_dhcp(true);
 #endif
@@ -173,17 +285,18 @@ void loop(mesh::RTCClock& clock, bool networkReady) {
     // lwIP retains option 42 when the next lease supplies no time server.
     if (online) esp_sntp_setserver(0, nullptr);
 #endif
+    if (online) syncRound = {};
     online = false;
     finish(0);
     return;
   }
+  if (!online) nextAttempt = now;
   online = true;
   if (!enabled) return;
   if (phase == Idle) {
-    // After a disconnect let any old DNS callback finish before issuing a fresh lookup.
+    // A cancelled lookup still owns its hostname buffer until the DNS callback returns.
     if (int32_t(now - nextAttempt) < 0 || resolved == pending) return;
-    phase = Resolving;
-    startLookup();
+    resolveServer(true);
   }
   nextPoll = now + 100;
   if (phase == Resolving) {
@@ -192,11 +305,11 @@ void loop(mesh::RTCClock& clock, bool networkReady) {
     server = IPAddress(ip);
     phase = Waiting;
     if (ip && sendRequest()) nextAttempt = millis() + 2000;
-    else finish(retryMs);
+    else serverFailed();
     return;
   }
   if (int32_t(now - nextAttempt) >= 0) {
-    finish(retryMs);
+    serverFailed();
     return;
   }
   if (udp.parsePacket() <= 0) return;
@@ -207,12 +320,17 @@ void loop(mesh::RTCClock& clock, bool networkReady) {
   udp.flush();  // WiFiUDP needs unread extension bytes discarded before the next parsePacket()
 #endif
   if (!fromServer || size <= 0) return;
-  const uint32_t epoch = replyEpoch(packet, size, cookie, minimumEpoch, maximumEpoch);
+  const uint32_t epoch = replyEpoch(packet, size, cookie, minimumEpoch);
   if (!epoch) return;
+  int64_t systemTime = 0;
 #if !defined(NRF52_PLATFORM)
   if (time_t(epoch) < 0) return;  // older ESP32 SDKs use a signed 32-bit time_t
+  systemTime = time(nullptr);
 #endif
-  last.accept(clock, epoch);
+  if (!last.accept(clock, epoch, syncRound.forced, systemTime)) {
+    finishRound(BackstepDeclined);
+    return;
+  }
 #if !defined(NRF52_PLATFORM)
   // A board with an external RTC can have a separate libc clock.
   if (time(nullptr) != time_t(epoch)) {
@@ -220,7 +338,7 @@ void loop(mesh::RTCClock& clock, bool networkReady) {
     settimeofday(&tv, nullptr);
   }
 #endif
-  finish(NTP_SYNC_INTERVAL_MS);
+  finishRound(Synced);
 }
 
 bool handleCommand(const char* command, char* reply, size_t replySize, const char* waitingFor) {
@@ -230,28 +348,35 @@ bool handleCommand(const char* command, char* reply, size_t replySize, const cha
     return length == strlen(name) && strncasecmp(command, name, length) == 0;
   };
   const bool turnOn = matches("ntp on") || matches("set ntp on");
-  if (matches("ntp") || matches("ntp status")) {
+  if (length >= 8 && strncasecmp(command, "ntp host", 8) == 0 &&
+      (length == 8 || isspace(static_cast<unsigned char>(command[8])))) {
+    size_t pos = 8;
+    while (pos < length && isspace(static_cast<unsigned char>(command[pos]))) ++pos;
+    hostCommand(command + pos, length - pos, reply, replySize);
+  } else if (matches("ntp") || matches("ntp status")) {
     if (!enabled) snprintf(reply, replySize, "NTP off");
     else if (waitingFor || !online) {
       snprintf(reply, replySize, "NTP on, waiting for %s", waitingFor ? waitingFor : "network");
-    } else if (!last.received) snprintf(reply, replySize, "NTP on, waiting for server");
-    else snprintf(reply, replySize, "NTP on, last reply %lu UTC epoch", (unsigned long)last.received);
+    } else if (lastResult == NetworkFailure) snprintf(reply, replySize, "NTP sync failed, no valid reply");
+    else if (lastResult == BackstepDeclined) snprintf(reply, replySize, "NTP backstep declined, use ntp sync");
+    else if (lastResult == Synced) snprintf(reply, replySize, "NTP on, last reply %lu UTC epoch", (unsigned long)last.received);
+    else snprintf(reply, replySize, "NTP on, waiting for server");
   } else if (turnOn || matches("ntp off") || matches("set ntp off")) {
     if (enabled != turnOn && (!prefs || !prefs->setByKey("ntp", turnOn ? "on" : "off"))) {
       snprintf(reply, replySize, "Error saving NTP setting");
     } else {
       if (enabled != turnOn) {
         enabled = turnOn;
-        last = {};
-        nextPoll = millis();
-        finish(0);
+        restartRound();
       }
       snprintf(reply, replySize, "OK - NTP %s", turnOn ? "on" : "off");
     }
   } else if (matches("ntp sync")) {
     if (!enabled) snprintf(reply, replySize, "Enable NTP with ntp on");
     else {
-      if (phase == Idle) nextAttempt = nextPoll = millis();
+      // An explicit sync can authorize an in-flight round without restarting its retry budget.
+      syncRound.forced = true;
+      if (phase == Idle && !syncRound.failedAttempts) nextAttempt = nextPoll = millis();
       snprintf(reply, replySize, "OK - NTP sync requested");
     }
   } else {
