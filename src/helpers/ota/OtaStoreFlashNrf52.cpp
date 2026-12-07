@@ -17,9 +17,11 @@ namespace ota {
 // never reaches into ExtraFS.
 void OtaStoreFlashNrf52::flush_page(uint32_t page_idx, const uint8_t* buf) {
   uint32_t addr = _write_start + page_idx * PG;
-  if (addr + PG > MOTA_NRF52_FS_START) return;        // defensive: never cross the staging ceiling
+  // defensive: never cross the staging ceiling. A refused/failed write is recorded (ok() -> false) so the
+  // manager fails the transfer instead of reporting COMPLETE over a container that is not in flash.
+  if (addr + PG > MOTA_NRF52_FS_START) { _io_err = true; return; }
   OTA_DBG("OTA flash: write page %u @ %08x\n", (unsigned)page_idx, (unsigned)addr);
-  flash_nrf5x_write(addr, buf, PG);
+  if (flash_nrf5x_write(addr, buf, PG) < 0) _io_err = true;
   flash_nrf5x_flush();
 }
 
@@ -54,13 +56,26 @@ uint8_t* OtaStoreFlashNrf52::write_slot(uint32_t pos) {
   return nullptr;                                                      // page < _pay_idx: already flushed
 }
 
+bool OtaStoreFlashNrf52::plan_layout(bool is_full, uint32_t image_size, uint32_t payload_off, uint32_t payload_size) {
+  if (is_full) return false;                                  // single slot: only an in-place delta applies
+  SelfFwInfo fi;
+  if (!ota_self_firmware(fi) || !fi.valid) return false;
+  uint32_t start;
+  uint64_t total = (uint64_t)payload_off + payload_size + 5;
+  if (total > 0xFFFFFFFFu || !mota_nrf52_stage_plan((uint32_t)total, MOTA_NRF52_APP_BASE + fi.image_len, start)) return false;
+  return mota_nrf52_inplace_fits(start, image_size);
+}
+
 bool OtaStoreFlashNrf52::begin(uint32_t total_size) {
   clear();
 
-  // never collide with the running application image (its extent comes from its EndF trailer)
-  uint32_t app_end = MOTA_NRF52_APP_BASE;
+  // never collide with the running application image (its extent comes from its EndF trailer). If the
+  // extent is unknown (no valid EndF: a build without the trailer hook, or a wrong app base) REFUSE to
+  // stage at all: guessing "app end = app base" would let a large container be written over the code
+  // that is executing.
   SelfFwInfo fi;
-  if (ota_self_firmware(fi) && fi.valid) app_end = MOTA_NRF52_APP_BASE + fi.image_len;
+  if (!ota_self_firmware(fi) || !fi.valid) return false;
+  uint32_t app_end = MOTA_NRF52_APP_BASE + fi.image_len;
 
   // bottom-align below FS_START + reject if it won't fit above the running image (the FS/prefs-safe
   // bounds check; pure + unit-tested in test/test_ota/test_ota_flashplan.cpp)
@@ -73,6 +88,7 @@ bool OtaStoreFlashNrf52::begin(uint32_t total_size) {
   memset(_trailer, 0xFF, sizeof(_trailer));
   _pay_idx = 0;
   _flushed = false;
+  _io_err = false;
   OTA_DBG("OTA flash: begin total=%u start=%08x app_end=%08x\n",
           (unsigned)total_size, (unsigned)start, (unsigned)app_end);
   return true;                      // no pre-erase: each page is erased by its own (single) flush
@@ -88,7 +104,7 @@ bool OtaStoreFlashNrf52::write(uint32_t offset, const uint8_t* d, uint32_t len) 
       // out-of-order write to an already-flushed page: read-modify-write straight to flash. Safe -- the
       // driver erases the page before programming, so re-touching it never breaks writes-per-word.
       OTA_DBG("OTA flash: RMW page %u (out-of-order) @ off %u\n", (unsigned)(pos / PG), (unsigned)pos);
-      if (flash_nrf5x_write(_write_start + pos, d, n) < 0) return false;
+      if (flash_nrf5x_write(_write_start + pos, d, n) < 0) { _io_err = true; return false; }
       flash_nrf5x_flush();
     }
     pos += n; d += n;
@@ -111,7 +127,7 @@ void OtaStoreFlashNrf52::finalize() {
   OTA_DBG("OTA flash: finalize total=%u\n", (unsigned)_total);
   flush_pay();                 // the last (highest) payload page, if one is open
   flush_page(0, _meta_page);   // page 0: header + manifest + leaves + first payload bytes
-  flash_nrf5x_write(_write_start + _total - 5, _trailer, 5);   // trailer tail (radio idle at COMPLETE)
+  if (flash_nrf5x_write(_write_start + _total - 5, _trailer, 5) < 0) _io_err = true;   // trailer tail (radio idle)
   flash_nrf5x_flush();
   _flushed = true;
 }
@@ -132,9 +148,9 @@ void OtaStoreFlashNrf52::checkpoint() {
 // the first match (highest address = most recent for the common single-container case). The manager then
 // parses the loaded manifest and validates geometry/root, so a stale leftover is rejected there.
 bool OtaStoreFlashNrf52::reopen() {
-  uint32_t app_end = MOTA_NRF52_APP_BASE;
   SelfFwInfo fi;
-  if (ota_self_firmware(fi) && fi.valid) app_end = MOTA_NRF52_APP_BASE + fi.image_len;
+  if (!ota_self_firmware(fi) || !fi.valid) return false;   // app extent unknown -> nothing is safe to adopt
+  uint32_t app_end = MOTA_NRF52_APP_BASE + fi.image_len;
   for (uint32_t start = align_down(MOTA_NRF52_FS_START - PG, PG); start >= app_end; start -= PG) {
     const uint8_t* p = (const uint8_t*)(uintptr_t)start;
     if (memcmp(p, MOTA_MAGIC, 4) != 0) continue;
@@ -147,6 +163,7 @@ bool OtaStoreFlashNrf52::reopen() {
     memcpy(_trailer, p + (total - 5), 5);        // recover the trailer tail (flushed at last finalize, if any)
     _pay_idx = 0;
     _flushed = false;
+    _io_err = false;
     OTA_DBG("OTA flash: reopen total=%u start=%08x\n", (unsigned)total, (unsigned)start);
     return true;
   }

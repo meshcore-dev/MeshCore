@@ -27,6 +27,28 @@ typedef void (*OtaSend)(void* ctx, const uint8_t* msg, uint16_t len, bool flood)
 // error. nullptr means the payload is a contiguous RAM buffer (the staged `.mota`).
 typedef bool (*ServeReadFn)(void* ctx, uint32_t off, uint8_t* buf, uint32_t len);
 
+// Policy hook, called with the PARSED manifest of a fetch before anything is staged (and again when a
+// staged container is re-adopted). Return false to refuse it. The engine stays crypto-free: the device
+// glue (OtaContext) supplies the Ed25519 / allowlist / hardware / delta-base checks. `manual` = the
+// operator asked for this exact update (`ota get`); false = auto-fetch.
+typedef bool (*ManifestCheckFn)(void* ctx, const MotaManifest& m, bool manual);
+
+// Estimated on-air time (ms) of one OTA packet with `len` payload bytes — feeds the serve budget.
+typedef uint32_t (*AirtimeFn)(void* ctx, uint16_t len);
+
+#ifndef OTA_SERVE_PCT_NORMAL
+#define OTA_SERVE_PCT_NORMAL 10     // default serve budget (% of airtime) for an ordinary node
+#endif
+#ifndef OTA_SERVE_PCT_SUPER
+#define OTA_SERVE_PCT_SUPER 50      // default serve budget for a super seeder
+#endif
+#ifndef OTA_SERVE_BURST_MS
+#define OTA_SERVE_BURST_MS 30000    // serve budget bucket size (ms of airtime that may be spent at once)
+#endif
+#ifndef OTA_FETCH_MAX_STALL
+#define OTA_FETCH_MAX_STALL 60      // stalled retries (with exponential backoff) before a fetch FAILs
+#endif
+
 #ifndef OTA_PROOFGEN_SCRATCH
 #define OTA_PROOFGEN_SCRATCH 4096   // server proof-gen working buffer (supports up to 1024 blocks)
 #endif
@@ -154,6 +176,30 @@ public:
 
   void begin(uint32_t my_target_id, OtaSend send, void* ctx);
 
+  // --- policy / identity hooks (all optional; unset = permissive, as in the host simulation) ---
+  void set_manifest_check(ManifestCheckFn fn, void* ctx) { _mcheck = fn; _mcheck_ctx = ctx; }
+  // Running firmware version: auto-fetch only takes a NEWER fw_version (no automatic downgrade/re-flash).
+  void set_fw_version(uint32_t v) { _my_version = v; }
+  // Stop all OTA activity (an approved update is waiting for the reboot; nothing may touch the store).
+  void freeze() { _frozen = true; }
+
+  // --- seeding policy ---  How much this node gives back.
+  //   SEED_OFF    : never announce or serve (fetch-only node; e.g. battery/solar at the edge)
+  //   SEED_NORMAL : serve within a small airtime budget (default)
+  //   SEED_SUPER  : dedicated distributor — advertises itself as preferred source, large budget
+  static const uint8_t SEED_OFF = 0, SEED_NORMAL = 1, SEED_SUPER = 2;
+  void set_seed_mode(uint8_t m) { _seed_mode = (m > SEED_SUPER) ? SEED_NORMAL : m; }
+  uint8_t seed_mode() const { return _seed_mode; }
+  // Serve budget as a percentage of airtime (token bucket, OTA_SERVE_BURST_MS deep). 0 = automatic by
+  // seed mode (OTA_SERVE_PCT_NORMAL / _SUPER). Enforced only when an airtime estimator is set.
+  void set_serve_pct(uint8_t p) { _serve_pct = (p > 100) ? 100 : p; }
+  uint8_t serve_pct() const { return _serve_pct; }
+  uint8_t serve_pct_effective() const {
+    return _serve_pct ? _serve_pct : (_seed_mode == SEED_SUPER ? OTA_SERVE_PCT_SUPER : OTA_SERVE_PCT_NORMAL);
+  }
+  void set_airtime_fn(AirtimeFn fn, void* ctx) { _airtime = fn; _airtime_ctx = ctx; }
+  bool serveBusy();                                  // budget currently exhausted (shown in status + beacon)
+
   // --- serve ---  Provide a complete, contiguous `.mota` to serve (caller keeps it alive).
   bool serve(const uint8_t* mota, uint32_t len);
   // Serve from a non-contiguous source (e.g. our own firmware in flash): a pre-assembled manifest
@@ -165,6 +211,8 @@ public:
   // The node then advertises + RELAYS them transparently alongside its own fw — peers just see more mOTAs.
   // Re-enumerates the source into the serve registry. Returns false if no slots remain. (Trustless: the
   // fetcher verifies merkle+signature, so the source is never trusted — see OtaSource.h.)
+  // Stop serving view0 (our own fw / RAM mota) — call BEFORE freeing or rewriting the buffers it points at.
+  void unserve_self();
   bool add_source(MotaSource* src);
   // Re-read every attached source's catalog (call when the folder's contents change). Rebuilds entries
   // [1..] from the sources; entry 0 (our own fw) is preserved.
@@ -183,6 +231,7 @@ public:
 
   // --- fetch ---  Provide the staging store; fetching starts on a matching OTA_ADV.
   void set_fetch_store(OtaStore* s) { _fetch = s; }
+  OtaStore* fetch_store() const { return _fetch; }
 
   // Resume a fetch from a container already persisted in the store (after a reboot). want_mid=nullptr
   // accepts whatever is staged; otherwise only resumes if the staged manifest_id matches. Re-parses the
@@ -212,8 +261,10 @@ public:
   // build already staged in the destination, and pull DATA only for the differing blocks. Ignored unless a
   // seed is present (a plain fetch just re-transfers everything). Normal P2P pulls pass false.
   void pull(const uint8_t* mid, uint32_t target, bool validate = false) {
+    _bad_valid = false;
     want(target); want_mid(mid); startFetch(mid, target, validate);
   }
+  bool fetchIsManual() const { return _fmanual; }   // the current/last fetch was operator-requested
   // Ask every known source for its catalog (populates `ota neighbors`). Async — rows arrive via OTA_HAVE.
   void queryAll();
   // Coarse clock for source/catalog ages + LRU (the Mesh adapter feeds millis; 0 in host tests is fine).
@@ -234,12 +285,12 @@ public:
   void set_autofetch(uint8_t p) { _autofetch = p; reDiscover(); }
   uint8_t autofetch() const { return _autofetch; }
 
-  // Resume checkpoint cadence (runtime-tunable, persisted in NodePrefs): persist progress every N
+  // Resume checkpoint cadence (runtime-tunable, persisted in the OTA config file): persist progress every N
   // committed blocks. 0 = never (resume only from a finalized container). Default OTA_CHECKPOINT_BLOCKS.
   void set_checkpoint_blocks(uint16_t n) { _checkpoint_blocks = n; }
   uint16_t checkpoint_blocks() const { return _checkpoint_blocks; }
 
-  // Beacon re-advertise cadence in MINUTES (runtime-tunable, persisted in NodePrefs): after the boot burst,
+  // Beacon re-advertise cadence in MINUTES (runtime-tunable, persisted in the OTA config file): after the boot burst,
   // re-send the discovery beacon every N minutes so a long-running node stays discoverable. 0 = disabled
   // (boot burst only). Default OTA_ADVERT_INTERVAL_MINS (24h).
   void set_advert_mins(uint16_t m) { _advert_mins = m; }
@@ -256,7 +307,10 @@ public:
   void set_seeder_id(const uint8_t* id4) { if (id4) for (int i = 0; i < 4; i++) _seeder_id[i] = id4[i]; }
 
   void on_message(const uint8_t* msg, uint16_t len);   // feed one received OTA message
-  void loop();                                         // drive fetch (re-request missing blocks)
+  void loop();                                         // drive fetch (re-request missing blocks); every few seconds
+  // Finish work that was started without blocking: a payload block being read from an asynchronous
+  // MotaSource (a host folder over serial / TCP). Cheap; call it on every pass of the main loop.
+  void service();
 
   // Drop the current fetch session back to IDLE (so a fresh `ota pull` / advert starts a new one). Also
   // stops re-seeding a previously-completed download — callers clear the staging store right after, so the
@@ -267,6 +321,8 @@ public:
     _loop_last_have = 0; _loop_last_mask = 0;
     _mf_total = 0; _mf_mask = 0; _mf_len = 0; _loop_last_mfmask = 0;
     freeLeaves(); _validate = false; _lv_retries = 0; _loop_last_lvmask = 0;
+    _stall_n = 0; _stall_wait = 0; _pause_ticks = 0;
+    freePresent();
     unserveFetched();
   }
 
@@ -282,6 +338,7 @@ public:
     uint32_t target_id, fw_version;
     uint8_t  codec, flags;
     uint8_t  seeders[OTA_CAT_SEEDERS][4];  // distinct sources advertising this mid (deduped; capped)
+    bool     has_super;                    // one of them announced itself as a super seeder
     uint8_t  n_seeders;                    // count of the above (capped at OTA_CAT_SEEDERS) — "N+ nodes have it"
     uint32_t have_max;                     // best block-count any source reported (== total when a full copy exists)
     uint32_t last_ms;
@@ -292,6 +349,19 @@ public:
 
 private:
   void emit(const uint8_t* b, uint16_t n, bool flood) { if (_send && n) _send(_ctx, b, n, flood); }
+  void emitServe(const uint8_t* b, uint16_t n, bool flood = false);
+  void dropPendingServe();                          // forget the asynchronous source read in flight
+  bool allocPresent(bool from_store);               // (re)build the RAM block-presence bitmap
+  void freePresent();
+  void markPresent(uint32_t i) { if (_present) _present[i >> 3] |= (uint8_t)(1u << (i & 7)); }   // a serve reply: charged to the serve budget
+  void refillBudget();
+  bool serveAllowed();                              // seeding on AND budget left?
+  bool acceptManifest(const MotaManifest& m);       // every fetch-time gate (target/version/policy hook)
+  void failFetch();                                 // FAILED + remember the mid (auto-fetch won't retry it)
+  void completeFetch(bool live);                    // finalize + check the store + re-seed
+  void pickSeeder(uint8_t out[4]);                  // who to address the next REQ to (zero = anyone)
+  bool isSuper(const uint8_t* seeder) const;
+  bool forMe(const uint8_t* seeder) const;          // unaddressed, or addressed to this node
   void handleAdv(const uint8_t* m, uint16_t n);     // beacon -> sources table (+ query if interested)
   void handleQuery(const uint8_t* m, uint16_t n);   // serve: reply OTA_HAVE catalog
   void handleHave(const uint8_t* m, uint16_t n);    // peer: catalog rows (+ startFetch if a row matches)
@@ -307,7 +377,7 @@ private:
   void handleReqProof(const uint8_t* m, uint16_t n);
   void handleProof(const uint8_t* m, uint16_t n);
   void startFetch(const uint8_t* mid, uint32_t target, bool validate = false);   // begin/resume a fetch
-  bool wantRow(const uint8_t* mid, uint32_t target, uint8_t codec, uint8_t flags) const;  // fetch this row?
+  bool wantRow(const uint8_t* mid, uint32_t target, uint8_t codec, uint8_t flags, uint32_t fw_version) const;
   void noteOverheardReq(const uint8_t* m, uint16_t n);    // observe a peer's OTA_REQ (swarm de-dup)
   uint32_t rngNext() { _rng = _rng * 1664525u + 1013904223u; return _rng; }  // per-node LCG (block pick/jitter)
   void seedBlockRng() { _rng = (rd_u32le(_seeder_id) ^ rd_u32le(_fid)) | 1u; }   // distinct per node (id^mid)
@@ -323,7 +393,7 @@ private:
   void unserveFetched();                                  // stop re-seeding (store about to be overwritten)
   void emitBlockData(const uint8_t* mid, uint32_t idx, const uint8_t* data, uint32_t blen,
                      uint16_t want_mask);   // emit only the requested DATA fragments of one block
-  bool recentlyServed(uint32_t blk) const;                // a peer just broadcast this block's DATA?
+  bool recentlyServed(const uint8_t* mid, uint32_t blk) const;   // a peer just broadcast this block's DATA?
   void noteOverheardData(const uint8_t* m, uint16_t n);   // remember overheard DATA (serve de-dup)
   void sendQuery(const uint8_t* seeder, const uint8_t* digest, uint32_t filter_target);  // ask a source for its catalog
   void scheduleQuery(const uint8_t* seeder, const uint8_t* digest);   // jittered + suppressible
@@ -368,6 +438,7 @@ private:
   uint32_t   _peer_req_at = 0;                 // when we overheard it (suppression window)
   // serve-side de-dup: blocks whose DATA we recently overheard ANOTHER holder broadcast (don't re-serve)
   uint32_t   _recent_blk[8];
+  uint8_t    _recent_mid[8][4];
   uint32_t   _recent_at[8] = {0};
   uint8_t    _recent_i = 0;
   uint32_t   _desired_target = 0;              // manual cross-target override (0 = auto / own target)
@@ -376,11 +447,37 @@ private:
   uint8_t    _apply_codec = CODEC_DETOOLS_SEQUENTIAL;  // platform's delta codec (OtaContext sets it)
   uint8_t    _apply_codec2 = 0xFF;                     // optional 2nd accepted delta codec (ESP32: in-place)
   uint8_t    _seeder_id[4] = {0,0,0,0};        // our node id (pubkey[0:4]) for advert seeder counting
-  uint8_t    _autofetch = AUTOFETCH_OFF;       // auto-fetch policy (persisted in NodePrefs)
+  uint8_t    _autofetch = AUTOFETCH_OFF;       // auto-fetch policy (persisted in the OTA config file)
   uint16_t   _checkpoint_blocks = OTA_CHECKPOINT_BLOCKS;  // resume checkpoint cadence (persisted)
   uint16_t   _advert_mins = OTA_ADVERT_INTERVAL_MINS;    // beacon re-advertise cadence, minutes; 0=off (persisted)
   uint8_t    _max_hops = OTA_HOP_LIMIT_DEFAULT;          // OTA flood reach in hops; 0=direct only (persisted)
   uint8_t    _fflags = 0;                       // flags of the manifest currently being fetched
+  bool       _fmanual = false;                  // this fetch was operator-requested (pull), not auto
+  bool       _frozen = false;                   // an approved update awaits the reboot: do nothing
+  ManifestCheckFn _mcheck = nullptr;            // device policy hook (signature/hw/base), see typedef
+  void*      _mcheck_ctx = nullptr;
+  uint32_t   _my_version = 0;                   // running fw_version (auto-fetch takes only newer)
+  uint8_t    _bad_mid[4] = {0};                 // last mid that failed/was refused: auto-fetch skips it
+  bool       _bad_valid = false;
+  uint16_t   _stall_n = 0;                      // consecutive no-progress retries of the current fetch
+  uint16_t   _stall_wait = 0;                   // ticks to sit out before the next retry (backoff)
+  uint16_t   _pause_ticks = 0;                  // ticks spent PAUSED since the last resume attempt
+  // Which blocks of the current fetch are committed, as a RAM bitmap (heap, block_count/8 bytes). The
+  // store's leaves[] stay the persistent record; this just spares a store read per block on every scan —
+  // with a host-folder store each of those is a round trip over the link. nullptr = fall back to the store.
+  uint8_t*   _present = nullptr;
+  // One asynchronous source read in flight (serving a block out of a host folder): the request that
+  // asked for it, answered from service() when the bytes are in.
+  struct PendingServe { bool active = false; MotaSource* src = nullptr; uint8_t mid[4]; uint32_t idx = 0;
+                        uint32_t blen = 0; uint16_t mask = 0; } _ps;
+  uint8_t    _ps_buf[OTA_MAX_BLOCK];
+  // seeding policy + serve budget
+  uint8_t    _seed_mode = SEED_NORMAL;
+  uint8_t    _serve_pct = 0;                    // 0 = automatic by seed mode
+  AirtimeFn  _airtime = nullptr;
+  void*      _airtime_ctx = nullptr;
+  int32_t    _sv_tokens = OTA_SERVE_BURST_MS;   // ms of airtime we may still spend serving
+  uint32_t   _sv_last_ms = 0;
   // multi-fragment reassembly of the current block (per-block 2-phase: fetch data, then its proof)
   uint32_t   _reasm_block = NO_BLOCK;          // block being reassembled / awaiting proof (none)
   uint16_t   _reasm_mask = 0;                  // received FRAG_DATA-slice bitmap (bit k = slice @ k*FRAG_DATA)
@@ -407,7 +504,8 @@ private:
   uint32_t   _diff_idx = 0;                    // next block index to diff against the seed
 
   // discovery: heard sources (beacon senders) + the catalog assembled from their OTA_HAVE replies
-  struct Source { uint8_t seeder[4]; uint8_t digest[4]; uint8_t n_motas; uint32_t last_ms; bool have_catalog; };
+  struct Source { uint8_t seeder[4]; uint8_t digest[4]; uint8_t n_motas; uint8_t seed_flags;
+                  uint32_t last_ms; bool have_catalog; };
   Source     _sources[OTA_MAX_SOURCES];
   uint8_t    _n_src = 0;
   CatRow     _catalog[OTA_MAX_CATALOG];

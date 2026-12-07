@@ -15,6 +15,46 @@ void OtaManager::begin(uint32_t my_target_id, OtaSend send, void* ctx) {
   _fstate = IDLE; _have = 0; _fbc = 0;
   _n_serve = 0; _n_src_obj = 0; _view0.valid = false; _srcv.valid = false; _fetch_served = false;
   for (uint8_t i = 0; i < 8; i++) _recent_blk[i] = NO_BLOCK;      // empty slot (never a real block index)
+  _frozen = false; _bad_valid = false; _stall_n = 0; _stall_wait = 0; _pause_ticks = 0;
+  _ps.active = false; freePresent();
+  _sv_tokens = OTA_SERVE_BURST_MS; _sv_last_ms = _now_ms;
+}
+
+// ---------------- seeding policy: serve budget ----------------
+//
+// Serving is the expensive side of OTA (a 1 KB block is ~7 full-size packets), and every reply is a
+// flood. A token bucket caps the airtime a node spends on it: it refills at serve_pct_effective() percent
+// of wall time and holds at most OTA_SERVE_BURST_MS. A request arriving with the bucket empty is simply
+// not answered — the fetcher's retry (backoff) or another holder covers it — and the beacon carries
+// SEED_BUSY so fetchers stop preferring us. Without an airtime estimator (host tests) it is unlimited.
+
+void OtaManager::refillBudget() {
+  uint32_t el = (uint32_t)(_now_ms - _sv_last_ms);
+  _sv_last_ms = _now_ms;
+  uint64_t add = (uint64_t)el * serve_pct_effective() / 100;
+  int64_t t = (int64_t)_sv_tokens + (int64_t)add;
+  _sv_tokens = (t > OTA_SERVE_BURST_MS) ? OTA_SERVE_BURST_MS : (int32_t)t;
+}
+
+bool OtaManager::serveBusy() {
+  if (!_airtime) return false;
+  refillBudget();
+  return _sv_tokens <= 0;
+}
+
+bool OtaManager::serveAllowed() { return _seed_mode != SEED_OFF && !serveBusy(); }
+
+// One reply may overdraw the bucket (it is checked once per request, charged per packet), which keeps a
+// multi-fragment answer whole instead of cutting it off mid-block.
+void OtaManager::emitServe(const uint8_t* b, uint16_t n, bool flood) {
+  if (!n) return;
+  if (_airtime) _sv_tokens -= (int32_t)_airtime(_airtime_ctx, n);
+  emit(b, n, flood);
+}
+
+bool OtaManager::forMe(const uint8_t* seeder) const {
+  if ((seeder[0] | seeder[1] | seeder[2] | seeder[3]) == 0) return true;   // unaddressed = anyone
+  return memcmp(seeder, _seeder_id, 4) == 0;
 }
 
 // ---------------- serve (multi-mota registry) ----------------
@@ -25,7 +65,9 @@ void OtaManager::begin(uint32_t my_target_id, OtaSend send, void* ctx) {
 // we advertise / answer OTA_QUERY with) is the lightweight _serve[] registry.
 
 bool OtaManager::serve(const uint8_t* mota, uint32_t len) {
+  _view0.valid = false;
   if (!mota_parse(mota, len, _view0.m)) return false;
+  if (_view0.m.block_size() > OTA_MAX_BLOCK) return false;             // fetchers can't reassemble it
   _view0.mfl = (uint16_t)(_view0.m.leaves - _view0.m.manifest_start);  // contiguous container
   _view0.read = nullptr; _view0.read_ctx = nullptr;                    // payload is contiguous _view0.m.payload
   _view0.scratch = _scratch; _view0.scratch_sz = sizeof(_scratch);     // <=1024 blocks (RAM .mota is small)
@@ -37,8 +79,10 @@ bool OtaManager::serve(const uint8_t* mota, uint32_t len) {
 bool OtaManager::serve_self(const uint8_t* manifest, uint16_t mfl, const uint8_t* leaves,
                             uint32_t block_count, uint8_t* proof_scratch, uint32_t proof_scratch_sz,
                             ServeReadFn read, void* ctx) {
+  _view0.valid = false;
   if (proof_scratch_sz < (uint64_t)block_count * 4) return false;   // proof-gen needs count*4 working bytes
   if (!mota_parse_manifest(manifest, mfl, _view0.m)) return false;  // fixed fields: root, image_hash, sizes
+  if (_view0.m.block_size() > OTA_MAX_BLOCK || _view0.m.block_count != block_count) return false;
   _view0.m.manifest_start = manifest;
   _view0.m.leaves   = leaves;        // pre-computed, caller-owned (heap)
   _view0.m.payload  = nullptr;       // read on demand via `read`
@@ -61,6 +105,12 @@ void OtaManager::registerSelfEntry() {
   if (_n_serve == 0) _n_serve = 1;
 }
 
+void OtaManager::unserve_self() {
+  if (!_view0.valid) return;
+  _view0.valid = false;
+  refresh_sources();          // rebuilds the registry without entry 0
+}
+
 bool OtaManager::add_source(MotaSource* src) {
   if (!src || _n_src_obj >= OTA_MAX_SOURCE_OBJ) return false;
   _src_list[_n_src_obj++] = src;
@@ -68,7 +118,47 @@ bool OtaManager::add_source(MotaSource* src) {
   return true;
 }
 
+void OtaManager::dropPendingServe() {
+  if (_ps.active && _ps.src) _ps.src->read_abort();
+  _ps.active = false;
+}
+
+// An asynchronous source read finished (or failed): answer the request that was waiting on it.
+void OtaManager::service() {
+  if (!_ps.active || _frozen) return;
+  int r = _ps.src->read_poll();
+  if (r == 0) return;
+  _ps.active = false;
+  if (r > 0) emitBlockData(_ps.mid, _ps.idx, _ps_buf, _ps.blen, _ps.mask);
+}
+
+// ---------------- fetch: RAM block-presence bitmap ----------------
+
+void OtaManager::freePresent() { if (_present) { free(_present); _present = nullptr; } }
+
+// Allocate the bitmap for the current geometry (_fbc). from_store=true rebuilds it from the staged
+// leaves[] (a resumed fetch), reading them in bulk rather than one store read per block.
+bool OtaManager::allocPresent(bool from_store) {
+  freePresent();
+  if (_fbc == 0) return false;
+  _present = (uint8_t*)calloc((_fbc + 7) / 8, 1);
+  if (!_present) return false;
+  if (!from_store) return true;
+  uint8_t buf[64 * 4];
+  for (uint32_t i = 0; i < _fbc; ) {
+    uint32_t n = _fbc - i; if (n > 64) n = 64;
+    if (!_fetch->read(_floff + i * 4, buf, n * 4)) { freePresent(); return false; }
+    for (uint32_t k = 0; k < n; k++) {
+      const uint8_t* l = buf + k * 4;
+      if (!(l[0] == 0xFF && l[1] == 0xFF && l[2] == 0xFF && l[3] == 0xFF)) markPresent(i + k);
+    }
+    i += n;
+  }
+  return true;
+}
+
 void OtaManager::refresh_sources() {
+  dropPendingServe();                        // its source index may no longer mean the same mota
   uint8_t base = _view0.valid ? 1 : 0;       // entry 0 stays our own fw
   if (_view0.valid) registerSelfEntry();
   _n_serve = base;
@@ -99,6 +189,7 @@ void OtaManager::refresh_sources() {
 }
 
 void OtaManager::clear_sources() {
+  dropPendingServe();
   _n_src_obj = 0; _srcv.valid = false;
   _n_serve = _view0.valid ? 1 : 0;
   if (_view0.valid) registerSelfEntry();
@@ -124,6 +215,8 @@ OtaManager::ServeView* OtaManager::resolve(const uint8_t* mid) {
 // payload itself is NOT held in RAM — only the small head + the leaves, <=4 KB for <=1024 blocks.)
 bool OtaManager::loadSource(const ServeEntry& e) {
   const MotaDesc& d = e.desc;
+  dropPendingServe();         // the link is one-transaction-at-a-time, and _srcv is about to change
+  _srcv.valid = false;        // the buffers below are about to be overwritten: no stale view on failure
   if (d.leaves_off < 8) return false;
   if (e.is_fetch ? (_fetch == nullptr) : (e.src == nullptr)) return false;
   uint16_t mfl = (uint16_t)(d.leaves_off - 8);
@@ -137,6 +230,9 @@ bool OtaManager::loadSource(const ServeEntry& e) {
   if (!ok || !mota_parse_manifest(_src_manifest, mfl, _srcv.m)) return false;
   if (memcmp(_srcv.m.merkle_root, d.mid, 4) != 0) return false;       // descriptor/bytes disagree
   if (_srcv.m.block_count != d.block_count) return false;
+  // a block is read into a fixed OTA_MAX_BLOCK buffer when served: refuse a container that says otherwise
+  // (a folder may hold arbitrary files), and one whose descriptor disagrees with its own manifest.
+  if (_srcv.m.block_size() > OTA_MAX_BLOCK || _srcv.m.payload_size != d.payload_size) return false;
   ok = e.is_fetch ? _fetch->read(d.leaves_off, _src_leaves, d.block_count * 4)
                   : e.src->read(e.src_idx, d.leaves_off, _src_leaves, d.block_count * 4);
   if (!ok) return false;
@@ -169,10 +265,9 @@ void OtaManager::serveFetched() {
   uint16_t mfl = (uint16_t)(_floff - 8);
   if (mfl == 0 || mfl > sizeof(_src_manifest)) return;
   if ((uint64_t)_fbc * 4 > sizeof(_src_leaves)) return;     // proof-gen scratch caps re-seed at <=1024 blocks
-  uint8_t head[OTA_SRC_MANIFEST_MAX];
-  if (!_fetch->read(8, head, mfl)) return;
+  uint8_t head[MOTA_MFL];
   MotaManifest m;
-  if (!mota_parse_manifest(head, mfl, m)) return;
+  if (!mota_read_staged_manifest(*_fetch, head, m)) return;
   MotaDesc& d = _fetch_desc;
   memcpy(d.mid, _fid, 4);
   d.target_id = m.target_id; d.fw_version = m.fw_version; d.codec_id = m.codec_id; d.flags = m.flags;
@@ -206,10 +301,12 @@ void OtaManager::setDigest(uint8_t out[4]) const {
 }
 
 void OtaManager::announce() {       // tiny per-node beacon (constant size, independent of how many mOTAs)
+  if (_seed_mode == SEED_OFF || _frozen) return;   // fetch-only node: never advertise
   AdvMsg a;
   memcpy(a.seeder_id, _seeder_id, 4);
   a.n_motas = _n_serve;
   setDigest(a.set_digest);
+  a.seed_flags = (_seed_mode == SEED_SUPER ? SEED_CLASS_SUPER : SEED_CLASS_NORMAL) | (serveBusy() ? SEED_BUSY : 0);
   uint8_t b[16];
   emit(b, encode_adv(b, sizeof(b), a), true);
 }
@@ -224,6 +321,7 @@ void OtaManager::handleQuery(const uint8_t* m, uint16_t n) {
   if (_pq_active && memcmp(_pq_seeder, q.seeder_id, 4) == 0 && memcmp(_pq_digest, q.set_digest, 4) == 0)
     _pq_active = false;                                      // (1) suppress our own pending query
   if (_n_serve == 0 || memcmp(q.seeder_id, _seeder_id, 4) != 0) return;   // (2) only WE answer queries to us
+  if (!serveAllowed()) return;
   uint8_t dg[4]; setDigest(dg);
   uint8_t rowbuf[OTA_MAX_SERVE * OTA_HAVE_ROW_BYTES];
   uint8_t nm = 0;
@@ -247,13 +345,14 @@ void OtaManager::handleQuery(const uint8_t* m, uint16_t n) {
     hv.frag_idx = fi; hv.frag_total = ftotal; hv.n_rows = cnt;
     hv.rows = cnt ? (rowbuf + (uint32_t)bse * OTA_HAVE_ROW_BYTES) : nullptr;
     uint8_t b[MAX_PACKET_PAYLOAD];
-    emit(b, encode_have(b, sizeof(b), hv), true);            // broadcast: all neighbours cache it
+    emitServe(b, encode_have(b, sizeof(b), hv), true);             // broadcast: all neighbours cache it
   }
 }
 
 void OtaManager::handleGetManifest(const uint8_t* m, uint16_t n) {
   GetManifestMsg gm;
   if (!decode_get_manifest(m, n, gm)) return;
+  if (!serveAllowed()) return;
   ServeView* v = resolve(gm.manifest_id);
   if (!v) return;
   // A signed v2 manifest (with hw_id[32]) exceeds one LoRa packet, so send it as fragments. Each carries
@@ -271,7 +370,7 @@ void OtaManager::handleGetManifest(const uint8_t* m, uint16_t n) {
     mm.frag_idx = fi; mm.frag_total = ftotal;
     mm.bytes = src + off; mm.len = (uint16_t)fl;
     uint8_t b[MAX_PACKET_PAYLOAD];
-    emit(b, encode_manifest(b, sizeof(b), mm), false);
+    emitServe(b, encode_manifest(b, sizeof(b), mm));
   }
 }
 
@@ -281,6 +380,7 @@ void OtaManager::handleGetManifest(const uint8_t* m, uint16_t n) {
 void OtaManager::handleGetLeaves(const uint8_t* m, uint16_t n) {
   GetLeavesMsg gl;
   if (!decode_get_leaves(m, n, gl)) return;
+  if (!serveAllowed()) return;
   ServeView* v = resolve(gl.manifest_id);
   if (!v || !v->m.leaves) return;
   uint32_t leaves_len = v->m.block_count * 4;
@@ -294,7 +394,7 @@ void OtaManager::handleGetLeaves(const uint8_t* m, uint16_t n) {
     lm.frag_idx = fi; lm.frag_total = ftotal;
     lm.bytes = v->m.leaves + off; lm.len = (uint16_t)fl;
     uint8_t b[MAX_PACKET_PAYLOAD];
-    emit(b, encode_leaves(b, sizeof(b), lm), false);
+    emitServe(b, encode_leaves(b, sizeof(b), lm));
   }
 }
 
@@ -317,15 +417,16 @@ void OtaManager::emitBlockData(const uint8_t* mid, uint32_t idx, const uint8_t* 
     dm.block_idx = (uint16_t)idx; dm.frag_off = (uint16_t)fo;
     dm.data = data + fo; dm.data_len = (uint16_t)fl;
     uint8_t b[MAX_PACKET_PAYLOAD];
-    emit(b, encode_data(b, sizeof(b), dm), false);
+    emitServe(b, encode_data(b, sizeof(b), dm));
   }
 }
 
 // True if we recently overheard ANOTHER holder broadcast this block's DATA — so we should not re-serve it
 // (avoids N sources duplicate-broadcasting one block; keeps OTA airtime minimal). See noteOverheardData().
-bool OtaManager::recentlyServed(uint32_t blk) const {
+bool OtaManager::recentlyServed(const uint8_t* mid, uint32_t blk) const {
   for (uint8_t i = 0; i < 8; i++)
-    if (_recent_blk[i] == blk && (uint32_t)(_now_ms - _recent_at[i]) < OTA_SERVE_SUPPRESS_MS) return true;
+    if (_recent_blk[i] == blk && memcmp(_recent_mid[i], mid, 4) == 0 &&
+        (uint32_t)(_now_ms - _recent_at[i]) < OTA_SERVE_SUPPRESS_MS) return true;
   return false;
 }
 
@@ -333,6 +434,7 @@ void OtaManager::noteOverheardData(const uint8_t* m, uint16_t n) {
   DataMsg dm;
   if (!decode_data(m, n, dm)) return;
   _recent_blk[_recent_i] = dm.block_idx; _recent_at[_recent_i] = _now_ms;
+  memcpy(_recent_mid[_recent_i], dm.manifest_id, 4);
   _recent_i = (uint8_t)((_recent_i + 1) & 7);
 }
 
@@ -340,12 +442,26 @@ void OtaManager::handleReq(const uint8_t* m, uint16_t n) {
   ReqMsg rq;
   if (!decode_req(m, n, rq)) return;
   uint32_t idx = rq.block_idx;
+  if (!forMe(rq.seeder) || !serveAllowed()) return;  // meant for another holder / we're not serving now
+  bool addressed = (rq.seeder[0] | rq.seeder[1] | rq.seeder[2] | rq.seeder[3]) != 0;   // named us (forMe passed)
   ServeView* v = resolve(rq.manifest_id);
   if (v) {                                          // serve a fully-held mota (own fw / folder / completed fetch)
-    if (idx >= v->m.block_count || recentlyServed(idx)) return;   // another holder just broadcast it — don't dup
+    // unaddressed ("anyone"): skip if another holder just broadcast it — don't duplicate
+    if (idx >= v->m.block_count || (!addressed && recentlyServed(rq.manifest_id, idx))) return;
     uint32_t bs = v->m.block_size();
     uint32_t off = idx * bs;
     uint32_t blen = (off + bs <= v->m.payload_size) ? bs : (v->m.payload_size - off);
+    if (blen > OTA_MAX_BLOCK) return;               // (serve()/loadSource already refuse such a container)
+    // A block held by an asynchronous source (host folder over serial/TCP) is read WITHOUT blocking:
+    // start the read here, answer from service() when the bytes are in. One at a time — a request that
+    // arrives meanwhile is dropped and simply retried by its fetcher.
+    if (v == &_srcv && _srcv_rdctx.src && _srcv_rdctx.src->read_async()) {
+      if (_ps.active) return;
+      if (!_srcv_rdctx.src->read_start(_srcv_rdctx.idx, _srcv_rdctx.payload_off + off, _ps_buf, blen)) return;
+      _ps.active = true; _ps.src = _srcv_rdctx.src;
+      memcpy(_ps.mid, v->m.merkle_root, 4); _ps.idx = idx; _ps.blen = blen; _ps.mask = rq.want_mask;
+      return;
+    }
     uint8_t blk[OTA_MAX_BLOCK];
     const uint8_t* data;
     if (v->read) { if (!v->read(v->read_ctx, off, blk, blen)) return; data = blk; }
@@ -357,7 +473,7 @@ void OtaManager::handleReq(const uint8_t* m, uint16_t n) {
   // its requested DATA (not proofs; we may lack sibling leaves) from our staging store, so peers can source
   // from us, not only the origin. Reactive + lowest-priority, so real traffic is never impacted.
   if (_fetch && _fstate == FETCHING && memcmp(rq.manifest_id, _fid, 4) == 0) {
-    if (idx >= _fbc || !blockPresent(idx) || recentlyServed(idx)) return;
+    if (addressed || idx >= _fbc || !blockPresent(idx) || recentlyServed(_fid, idx)) return;
     uint8_t blk[OTA_MAX_BLOCK];
     uint32_t blen = blockLen(idx);
     if (!_fetch->read(_fpoff + idx * _fbs, blk, blen)) return;
@@ -368,6 +484,7 @@ void OtaManager::handleReq(const uint8_t* m, uint16_t n) {
 void OtaManager::handleReqProof(const uint8_t* m, uint16_t n) {
   ReqProofMsg rp;
   if (!decode_req_proof(m, n, rp)) return;
+  if (!forMe(rp.seeder) || !serveAllowed()) return;
   ServeView* v = resolve(rp.manifest_id);
   if (!v) return;
   if (rp.block_idx >= v->m.block_count) return;
@@ -378,7 +495,7 @@ void OtaManager::handleReqProof(const uint8_t* m, uint16_t n) {
   memcpy(pm.manifest_id, v->m.merkle_root, 4);
   pm.block_idx = rp.block_idx; pm.n_proof = np; pm.proof = proof;
   uint8_t b[MAX_PACKET_PAYLOAD];
-  emit(b, encode_proof(b, sizeof(b), pm), false);
+  emitServe(b, encode_proof(b, sizeof(b), pm));
 }
 
 // ---------------- fetch ----------------
@@ -395,14 +512,14 @@ void OtaManager::handleAdv(const uint8_t* m, uint16_t n) {
   int slot = -1, lru = 0;                                            // find/insert the source (LRU evict)
   for (int i = 0; i < _n_src; i++) {
     if (memcmp(_sources[i].seeder, a.seeder_id, 4) == 0) { slot = i; break; }
-    if (_sources[i].last_ms < _sources[lru].last_ms) lru = i;
+    if ((uint32_t)(_now_ms - _sources[i].last_ms) > (uint32_t)(_now_ms - _sources[lru].last_ms)) lru = i;  // oldest (wrap-safe)
   }
   bool fresh = (slot < 0);
   if (fresh) { slot = (_n_src < OTA_MAX_SOURCES) ? _n_src++ : lru; _sources[slot] = Source{}; }
   Source& s = _sources[slot];
   bool changed = fresh || memcmp(s.digest, a.set_digest, 4) != 0;
   memcpy(s.seeder, a.seeder_id, 4); memcpy(s.digest, a.set_digest, 4);
-  s.n_motas = a.n_motas; s.last_ms = _now_ms;
+  s.n_motas = a.n_motas; s.seed_flags = a.seed_flags; s.last_ms = _now_ms;
   if (changed) s.have_catalog = false;
 
   // interested = auto-fetch enabled, or a manual pull/want is pending. (Browsing queries via queryAll().)
@@ -452,7 +569,7 @@ void OtaManager::handleHave(const uint8_t* m, uint16_t n) {
     int slot = -1, lru = 0;                                           // upsert into the catalog (dedup by mid)
     for (int i = 0; i < _n_cat; i++) {
       if (memcmp(_catalog[i].mid, mid, 4) == 0) { slot = i; break; }
-      if (_catalog[i].last_ms < _catalog[lru].last_ms) lru = i;
+      if ((uint32_t)(_now_ms - _catalog[i].last_ms) > (uint32_t)(_now_ms - _catalog[lru].last_ms)) lru = i;
     }
     if (slot < 0) {
       slot = (_n_cat < OTA_MAX_CATALOG) ? _n_cat++ : lru;
@@ -469,14 +586,19 @@ void OtaManager::handleHave(const uint8_t* m, uint16_t n) {
     }
     CatRow& c = _catalog[slot];
     c.target_id = target; c.fw_version = fwver; c.codec = codec; c.flags = flags; c.last_ms = _now_ms;
+    if (isSuper(hv.seeder_id)) c.has_super = true;
     if (have_count > c.have_max) c.have_max = have_count;             // best-known progress among sources
-    if (wantRow(mid, target, codec, flags)) startFetch(mid, target);
+    if (wantRow(mid, target, codec, flags, fwver)) startFetch(mid, target);
   }
 }
 
-bool OtaManager::wantRow(const uint8_t* mid, uint32_t target, uint8_t codec, uint8_t flags) const {
-  if (!_fetch || _fstate == FETCHING || _fstate == WANT_MANIFEST || _fstate == PAUSED) return false;  // busy
-  if (_fstate == COMPLETE && memcmp(mid, _fid, 4) == 0) return false;             // already have it
+// The catalog row is an unauthenticated hint: it only decides whether asking for the manifest is worth it.
+// The real gates run on the manifest itself (acceptManifest) before a single byte is staged.
+bool OtaManager::wantRow(const uint8_t* mid, uint32_t target, uint8_t codec, uint8_t flags,
+                         uint32_t fw_version) const {
+  // one session at a time. A COMPLETE download stays put until the operator installs or cancels it — an
+  // advert must never overwrite a finished (possibly about-to-be-installed) update.
+  if (!_fetch || (_fstate != IDLE && _fstate != FAILED)) return false;
   if (!codecOk(codec)) return false;                                              // can't apply this codec
   if (_have_desired_mid)                                                          // manual pull of a specific mid
     return memcmp(mid, _desired_mid, 4) == 0 && (_desired_target == 0 || target == _desired_target);
@@ -484,7 +606,69 @@ bool OtaManager::wantRow(const uint8_t* mid, uint32_t target, uint8_t codec, uin
   if (_autofetch == AUTOFETCH_OFF) return false;                                  // discover only
   if (target != _target) return false;                                            // auto-fetch = our own target
   if (_autofetch == AUTOFETCH_SIGNED && !(flags & MFLAG_SIGNED)) return false;    // signed-only policy
+  if (fw_version <= _my_version) return false;                                    // never auto-downgrade / re-flash
+  if (_bad_valid && memcmp(mid, _bad_mid, 4) == 0) return false;                  // already refused/failed
   return true;
+}
+
+bool OtaManager::isSuper(const uint8_t* seeder) const {
+  for (uint8_t i = 0; i < _n_src; i++)
+    if (memcmp(_sources[i].seeder, seeder, 4) == 0)
+      return (_sources[i].seed_flags & SEED_CLASS_MASK) == SEED_CLASS_SUPER;
+  return false;
+}
+
+// Who to address the next REQ / REQ_PROOF to. Every OTA packet is a flood, so an unaddressed request is
+// answered by every holder in range; naming one keeps it to a single reply. Order: super seeders that are
+// not busy, then the rest. Two tries at the chosen holder, a third to "anyone", then rotate to the next —
+// so a silent/departed seeder costs two retries, not the transfer.
+void OtaManager::pickSeeder(uint8_t out[4]) {
+  memset(out, 0, 4);
+  if (_stall_n % 3 == 2) return;                                   // fallback round: anyone
+  const CatRow* row = nullptr;
+  for (uint8_t i = 0; i < _n_cat; i++) if (memcmp(_catalog[i].mid, _fid, 4) == 0) { row = &_catalog[i]; break; }
+  if (!row || row->n_seeders == 0) return;                         // unknown holders (e.g. resumed after boot)
+  uint8_t order[OTA_CAT_SEEDERS]; uint8_t n = 0;
+  for (uint8_t pass = 0; pass < 2; pass++)                         // pass 0: preferred, pass 1: the rest
+    for (uint8_t k = 0; k < row->n_seeders; k++) {
+      bool pref = false;
+      for (uint8_t s = 0; s < _n_src; s++)
+        if (memcmp(_sources[s].seeder, row->seeders[k], 4) == 0)
+          pref = (_sources[s].seed_flags & SEED_CLASS_MASK) == SEED_CLASS_SUPER && !(_sources[s].seed_flags & SEED_BUSY);
+      if (pref == (pass == 0)) order[n++] = k;
+    }
+  memcpy(out, row->seeders[order[(_stall_n / 3) % n]], 4);
+}
+
+void OtaManager::failFetch() {
+  _fstate = FAILED;
+  memcpy(_bad_mid, _fid, 4); _bad_valid = true;
+  freeLeaves();
+}
+
+// Every gate a manifest must pass before we stage (or re-adopt) its container. The manifest is what the
+// signature covers, so these are the first checks made on authenticated-able data (ADV/HAVE rows are hints).
+bool OtaManager::acceptManifest(const MotaManifest& m) {
+  if (!codecOk(m.codec_id)) return false;                          // can't apply this codec
+  if (m.block_size() > OTA_MAX_BLOCK) return false;                // must fit the reassembly buffer
+  if (_fmanual) {
+    if (_desired_target && m.target_id != _desired_target) return false;   // not what the operator picked
+  } else {
+    if (m.target_id != _target) return false;                       // auto: our own target only
+    if (m.fw_version <= _my_version) return false;                 // auto: newer only
+    if (_autofetch == AUTOFETCH_SIGNED && !m.is_signed()) return false;
+  }
+  return !_mcheck || _mcheck(_mcheck_ctx, m, _fmanual);            // device policy: signature / hw / base
+}
+
+// All blocks are in and the leaves reduce to the root: commit, make sure the bytes really reached the
+// backing store, then re-seed. `live` = finished just now over the air (announce it); false = re-adopted.
+void OtaManager::completeFetch(bool live) {
+  _fetch->finalize();
+  if (!_fetch->ok()) { failFetch(); return; }
+  _fstate = COMPLETE;
+  serveFetched();
+  if (live && _fetch_served) announce();                           // our offering changed: tell the mesh now
 }
 
 // Forget the block currently being reassembled / awaited (back to NO_BLOCK). Safe to call between blocks:
@@ -505,6 +689,8 @@ void OtaManager::armFirstReqHold() {
 void OtaManager::startFetch(const uint8_t* mid, uint32_t target, bool validate) {
   (void)target;
   if (!_fetch || _fstate == FETCHING || _fstate == WANT_MANIFEST || _fstate == WANT_LEAVES || _fstate == PAUSED) return;
+  _fmanual = _have_desired_mid || _desired_target != 0;   // operator-requested vs auto-fetch (sets the gates)
+  _stall_n = 0; _stall_wait = 0;
   _validate = validate;                          // motatool folder-capture warm-start (seed leaf-diff)
   // A validate pull is a FRESH seed capture, not a resume: the store already holds the seed's payload (not a
   // real partial), so never adopt it via resumeStaged — always re-begin and run the manifest→leaves→diff.
@@ -536,16 +722,18 @@ void OtaManager::handleManifest(const uint8_t* m, uint16_t n) {
 
   const uint8_t* mf = _mf_buf;                   // fully reassembled manifest-minus-leaves
   uint32_t mfl = _mf_len;
-  if (mfl != MOTA_MFL) { _fstate = FAILED; return; }   // manifest-minus-leaves is a fixed 197 bytes
-  if (!codecOk(mf[56])) { _fstate = IDLE; return; }   // codec we can't apply (lying/stale ADV) — abort
-  uint32_t payload_size = rd_u32le(mf + 15);
-  uint8_t  bsl = mf[19];
-  uint32_t bs = 1u << bsl;
-  // a block must fit our reassembly buffer (and be non-empty) — reject an oversized block_size up front
-  if (bs == 0 || bs > OTA_MAX_BLOCK || payload_size == 0) { _fstate = FAILED; return; }
-  uint32_t bc = (payload_size + bs - 1) / bs;
-  if (bc > 0xFFFFu) { _fstate = FAILED; return; }   // block_idx is uint16 on the wire — can't address more
-  memcpy(_froot, mf + 20, 4);
+  // Parse with the one container parser (bounds: block_size_log2 <= 24, 1 <= block_count <= 0xFFFF) and
+  // authenticate BEFORE staging: the manifest must be the content we asked for (its merkle_root IS the
+  // id every later block is proven against) and pass every policy gate (target / version / signature+
+  // allowlist / hardware / delta base). Anything else would stage attacker-chosen geometry into flash.
+  MotaManifest pm;
+  if (mfl != MOTA_MFL || !mota_parse_manifest(mf, mfl, pm)) { failFetch(); return; }
+  if (memcmp(pm.merkle_root, _fid, 4) != 0) { failFetch(); return; }
+  if (!acceptManifest(pm)) { failFetch(); return; }
+  uint32_t payload_size = pm.payload_size;
+  uint32_t bs = pm.block_size();
+  uint32_t bc = pm.block_count;
+  memcpy(_froot, pm.merkle_root, 4);
 
   uint32_t leaves_off = 8 + mfl;
   uint32_t payload_off = leaves_off + bc * 4;
@@ -554,22 +742,22 @@ void OtaManager::handleManifest(const uint8_t* m, uint16_t n) {
   // Hand the store the parsed layout BEFORE begin(), so a partition-backed store (ESP32) can choose
   // placement and refuse an unfittable fetch up front: a FULL payload streams to the inactive slot,
   // a delta's whole container is staged together. (image_size at mf+11, is_full from flags at mf+1.)
-  bool is_full = (mf[1] & MFLAG_FULL) != 0;
-  if (!_fetch->plan_layout(is_full, rd_u32le(mf + 11), payload_off, payload_size)) { _fstate = FAILED; return; }
+  if (!_fetch->plan_layout(pm.is_full(), pm.image_size, payload_off, payload_size)) { failFetch(); return; }
   unserveFetched();   // the store is about to be overwritten by this new fetch — stop re-seeding the old one
-  if (!_fetch->begin(total)) { _fstate = FAILED; return; }
+  if (!_fetch->begin(total)) { failFetch(); return; }
   // declare the metadata extent so a flash store can pin it (leaves are written all transfer long)
-  if (!_fetch->set_meta_size(payload_off)) { _fstate = FAILED; return; }
+  if (!_fetch->set_meta_size(payload_off)) { failFetch(); return; }
   uint8_t hdr[8];
   memcpy(hdr, MOTA_MAGIC, 4);
   wr_u32le(hdr + 4, total);
   if (!_fetch->write(0, hdr, 8) ||
       !_fetch->write(8, mf, mfl) ||
-      !_fetch->write(total - 5, MOTA_TRAILER, 5)) { _fstate = FAILED; return; }
+      !_fetch->write(total - 5, MOTA_TRAILER, 5)) { failFetch(); return; }
 
-  _fflags = mf[1];   // manifest flags (FULL/SIGNED) of the fetch in progress (auto-install gate)
+  _fflags = pm.flags;   // manifest flags (FULL/SIGNED) of the fetch in progress (auto-install gate)
   _fpoff = payload_off; _floff = leaves_off; _fpsize = payload_size; _fbc = bc; _fbs = bs;
   _ftotal = total; _have = 0;
+  allocPresent(false);                           // nothing committed yet
   clearReassembly();                             // fresh transfer: drop any prior per-block state
   _loop_last_have = 0; _loop_last_mask = 0;
   if (_rng == 0) seedBlockRng();
@@ -645,14 +833,16 @@ void OtaManager::diffStep() {
     if (!_fetch->read(_fpoff + _diff_idx * _fbs, blk, blen)) continue;      // read fail -> leave missing
     uint8_t leaf[4]; merkle_leaf(leaf, blk, blen);
     if (memcmp(leaf, _leaves_buf + (size_t)_diff_idx * 4, 4) == 0 &&        // seed block == target block
-        _fetch->write(_floff + _diff_idx * 4, _leaves_buf + (size_t)_diff_idx * 4, 4))
-      _have++;                                                             // mark present (payload already seeded)
+        _fetch->write(_floff + _diff_idx * 4, _leaves_buf + (size_t)_diff_idx * 4, 4)) {
+      markPresent(_diff_idx);
+      _have++;
+    }
   }
   if (_diff_idx < _fbc) return;                                            // more to diff on the next tick
   OTA_DBG("OTA: leaf-diff %u/%u already valid; fetching the rest\n", (unsigned)_have, (unsigned)_fbc);
   freeLeaves();                                                            // clears _diffing + frees the buffer
   if (_have >= _fbc) {                                                      // seed covered the whole image
-    _fstate = COMPLETE; _fetch->finalize(); serveFetched();
+    completeFetch(true);
     return;
   }
   _fstate = FETCHING; armFirstReqHold(); requestMissing();
@@ -662,22 +852,17 @@ bool OtaManager::resumeStaged(const uint8_t* want_mid) {
   if (!_fetch || _fstate == FETCHING || _fstate == WANT_MANIFEST) return false;
   if (!_fetch->reopen()) return false;                  // nothing persisted in the store
   uint32_t total = _fetch->staged_size();
-  uint8_t hdr[8];
-  if (total < 13 || !_fetch->read(0, hdr, 8) || memcmp(hdr, MOTA_MAGIC, 4) != 0) return false;
-  // read + parse the stored manifest (everything before leaves[]) to recompute the geometry
-  uint8_t mbuf[256];
-  uint32_t mread = total - 8; if (mread > sizeof(mbuf)) mread = sizeof(mbuf);
+  // read + parse the stored manifest to recompute the geometry (also checks it against the staged size)
+  uint8_t mbuf[MOTA_MFL];
   MotaManifest m;
-  if (!_fetch->read(8, mbuf, mread) || !mota_parse_manifest(mbuf, mread, m)) return false;
+  if (!mota_read_staged_manifest(*_fetch, mbuf, m)) return false;
   if (want_mid && memcmp(m.merkle_root, want_mid, 4) != 0) return false;   // a different fw is staged
-  if (!codecOk(m.codec_id)) return false;
-  uint32_t mfl = (uint32_t)(m.approval - m.manifest_start) + 4;            // manifest-minus-leaves length
+  if (!want_mid) _fmanual = false;                      // boot/blind re-adopt: judged by the auto-fetch gates
+  if (!acceptManifest(m)) return false;                 // same gates as a fresh fetch (it may predate a policy)
   uint32_t bs = m.block_size();
-  if (bs == 0 || bs > OTA_MAX_BLOCK) return false;
   uint32_t bc = m.block_count;
-  uint32_t leaves_off = 8 + mfl;
+  uint32_t leaves_off = 8 + MOTA_MFL;
   uint32_t payload_off = leaves_off + bc * 4;
-  if ((uint64_t)payload_off + m.payload_size + 5 != total) return false;   // geometry must match the header
 
   memcpy(_fid, m.merkle_root, 4);
   memcpy(_froot, m.merkle_root, 4);
@@ -685,6 +870,7 @@ bool OtaManager::resumeStaged(const uint8_t* want_mid) {
   _fpoff = payload_off; _floff = leaves_off; _fpsize = m.payload_size; _fbc = bc; _fbs = bs;
   _ftotal = total;
   _have = 0;
+  allocPresent(true);                                               // one bulk pass over the staged leaves
   for (uint32_t i = 0; i < bc; i++) if (blockPresent(i)) _have++;   // count blocks whose leaf survived
   clearReassembly();
   _loop_last_have = 0; _loop_last_mask = 0;
@@ -693,14 +879,13 @@ bool OtaManager::resumeStaged(const uint8_t* want_mid) {
   if (_have >= bc) {                                  // already complete -> verify root + finalize
     if (bc * 4 <= sizeof(_scratch) && _fetch->read(_floff, _scratch, bc * 4)) {
       uint8_t root[4]; merkle_root(root, _scratch, bc);
-      _fstate = (memcmp(root, _froot, 4) == 0) ? COMPLETE : FAILED;
-    } else {
-      _fstate = COMPLETE;
+      if (memcmp(root, _froot, 4) != 0) { failFetch(); return true; }
     }
-    if (_fstate == COMPLETE) { _fetch->finalize(); serveFetched(); }
+    completeFetch(false);
     return true;
   }
   _fstate = FETCHING;                                 // resume fetching the holes
+  _stall_n = 0; _stall_wait = 0;
   // De-sync the first REQ exactly like a fresh fetch, so a coordinated reboot (whole-site power-cycle)
   // doesn't make every resuming node REQ in lockstep.
   seedBlockRng();
@@ -715,6 +900,7 @@ uint32_t OtaManager::blockLen(uint32_t i) const {
 }
 
 bool OtaManager::blockPresent(uint32_t i) const {
+  if (_present) return (_present[i >> 3] >> (i & 7)) & 1;
   uint8_t leaf[4];
   if (!_fetch->read(_floff + i * 4, leaf, 4)) return false;
   return !(leaf[0]==0xFF && leaf[1]==0xFF && leaf[2]==0xFF && leaf[3]==0xFF);
@@ -728,7 +914,11 @@ void OtaManager::handleData(const uint8_t* m, uint16_t n) {
   if (blockPresent(dm.block_idx)) return;                   // already stored + verified
   uint32_t blen = blockLen(dm.block_idx);
   if (dm.frag_off % OTA_FRAG_DATA != 0) return;             // canonical FRAG_DATA-aligned slices only
-  if ((uint32_t)dm.frag_off + dm.data_len > blen) return;   // slice out of the block
+  if (dm.frag_off >= blen) return;                          // slice out of the block
+  // a slice is exactly OTA_FRAG_DATA bytes, or the block's tail: a short fragment would otherwise set its
+  // bit and leave stale bytes behind it (the block then fails its proof and is fetched again)
+  uint32_t want_len = (blen - dm.frag_off < OTA_FRAG_DATA) ? (blen - dm.frag_off) : OTA_FRAG_DATA;
+  if (dm.data_len != want_len) return;
   if (dm.block_idx != _reasm_block) {                       // (re)start reassembly for this block
     _reasm_block = dm.block_idx; _reasm_mask = 0; _awaiting_proof = false;
     uint32_t nf = (blen + OTA_FRAG_DATA - 1) / OTA_FRAG_DATA;
@@ -742,6 +932,7 @@ void OtaManager::handleData(const uint8_t* m, uint16_t n) {
   // block fully reassembled -> request its proof (data + proof are fetched separately)
   _awaiting_proof = true;
   ReqProofMsg rp; memcpy(rp.manifest_id, _fid, 4); rp.block_idx = (uint16_t)_reasm_block;
+  pickSeeder(rp.seeder);
   uint8_t b[16]; emit(b, encode_req_proof(b, sizeof(b), rp), false);
 }
 
@@ -762,8 +953,9 @@ void OtaManager::handleProof(const uint8_t* m, uint16_t n) {
   uint8_t leaf[4]; merkle_leaf(leaf, _reasm_buf, blen);
   if (!_fetch->write(_fpoff + (uint32_t)_reasm_block * _fbs, _reasm_buf, blen) ||
       !_fetch->write(_floff + (uint32_t)_reasm_block * 4, leaf, 4)) {
-    _fstate = PAUSED; clearReassembly(); return;
+    _fstate = PAUSED; _pause_ticks = 0; clearReassembly(); return;
   }
+  markPresent(_reasm_block);
   _have++;
   OTA_DBG("OTA: block %u OK  have=%u/%u\n", (unsigned)_reasm_block, (unsigned)_have, (unsigned)_fbc);
   clearReassembly();
@@ -772,13 +964,12 @@ void OtaManager::handleProof(const uint8_t* m, uint16_t n) {
   if (_checkpoint_blocks && _have % _checkpoint_blocks == 0) _fetch->checkpoint();
   if (_have < _fbc) { requestMissing(); return; }            // next block
   // all blocks present -> final root cross-check + finalize
+  // (above the scratch size the per-block proofs already guaranteed integrity vs the root)
   if (_fbc * 4 <= sizeof(_scratch) && _fetch->read(_floff, _scratch, _fbc * 4)) {
     uint8_t root[4]; merkle_root(root, _scratch, _fbc);
-    _fstate = (memcmp(root, _froot, 4) == 0) ? COMPLETE : FAILED;
-  } else {
-    _fstate = COMPLETE;   // per-block proofs already guaranteed integrity vs the root
+    if (memcmp(root, _froot, 4) != 0) { failFetch(); return; }
   }
-  if (_fstate == COMPLETE) { _fetch->finalize(); serveFetched(); }   // commit + re-seed (epidemic spread)
+  completeFetch(true);                                               // commit + re-seed (epidemic spread)
   OTA_DBG("OTA: transfer %s\n", _fstate == COMPLETE ? "COMPLETE" : "FAILED(root)");
 }
 
@@ -789,6 +980,7 @@ void OtaManager::requestMissing() {
   // recovers from a lost PROOF reply.
   if (_awaiting_proof && _reasm_block != NO_BLOCK) {
     ReqProofMsg rp; memcpy(rp.manifest_id, _fid, 4); rp.block_idx = (uint16_t)_reasm_block;
+    pickSeeder(rp.seeder);
     uint8_t b[16]; emit(b, encode_req_proof(b, sizeof(b), rp), false);
     OTA_DBG("OTA: REQ_PROOF block=%u (have=%u/%u)\n",
             (unsigned)_reasm_block, (unsigned)_have, (unsigned)_fbc);
@@ -810,6 +1002,7 @@ void OtaManager::requestMissing() {
   if (want == 0) want = need;                       // safety: never send an empty request
   ReqMsg rq; memcpy(rq.manifest_id, _fid, 4);
   rq.block_idx = (uint16_t)start; rq.want_mask = want;
+  pickSeeder(rq.seeder);
   uint8_t b[16];
   OTA_DBG("OTA: REQ block=%u want=%04x (have=%u/%u mask=%04x)\n",
           (unsigned)start, (unsigned)want, (unsigned)_have, (unsigned)_fbc, (unsigned)_reasm_mask);
@@ -862,6 +1055,7 @@ void OtaManager::noteOverheardReq(const uint8_t* m, uint16_t n) {
 }
 
 void OtaManager::loop() {
+  if (_frozen) return;
   // fire a scheduled catalog query once its jitter has elapsed (unless overhearing already suppressed it)
   if (_pq_active && (int32_t)(_now_ms - _pq_at) >= 0) {
     _pq_active = false;
@@ -872,7 +1066,7 @@ void OtaManager::loop() {
     // the link and burn the retry cap while fragments are still arriving (mirrors FETCHING + WANT_LEAVES).
     // Give up after a cap of stalled retries so an unreachable mid doesn't pin the single fetch slot forever.
     if (_mf_mask == _loop_last_mfmask) {
-      if (++_mf_retries > OTA_MANIFEST_MAX_RETRY) { _fstate = FAILED; return; }
+      if (++_mf_retries > OTA_MANIFEST_MAX_RETRY) { failFetch(); return; }
       GetManifestMsg gm; memcpy(gm.manifest_id, _fid, 4);
       // request only the manifest fragments still missing; 0xFFFF ("send all") until we know frag_total
       gm.want_mask = (_mf_total > 0) ? (uint16_t)(frag_full_mask(_mf_total) & ~_mf_mask) : 0xFFFF;
@@ -889,7 +1083,7 @@ void OtaManager::loop() {
     // tick congests the link (and burns the retry cap) while fragments are still streaming in. On a stall,
     // ask for just the missing bitmap (anti-burst); give up (FAILED) after a cap of stalled retries.
     if (_lv_mask == _loop_last_lvmask) {
-      if (++_lv_retries > OTA_LEAVES_MAX_RETRY) { freeLeaves(); _fstate = FAILED; return; }
+      if (++_lv_retries > OTA_LEAVES_MAX_RETRY) { failFetch(); return; }
       GetLeavesMsg gl; memcpy(gl.manifest_id, _fid, 4);
       gl.want_mask = (_lv_total > 0) ? (uint16_t)(frag_full_mask(_lv_total) & ~_lv_mask) : 0xFFFF;
       if (gl.want_mask == 0) gl.want_mask = 0xFFFF;    // safety: never send an empty request
@@ -901,11 +1095,39 @@ void OtaManager::loop() {
     _loop_last_lvmask = _lv_mask;
     return;
   }
+  // PAUSED = the destination (a host folder) stopped accepting writes. Try to pick it up again now and
+  // then; a link that is still down fails fast, and the reconnect handler resumes immediately anyway.
+  if (_fstate == PAUSED) {
+    if (++_pause_ticks >= 20) {
+      _pause_ticks = 0;
+      uint8_t mid[4]; memcpy(mid, _fid, 4);
+      bool manual = _fmanual;
+      if (!resumeStaged(mid)) _fmanual = manual;
+    }
+    return;
+  }
   if (_fstate != FETCHING) return;
   if ((int32_t)(_now_ms - _req_hold_at) < 0) return;   // swarm: initial random hold (de-sync N fetchers)
   // retry only when a whole tick passed with NO progress — neither a committed block nor a new fragment
   // of the in-flight block. This avoids re-request spam while a block's fragments are still streaming in.
-  if (_have == _loop_last_have && _reasm_mask == _loop_last_mask) requestMissing();
+  // Retries back off exponentially (immediate for the first few, then 2,4,8.. ticks, capped) so a fetch
+  // whose seeder went away stops flooding the mesh with requests, and it FAILs after OTA_FETCH_MAX_STALL
+  // of them. The staged partial stays in the store: a later pull/advert of the same mid resumes it.
+  if (_have == _loop_last_have && _reasm_mask == _loop_last_mask) {
+    if (_stall_wait) {
+      _stall_wait--;
+    } else if (_stall_n >= OTA_FETCH_MAX_STALL) {
+      _fetch->checkpoint();
+      failFetch();
+      return;
+    } else {
+      requestMissing();
+      _stall_n++;
+      if (_stall_n > 6) { uint32_t w = 1u << (_stall_n - 6 > 7 ? 7 : _stall_n - 6); _stall_wait = (uint16_t)(w > 100 ? 100 : w); }
+    }
+  } else {
+    _stall_n = 0; _stall_wait = 0;
+  }
   _loop_last_have = _have;
   _loop_last_mask = _reasm_mask;
 }
@@ -913,6 +1135,7 @@ void OtaManager::loop() {
 // ---------------- dispatch ----------------
 
 void OtaManager::on_message(const uint8_t* msg, uint16_t len) {
+  if (_frozen) return;
   switch (ota_msg_type(msg, len)) {
     case OTA_ADV:          handleAdv(msg, len); break;
     case OTA_QUERY:        handleQuery(msg, len); break;

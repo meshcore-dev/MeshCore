@@ -3,8 +3,10 @@
 
 A target_id is sha2-256:4(pio_env_name); it travels in beacons / the .mota manifest as 4 bytes. This
 table lets a node (and motatool) print the human-readable env name for a target seen over the air, WITHOUT
-ever transmitting the string. The set of envs is resolved from PlatformIO (every env whose build_flags
-include ENABLE_OTA), so it stays in sync with what actually ships OTA.
+ever transmitting the string. The set of envs is every PlatformIO env that tools/mota/ota_enable.py (policy:
+tools/mota/ota_boards.txt) enables for OTA -- the same decision pio_ota.py applies at build time. The OTA
+defines are injected by that script, so they are NOT visible in `pio project config`; the resolved config is
+only used to enumerate the envs and read their platform / flags / partitions.
 
 Run:  ./meshcore/bin/python tools/mota/gen_targets.py            # resolves via `pio project config`
       ./meshcore/bin/python tools/mota/gen_targets.py cfg.json   # or reuse a cached config dump (faster)
@@ -18,6 +20,7 @@ import sys
 from pathlib import Path
 
 import motalib as ml
+import ota_enable
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "src" / "helpers" / "ota" / "OtaTargets.h"
@@ -33,17 +36,7 @@ def resolved_config():
 
 
 def ota_envs(cfg):
-    envs = []
-    for section, opts in cfg:
-        if not section.startswith("env:"):
-            continue
-        for k, v in opts:
-            if k == "build_flags":
-                flags = " ".join(v) if isinstance(v, list) else str(v)
-                if "ENABLE_OTA" in flags:
-                    envs.append(section[4:])
-                break
-    return sorted(set(envs))
+    return sorted(n for n, d in ota_enable.decide_from_config(cfg).items() if d.enabled)
 
 
 def main():

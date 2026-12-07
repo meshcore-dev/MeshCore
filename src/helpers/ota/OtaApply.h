@@ -4,11 +4,15 @@
 #include <stddef.h>
 #include "SignerAllowlist.h"
 
-// P6 apply (full-image, ESP32 A/B). The new image is delivered into the inactive OTA slot; the device
-// then verifies that slot against the signed manifest's image_hash (+ Ed25519/allowlist), and commits
-// by setting it as the boot partition and rebooting. Safe + rollback-capable (the bootloader validates
-// the image; a bad image rolls back). nRF52 apply is the bootloader-handoff path (separate). Functions
-// return false on platforms without an A/B OTA layout.
+// Apply a COMPLETE, staged `.mota`.
+//   ESP32 (A/B): the image is produced in the inactive OTA slot (a FULL payload is already there; a delta
+//     is decoded into it), hashed against the signed manifest image_hash, and only then armed as the boot
+//     partition. The new image boots in PENDING_VERIFY and must be confirmed by ota_confirm_running_image();
+//     a reset before that makes the bootloader fall back to the previous slot (see below).
+//   nRF52 (single slot): the running app cannot rewrite itself, so it only verifies + marks the staged
+//     container APPROVED; the companion bootloader does the in-place decode after the reboot.
+// Every entry point writes a human-readable result into `msg` (at most `cap` bytes, always terminated) and
+// returns false on platforms/builds where it does not apply.
 
 namespace mesh {
 namespace ota {
@@ -17,46 +21,41 @@ struct ApplyState {
   bool     manifest_ok = false;
   bool     sig_ok = false;
   bool     trusted = false;     // signer in allowlist
-  bool     slot_ok = false;     // inactive slot image hashes to manifest.image_hash
+  bool     slot_ok = false;     // the produced image hashes to manifest.image_hash (nRF52: gates passed)
   uint32_t slot_addr = 0, slot_size = 0;
   uint32_t image_size = 0;
   uint8_t  image_hash[32] = {0};
 };
 
-bool ota_apply_slot_info(uint32_t* addr, uint32_t* size);                 // the inactive A/B slot
-bool ota_apply_set_manifest(const uint8_t* mf, uint32_t len,
-                            const SignerAllowlist& allow, ApplyState& st); // parse + verify signature
-bool ota_apply_verify_slot(ApplyState& st);                              // hash the slot vs image_hash
-bool ota_apply_commit();                                                 // set-boot + reboot (no return)
+bool ota_apply_slot_info(uint32_t* addr, uint32_t* size);                 // the inactive A/B slot (ESP32)
 
-// Apply an ESP32 A/B `.mota` (CODEC_DETOOLS_SEQUENTIAL delta or CODEC_FULL image) and arm the inactive
-// slot; the caller reboots after the confirmation reply. `msg` (>=80 bytes) receives a human-readable
-// result. With OTA_FLASH_STORE the container is staged in the inactive slot (no contiguous RAM copy): a
-// full payload is already in the slot (just verified), a sequential delta is decoded from the running
-// slot over the staged patch. Without OTA_FLASH_STORE (bring-up) the whole container is a RAM buffer.
+// ESP32 A/B apply of the container staged in the inactive slot by OtaStoreFlashEsp32 (CODEC_FULL image, or
+// a CODEC_DETOOLS_SEQUENTIAL / CODEC_DETOOLS_INPLACE delta). Arms the slot; the caller reboots after the
+// confirmation reply has been sent.
 #if defined(ESP32_PLATFORM) && defined(OTA_FLASH_STORE)
 class OtaStoreFlashEsp32;
-bool ota_apply_detools_mota(OtaStoreFlashEsp32& store,
-                            const SignerAllowlist& allow, ApplyState& st, char* msg);
-#else
-bool ota_apply_detools_mota(const uint8_t* buf, uint32_t len,
-                            const SignerAllowlist& allow, ApplyState& st, char* msg);
+bool ota_apply_detools_mota(OtaStoreFlashEsp32& store, const SignerAllowlist& allow, ApplyState& st,
+                            char* msg, size_t cap);
 #endif
 
-// nRF52 (RAK4631) single-slot apply. The running app can't rewrite itself, so it does NOT decode: it
-// runs the gated verification chain (payload hash -> built-for-this-firmware -> signature/trust) and,
-// only if all pass, marks the staged manifest APPROVED in flash. It does NOT reboot — so the caller can
-// first send the result back to the operator — the actual handoff is ota_reboot_to_apply() below.
-// Returns true (msg = "verified...") when approved, false (msg = the first failing gate) otherwise.
-bool ota_apply_mota_nrf52(const uint8_t* buf, uint32_t len,
-                          const SignerAllowlist& allow, ApplyState& st, char* msg);
+// nRF52 single-slot apply. `buf` is the staged container as memory-mapped flash and `staged_addr` its
+// flash address. Runs the gated chain (bootloader can apply -> staged bytes intact -> fits the in-place
+// workspace -> built for this firmware -> signature/trust) and, only if all pass, marks the staged
+// manifest APPROVED. It does NOT reboot (the caller first reports the result); ota_reboot_to_apply() hands
+// off to the bootloader.
+bool ota_apply_mota_nrf52(const uint8_t* buf, uint32_t len, uint32_t staged_addr,
+                          const SignerAllowlist& allow, ApplyState& st, char* msg, size_t cap);
 
-// Commit the (already approved/armed) update and reboot into it — does NOT return. Call this only after
-// a successful ota_apply_* AND after the confirmation reply has been delivered, so the operator knows
-// the apply started (over LoRa the device then goes silent while the bootloader applies). nRF52: set
-// the GPREGRET apply magic + reset (the bootloader does the in-place decode + verify). ESP32: reboot
-// into the slot already armed by ota_apply_detools_mota.
+// Commit the (already approved/armed) update and reboot into it — does NOT return. Call only after a
+// successful ota_apply_* AND after the confirmation reply has been delivered.
 void ota_reboot_to_apply();
+
+// ESP32 rollback support. A freshly applied image boots in the PENDING_VERIFY state; if the device resets
+// before it is confirmed (crash loop, watchdog, brown-out at boot), the bootloader marks it invalid and
+// boots the previous slot again. The mesh glue confirms once the firmware has run its main loop for a
+// while. No-ops (pending=false) on other platforms and when the running image is already confirmed.
+bool ota_running_image_pending();
+void ota_confirm_running_image();
 
 // DIAGNOSTIC (nRF52): the bootloader stashes its last in-place-apply bail/progress code in GPREGRET2 (see
 // ota_delta.c). Read it back so `ota status` can show why an apply didn't take. 0 / other platforms = n/a.

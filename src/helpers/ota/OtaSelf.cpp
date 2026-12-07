@@ -66,10 +66,25 @@ bool ota_self_firmware(SelfFwInfo& out) {
 // nRF52 internal flash is memory-mapped, so the running app is directly scannable. The body starts at
 // APP_BASE; find_self_firmware() picks the EndF whose stored body_len equals its offset (the running
 // firmware's own trailer), ignoring any staged `.mota` (which carries its own embedded EndF) higher up.
+//
+// The scan hashes the whole body (~500 KB), and the running image cannot change under us, so the result
+// is computed once and cached (begin/reopen/apply/CLI all ask). As a guard against a layout mismatch, the
+// app base derived from the SoftDevice headers must equal where the linker actually placed the vector
+// table; if it does not, report "no firmware" so every stage/apply path refuses.
+extern "C" { extern const uint32_t __isr_vector[]; }
 bool ota_self_firmware(SelfFwInfo& out) {
-  const uint8_t* region = (const uint8_t*)(uintptr_t)MOTA_NRF52_APP_BASE;
-  uint32_t region_len = MOTA_NRF52_FS_START - MOTA_NRF52_APP_BASE;
-  return find_self_firmware(region, region_len, out, /*verify_body=*/true);
+  static bool scanned = false;
+  static SelfFwInfo cached;
+  if (!scanned) {
+    scanned = true;
+    if ((uint32_t)(uintptr_t)__isr_vector == MOTA_NRF52_APP_BASE) {
+      const uint8_t* region = (const uint8_t*)(uintptr_t)MOTA_NRF52_APP_BASE;
+      uint32_t region_len = MOTA_NRF52_FS_START - MOTA_NRF52_APP_BASE;
+      if (!find_self_firmware(region, region_len, cached, /*verify_body=*/true)) cached = SelfFwInfo();
+    }
+  }
+  out = cached;
+  return cached.valid;
 }
 #else
 bool ota_self_firmware(SelfFwInfo& out) {
@@ -135,6 +150,7 @@ bool ota_serve_self(OtaContext& c, uint32_t fw_version) {
   const uint32_t bc = (image_size + BS - 1) / BS;
   if ((uint64_t)bc * 4 > OTA_SELF_LEAVES_MAX) return false;
 
+  c.manager.unserve_self();      // the manager's view points into the buffers freed below
   free(c.serve_self_leaves); free(c.serve_self_proof);
   c.serve_self_leaves = (uint8_t*)malloc((size_t)bc * 4);
   c.serve_self_proof  = (uint8_t*)malloc((size_t)bc * 4);   // proof-gen working buffer (sized to OUR image)
@@ -159,7 +175,7 @@ bool ota_serve_self(OtaContext& c, uint32_t fw_version) {
   uint8_t root[4]; merkle_root(root, c.serve_self_leaves, bc);
 
   // Prefer the SELF-DESCRIBING identity embedded in our own EndF (docs §2) over build flags / the param —
-  // it's correct regardless of how the firmware was built (build.sh injection, IDE, etc.).
+  // it's correct regardless of how the firmware was built (command line, IDE, CI).
   uint32_t out_target = fi.target_id ? fi.target_id : c.manager.target();
   uint32_t out_ver    = fi.fw_version ? fi.fw_version : fw_version;
   const char* out_hw  = fi.hw_id[0] ? fi.hw_id : c.hw_id;

@@ -363,7 +363,7 @@ TEST(OtaProtocol, CodecRoundTrips) {
   // OTA_ADV is now a tiny per-node beacon: seeder_id + n_motas + set_digest
   AdvMsg adv{{0x29,0x17,0xe4,0xf7}, 7, {0xde,0xad,0xbe,0xef}};
   uint16_t n = encode_adv(buf, sizeof(buf), adv);
-  ASSERT_GT(n, 0); EXPECT_EQ(ota_msg_type(buf, n), OTA_ADV); EXPECT_EQ(n, 10);
+  ASSERT_GT(n, 0); EXPECT_EQ(ota_msg_type(buf, n), OTA_ADV); EXPECT_EQ(n, 11);   // + seed_flags
   AdvMsg a2; ASSERT_TRUE(decode_adv(buf, n, a2));
   EXPECT_EQ(0, memcmp(a2.seeder_id, adv.seeder_id, 4));
   EXPECT_EQ(a2.n_motas, 7);
@@ -1016,4 +1016,326 @@ TEST(OtaWarmStart, LeafDiffAuthenticatesAndFindsDifferingBlocks) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+
+// ---------------------------------------------------------------------------------------------------
+// Seeding policy, addressed requests, and the fetch-time gates
+// ---------------------------------------------------------------------------------------------------
+
+// The beacon gained an optional trailing seed_flags byte and REQ / REQ_PROOF an optional trailing seeder
+// id. Both directions must interoperate with nodes that predate them (shorter messages decode as zero).
+TEST(OtaProtocol, OptionalFieldsAreBackwardCompatible) {
+  uint8_t buf[32];
+  AdvMsg adv{{1,2,3,4}, 3, {9,9,9,9}};
+  adv.seed_flags = SEED_CLASS_SUPER | SEED_BUSY;
+  uint16_t n = encode_adv(buf, sizeof(buf), adv);
+  AdvMsg a2; ASSERT_TRUE(decode_adv(buf, n, a2));
+  EXPECT_EQ(a2.seed_flags, SEED_CLASS_SUPER | SEED_BUSY);
+  AdvMsg a3; ASSERT_TRUE(decode_adv(buf, 10, a3));            // a legacy 10-byte beacon
+  EXPECT_EQ(a3.seed_flags, 0); EXPECT_EQ(a3.n_motas, 3);
+
+  ReqMsg rq{{0xAA,0xBB,0xCC,0xDD}, 5, 0x7F};
+  n = encode_req(buf, sizeof(buf), rq); EXPECT_EQ(n, 9);       // unaddressed == the legacy encoding
+  ReqMsg r2; ASSERT_TRUE(decode_req(buf, n, r2));
+  EXPECT_EQ(0, r2.seeder[0] | r2.seeder[1] | r2.seeder[2] | r2.seeder[3]);
+  uint8_t who[4] = {7,7,7,1}; std::memcpy(rq.seeder, who, 4);
+  n = encode_req(buf, sizeof(buf), rq); EXPECT_EQ(n, 13);
+  ASSERT_TRUE(decode_req(buf, n, r2));
+  EXPECT_EQ(0, std::memcmp(r2.seeder, who, 4)); EXPECT_EQ(r2.block_idx, 5); EXPECT_EQ(r2.want_mask, 0x7F);
+
+  ReqProofMsg rp{{0xAA,0xBB,0xCC,0xDD}, 2};
+  n = encode_req_proof(buf, sizeof(buf), rp); EXPECT_EQ(n, 7);
+  std::memcpy(rp.seeder, who, 4);
+  n = encode_req_proof(buf, sizeof(buf), rp); EXPECT_EQ(n, 11);
+  ReqProofMsg p2; ASSERT_TRUE(decode_req_proof(buf, n, p2));
+  EXPECT_EQ(0, std::memcmp(p2.seeder, who, 4)); EXPECT_EQ(p2.block_idx, 2);
+}
+
+namespace {
+static int g_check_calls = 0;
+static bool refuse_all(void*, const MotaManifest&, bool) { g_check_calls++; return false; }
+static uint32_t g_air_ms = 0;
+static uint32_t fixed_airtime(void*, uint16_t) { return g_air_ms; }
+static size_t count_type(uint8_t t) {
+  size_t n = 0; for (auto& m : g_q) if (!m.bytes.empty() && m.bytes[0] == t) n++; return n;
+}
+}
+
+// The device policy hook sees the manifest BEFORE anything is staged; a refusal fails the fetch with the
+// store untouched, and auto-fetch does not go back for the same update on the next advert.
+TEST(OtaPolicy, ManifestHookRefusesBeforeStaging) {
+  g_q.clear(); g_check_calls = 0;
+  OtaManager server, client;
+  OtaStoreRam<4096> store;
+  SendTo to_client{&client}, to_server{&server};
+  server.begin(0, sim_send, &to_client);
+  client.begin(SIM_TARGET_ID, sim_send, &to_server);
+  client.set_fetch_store(&store);
+  client.set_autofetch(OtaManager::AUTOFETCH_ANY);
+  client.set_manifest_check(refuse_all, nullptr);
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  server.announce();
+  pump(client);
+  EXPECT_EQ(g_check_calls, 1);
+  EXPECT_EQ(client.fetchState(), OtaManager::FAILED);
+  EXPECT_EQ(store.staged_size(), 0u);                 // nothing was written
+  client.queryAll();                                  // hear the same offer again
+  pump(client);
+  EXPECT_EQ(g_check_calls, 1);                        // remembered: not fetched a second time
+}
+
+// Auto-fetch only ever moves forward: an advert for the version we run (or an older one) is ignored.
+TEST(OtaPolicy, AutoFetchNeverDowngrades) {
+  g_q.clear();
+  OtaManager server, client;
+  OtaStoreRam<4096> store;
+  SendTo to_client{&client}, to_server{&server};
+  server.begin(0, sim_send, &to_client);
+  client.begin(SIM_TARGET_ID, sim_send, &to_server);
+  client.set_fetch_store(&store);
+  client.set_autofetch(OtaManager::AUTOFETCH_ANY);
+  MotaManifest m; ASSERT_TRUE(mota_parse(SIM_MOTA, SIM_MOTA_LEN, m));
+  client.set_fw_version(m.fw_version);                // we already run this version
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  server.announce();
+  pump(client);
+  EXPECT_EQ(client.fetchState(), OtaManager::IDLE);
+  // ...but the operator can still ask for it explicitly
+  client.pull(m.merkle_root, m.target_id);
+  pump(client);
+  EXPECT_EQ(client.fetchState(), OtaManager::COMPLETE);
+}
+
+// A finished download is never replaced by a later advert: it waits for install/cancel.
+TEST(OtaPolicy, CompleteDownloadIsNotOverwrittenByAdverts) {
+  g_q.clear();
+  OtaManager server, client;
+  OtaStoreRam<4096> store;
+  SendTo to_client{&client}, to_server{&server};
+  server.begin(0, sim_send, &to_client);
+  client.begin(SIM_TARGET_ID, sim_send, &to_server);
+  client.set_fetch_store(&store);
+  client.set_autofetch(OtaManager::AUTOFETCH_ANY);
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  server.announce();
+  pump(client);
+  ASSERT_EQ(client.fetchState(), OtaManager::COMPLETE);
+  g_q.clear();
+  // a forged catalog row for our target, newer version, different content id
+  uint8_t row[OTA_HAVE_ROW_BYTES] = {0xDE,0xAD,0xBE,0xEF};
+  wr_u32le(row + 4, SIM_TARGET_ID); wr_u32le(row + 8, 0xFFFFFFFFu); row[12] = CODEC_FULL; row[13] = MFLAG_FULL;
+  HaveMsg hv{{5,5,5,5}, {1,1,1,1}, 0, 1, 1, row};
+  uint8_t b[64]; uint16_t n = encode_have(b, sizeof(b), hv);
+  client.on_message(b, n);
+  EXPECT_EQ(client.fetchState(), OtaManager::COMPLETE);
+  EXPECT_EQ(count_type(OTA_GET_MANIFEST), 0u);
+  EXPECT_EQ(0, std::memcmp(store.data(), SIM_MOTA, SIM_MOTA_LEN));
+}
+
+// A request naming another holder is not ours to answer; one naming us (or nobody) is.
+TEST(OtaSeeding, AddressedRequestIsAnsweredOnlyByTheAddressee) {
+  g_q.clear();
+  OtaManager server; SendTo sink{&server};
+  uint8_t me[4] = {0x11,0x22,0x33,0x44}, other[4] = {0x55,0x66,0x77,0x88};
+  server.begin(0, sim_send, &sink);
+  server.set_seeder_id(me);
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  MotaManifest m; ASSERT_TRUE(mota_parse(SIM_MOTA, SIM_MOTA_LEN, m));
+  ReqMsg rq; std::memcpy(rq.manifest_id, m.merkle_root, 4); rq.block_idx = 0; rq.want_mask = 0xFFFF;
+  uint8_t b[32]; uint16_t n;
+
+  std::memcpy(rq.seeder, other, 4); n = encode_req(b, sizeof(b), rq);
+  server.on_message(b, n);
+  EXPECT_EQ(count_type(OTA_DATA), 0u);
+
+  std::memcpy(rq.seeder, me, 4); n = encode_req(b, sizeof(b), rq);
+  server.on_message(b, n);
+  EXPECT_GT(count_type(OTA_DATA), 0u);
+
+  g_q.clear();
+  std::memset(rq.seeder, 0, 4); n = encode_req(b, sizeof(b), rq);
+  server.on_message(b, n);
+  EXPECT_GT(count_type(OTA_DATA), 0u);
+
+  g_q.clear();
+  ReqProofMsg rp; std::memcpy(rp.manifest_id, m.merkle_root, 4); rp.block_idx = 0;
+  std::memcpy(rp.seeder, other, 4); n = encode_req_proof(b, sizeof(b), rp);
+  server.on_message(b, n);
+  EXPECT_EQ(count_type(OTA_PROOF), 0u);
+  g_q.clear();
+}
+
+// seed off = a fetch-only node: no beacon, no answers.
+TEST(OtaSeeding, SeedOffNeverAdvertisesOrServes) {
+  g_q.clear();
+  OtaManager server; SendTo sink{&server};
+  server.begin(0, sim_send, &sink);
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  server.set_seed_mode(OtaManager::SEED_OFF);
+  server.announce();
+  EXPECT_TRUE(g_q.empty());
+  MotaManifest m; ASSERT_TRUE(mota_parse(SIM_MOTA, SIM_MOTA_LEN, m));
+  GetManifestMsg gm; std::memcpy(gm.manifest_id, m.merkle_root, 4); gm.want_mask = 0xFFFF;
+  uint8_t b[32]; uint16_t n = encode_get_manifest(b, sizeof(b), gm);
+  server.on_message(b, n);
+  EXPECT_TRUE(g_q.empty());
+  server.set_seed_mode(OtaManager::SEED_SUPER);
+  server.announce();
+  ASSERT_EQ(g_q.size(), 1u);
+  AdvMsg a; ASSERT_TRUE(decode_adv(g_q[0].bytes.data(), (uint16_t)g_q[0].bytes.size(), a));
+  EXPECT_EQ(a.seed_flags & SEED_CLASS_MASK, SEED_CLASS_SUPER);
+  g_q.clear();
+}
+
+// The serve budget is a token bucket of airtime: once spent, requests go unanswered (and the beacon says
+// BUSY) until time refills it at the configured percentage.
+TEST(OtaSeeding, ServeBudgetLimitsAirtime) {
+  g_q.clear();
+  OtaManager server; SendTo sink{&server};
+  server.begin(0, sim_send, &sink);
+  server.set_clock(1000);
+  ASSERT_TRUE(server.serve(SIM_MOTA, SIM_MOTA_LEN));
+  g_air_ms = OTA_SERVE_BURST_MS;                      // one packet costs the whole bucket
+  server.set_airtime_fn(fixed_airtime, nullptr);
+  server.set_serve_pct(10);
+  MotaManifest m; ASSERT_TRUE(mota_parse(SIM_MOTA, SIM_MOTA_LEN, m));
+  ReqProofMsg rp; std::memcpy(rp.manifest_id, m.merkle_root, 4); rp.block_idx = 0;
+  uint8_t b[32]; uint16_t n = encode_req_proof(b, sizeof(b), rp);
+
+  EXPECT_FALSE(server.serveBusy());
+  server.on_message(b, n);
+  EXPECT_EQ(count_type(OTA_PROOF), 1u);               // within budget
+  EXPECT_TRUE(server.serveBusy());
+  server.on_message(b, n);
+  EXPECT_EQ(count_type(OTA_PROOF), 1u);               // bucket empty: not answered
+  g_q.clear();
+  server.announce();
+  AdvMsg a; ASSERT_TRUE(decode_adv(g_q[0].bytes.data(), (uint16_t)g_q[0].bytes.size(), a));
+  EXPECT_TRUE(a.seed_flags & SEED_BUSY);
+  g_q.clear();
+  server.set_clock(1000 + 10u * OTA_SERVE_BURST_MS + 1000);   // 10% refill needs 10x the burst in wall time
+  EXPECT_FALSE(server.serveBusy());
+  server.on_message(b, n);
+  EXPECT_EQ(count_type(OTA_PROOF), 1u);
+  g_q.clear();
+}
+
+// A container whose blocks are larger than the serve/reassembly buffer must be refused when it is
+// loaded — a folder may hold arbitrary files, and serving such a block would overrun a stack buffer.
+TEST(OtaSeeding, OversizedBlockContainerIsNotServed) {
+  g_q.clear();
+  const uint32_t BS = 2048, PAY = 4096;               // block_size_log2 = 11 > OTA_MAX_BLOCK
+  std::vector<uint8_t> c(8 + MOTA_MFL + 2 * 4 + PAY + 5, 0);
+  std::memcpy(c.data(), MOTA_MAGIC, 4); wr_u32le(c.data() + 4, (uint32_t)c.size());
+  uint8_t* mf = c.data() + 8;
+  mf[0] = MOTA_FORMAT_VER; mf[1] = MFLAG_FULL; wr_u32le(mf + 3, SIM_TARGET_ID); wr_u32le(mf + 7, 0x01000000);
+  wr_u32le(mf + 11, PAY); wr_u32le(mf + 15, PAY); mf[19] = 11; mf[56] = CODEC_FULL;
+  uint8_t* leaves = mf + MOTA_MFL; uint8_t* pay = leaves + 8;
+  for (uint32_t i = 0; i < PAY; i++) pay[i] = (uint8_t)(i * 7);
+  merkle_leaf(leaves, pay, BS); merkle_leaf(leaves + 4, pay + BS, BS);
+  merkle_root(mf + 20, leaves, 2);
+  std::memcpy(c.data() + c.size() - 5, MOTA_TRAILER, 5);
+  MotaManifest m; ASSERT_TRUE(mota_parse(c.data(), (uint32_t)c.size(), m));   // well-formed, just big blocks
+
+  OtaManager server; SendTo sink{&server};
+  server.begin(0, sim_send, &sink);
+  EXPECT_FALSE(server.serve(c.data(), (uint32_t)c.size()));
+  RamMotaSource folder; folder.add(c.data(), (uint32_t)c.size());
+  ASSERT_TRUE(server.add_source(&folder));
+  ReqMsg rq; std::memcpy(rq.manifest_id, m.merkle_root, 4); rq.block_idx = 0; rq.want_mask = 0xFFFF;
+  uint8_t b[32]; uint16_t n = encode_req(b, sizeof(b), rq);
+  server.on_message(b, n);                             // must neither answer nor overrun
+  EXPECT_EQ(count_type(OTA_DATA), 0u);
+  g_q.clear();
+}
+
+// mota_check_root only proves leaves[] against the root; mota_check_payload proves the payload bytes
+// against the leaves (what the nRF52 apply path re-checks from flash before approving).
+TEST(OtaParse, PayloadCheckCatchesCorruptBlock) {
+  std::vector<uint8_t> c(SIM_MOTA, SIM_MOTA + SIM_MOTA_LEN);
+  MotaManifest m; ASSERT_TRUE(mota_parse(c.data(), (uint32_t)c.size(), m));
+  EXPECT_TRUE(mota_check_root(m)); EXPECT_TRUE(mota_check_payload(m));
+  c[(size_t)(m.payload - c.data()) + m.payload_size / 2] ^= 0x01;
+  ASSERT_TRUE(mota_parse(c.data(), (uint32_t)c.size(), m));
+  EXPECT_TRUE(mota_check_root(m));                    // leaves untouched
+  EXPECT_FALSE(mota_check_payload(m));
+}
+
+// A source whose transport takes time (host folder over serial/TCP) is read without blocking: the REQ
+// only STARTS the read; the DATA goes out from service() once the bytes are in. Meanwhile further
+// requests are dropped (the fetcher retries), and detaching the folder cancels the read.
+namespace {
+class SlowMotaSource : public RamMotaSource {
+public:
+  int polls_needed = 3, starts = 0, aborts = 0;
+  bool read_async() const override { return true; }
+  bool read_start(uint8_t idx, uint32_t off, uint8_t* buf, uint32_t len) override {
+    if (_busy) return false;
+    _busy = true; _left = polls_needed; _idx = idx; _off = off; _buf = buf; _len = len; starts++;
+    return true;
+  }
+  int read_poll() override {
+    if (!_busy) return -1;
+    if (--_left > 0) return 0;
+    _busy = false;
+    return read(_idx, _off, _buf, _len) ? 1 : -1;
+  }
+  void read_abort() override { if (_busy) aborts++; _busy = false; }
+private:
+  bool _busy = false; int _left = 0; uint8_t _idx = 0; uint32_t _off = 0, _len = 0; uint8_t* _buf = nullptr;
+};
+}
+
+TEST(OtaFolder, AsyncSourceIsServedFromServiceWithoutBlocking) {
+  g_q.clear();
+  OtaManager server; SendTo sink{&server};
+  server.begin(0, sim_send, &sink);
+  SlowMotaSource folder; folder.add(SIM_MOTA, SIM_MOTA_LEN);
+  ASSERT_TRUE(server.add_source(&folder));
+  MotaManifest m; ASSERT_TRUE(mota_parse(SIM_MOTA, SIM_MOTA_LEN, m));
+  ReqMsg rq; std::memcpy(rq.manifest_id, m.merkle_root, 4); rq.block_idx = 0; rq.want_mask = 0xFFFF;
+  uint8_t b[32]; uint16_t n = encode_req(b, sizeof(b), rq);
+
+  server.on_message(b, n);
+  EXPECT_EQ(folder.starts, 1);
+  EXPECT_EQ(count_type(OTA_DATA), 0u);                // nothing sent inline
+  rq.block_idx = 1; n = encode_req(b, sizeof(b), rq);
+  server.on_message(b, n);                            // a second request while the first is in flight
+  EXPECT_EQ(folder.starts, 1);                        // ...is dropped, not queued
+  server.service(); server.service();
+  EXPECT_EQ(count_type(OTA_DATA), 0u);
+  server.service();                                   // third poll: the read completes
+  ASSERT_GT(count_type(OTA_DATA), 0u);
+  DataMsg dm; ASSERT_TRUE(decode_data(g_q[0].bytes.data(), (uint16_t)g_q[0].bytes.size(), dm));
+  EXPECT_EQ(dm.block_idx, 0);
+  EXPECT_EQ(0, std::memcmp(dm.data, m.payload, dm.data_len));
+
+  g_q.clear();
+  server.on_message(b, n);                            // start another, then detach the folder
+  EXPECT_EQ(folder.starts, 2);
+  server.clear_sources();
+  EXPECT_EQ(folder.aborts, 1);
+  server.service();
+  EXPECT_EQ(count_type(OTA_DATA), 0u);
+  g_q.clear();
+}
+
+// End-to-end through an asynchronous folder source: the fetcher's retries cover the dropped requests.
+TEST(OtaFolder, FullTransferFromAsyncSource) {
+  g_q.clear();
+  OtaManager server, client;
+  OtaStoreRam<4096> store;
+  SendTo to_client{&client}, to_server{&server};
+  server.begin(0, sim_send, &to_client);
+  client.begin(SIM_TARGET_ID, sim_send, &to_server);
+  client.set_fetch_store(&store);
+  client.set_autofetch(OtaManager::AUTOFETCH_ANY);
+  SlowMotaSource folder; folder.polls_needed = 1; folder.add(SIM_MOTA, SIM_MOTA_LEN);
+  ASSERT_TRUE(server.add_source(&folder));
+  server.announce();
+  for (int i = 0; i < 400 && client.fetchState() != OtaManager::COMPLETE; i++) { pump(client, 50); server.service(); }
+  EXPECT_EQ(client.fetchState(), OtaManager::COMPLETE);
+  ASSERT_EQ(store.staged_size(), SIM_MOTA_LEN);
+  EXPECT_EQ(0, std::memcmp(store.data(), SIM_MOTA, SIM_MOTA_LEN));
 }

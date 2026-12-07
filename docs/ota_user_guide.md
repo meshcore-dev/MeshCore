@@ -4,8 +4,9 @@ This guide is for **node operators**: how to update your MeshCore device's firmw
 plain language. No cables, no programmer — your node can download a new firmware from a neighbour and
 install it. (For the technical wire format, see [the OTA protocol spec](ota_protocol.md).)
 
-> **Is my node supported?** OTA works on **ESP32** boards (e.g. Heltec V3) and on the **RAK4631** (nRF52,
-> which needs the special MeshCore bootloader). Other boards build fine but can't self-update yet.
+> **Is my node supported?** OTA works on **ESP32** boards (e.g. Heltec V3) and on **nRF52** boards such as the
+> **RAK4631** — nRF52 boards additionally need the special MeshCore OTA bootloader to *install* an update.
+> Other boards build fine but can't self-update. See [Supported devices](#supported-devices) below.
 
 ---
 
@@ -19,10 +20,15 @@ install it. (For the technical wire format, see [the OTA protocol spec](ota_prot
 - **You choose who to trust.** Updates can be *signed* by their author. You can tell your node to only
   auto-install firmware signed by keys you've added.
 - **It won't disrupt your mesh.** OTA traffic is always the **lowest priority** — your node only spends
-  spare airtime on it. Messages and routing always come first; a busy node simply updates later. Think of
-  it as *"eventually upgradable."*
+  spare airtime on it, and the share it spends *giving* updates to others is capped (see
+  [Seeding](#how-much-your-node-gives-back-seeding)). Messages and routing always come first; a busy node
+  simply updates later. Think of it as *"eventually upgradable."*
+- **It checks before it downloads, too.** The node reads an update's signed description first and refuses it
+  — before storing anything — if it is built for different hardware, is a delta for a different firmware
+  than the one you run, has a bad signature, or (for automatic updates) is not newer than what you have.
 - **It can recover.** If an install ever fails, the node falls back to a safe recovery mode (you can
-  re-flash a known-good firmware over USB) — it won't be left bricked.
+  re-flash a known-good firmware over USB) — it won't be left bricked. An update that did not take is
+  remembered and **never retried automatically**.
 
 ---
 
@@ -30,6 +36,15 @@ install it. (For the technical wire format, see [the OTA protocol spec](ota_prot
 
 Connect to your node's **console** — usually a USB serial terminal at **115200 baud** (or whatever tool
 you already use to manage the node). You type `ota ...` commands and the node replies in plain words.
+
+A **WiFi companion** has no serial text console, so it offers one over the network instead: `nc <node-ip>
+5002`, then type the same `ota ...` commands. That console is **open by default** (it is meant for a trusted
+home/bench network); anyone who can reach the port can run any `ota` command. To lock it:
+
+```
+ota config consolepw <password>   # 1-16 characters, no spaces; new connections must then send: login <password>
+ota config consolepw none         # open it again
+```
 
 The commands have short, friendly names (and most accept aliases, so you don't have to remember exact
 spelling): type **`ota help`** any time to see the list, or just **`ota`** for a status summary.
@@ -44,8 +59,12 @@ spelling): type **`ota help`** any time to see the list, or just **`ota`** for a
 ota status
 ```
 
-Shows your current firmware version, your node's update "target" (its hardware/role id), and whether a
-download is in progress.
+Shows your current firmware, your node's hardware tag and update "target" (its hardware/role id), whether a
+download is in progress (and, if an update was **refused**, why — for example `bad signature`, `signer not
+in allowlist`, `built for different hardware`, `full image: this device needs a delta`, `delta is not for
+the running firmware`), whether your node is giving updates to others (`serving:` `off`, `on`, `super`,
+`busy`), and how many trusted keys it holds. On an nRF52 it also shows whether its bootloader can install
+updates (`bl:apply`) or not (`bl:NONE`).
 
 For a denser admin view — your firmware's content id (`mid`) **and** its body hash, the fingerprint of the
 set you're serving, live download progress, and the current policy — use:
@@ -69,15 +88,17 @@ and how recently it was seen. For example:
 
 ```
 Updates nearby (2 src) — `ota get <#>` to download:
- 1) v1.2.3 delta [yours] 3n 5s
- 2) v1.2.0 full [other hw] 1n 12s [downloading]
+ 1) v1.2.3 delta [yours] 3n* 5s
+ 2) v1.2.0 full [Heltec_v3_repeater] 1n 12s [downloading]
 ```
 
-Each row shows the version, full-vs-delta, **whether it fits your node**, how many nodes have it, and how
+Each row shows the version, full-vs-delta, **whether it fits your node**, how many nodes have it (`3n` =
+three nodes offer it; a `*` means at least one of them is a [super seeder](#running-a-super-seeder)), and how
 long ago it was seen. The fit marker:
 
 - **[yours]** — built for your exact hardware **and** role; safe to install.
-- **[other hw]** — a different board or role (e.g. a companion image, or another board). Don't install it.
+- **[some_board_name]** (e.g. `[Heltec_v3_repeater]`) — built for a different board or role, named when your
+  firmware knows it. Don't install it. An update your firmware can't name shows as `[hw 1A2B3C4D]`.
 - **[?]** — can't tell (a build with no target id set, e.g. a bare IDE build rather than a release build).
 
 Run it again after a few seconds — discovery happens in the background, so the list fills in. Nothing is
@@ -135,11 +156,15 @@ ota install
 ```
 
 The node verifies the firmware one last time, and if everything checks out it installs it and **reboots
-into the new version**. If the check fails, it tells you why and does **not** install. (If you haven't
-added the signer's key, an unsigned/untrusted image will only install with this explicit command — never
-automatically.)
+into the new version**. If the check fails, it tells you why and does **not** install. `ota install` only
+installs a finished download that was stored in this node's own flash (`ota pull ... flash`) — never a copy
+captured to a computer folder. An **unsigned** image installs only with this explicit command — never
+automatically. A **signed** image must have a valid signature **and** its signer must be in your trusted list
+(see below), otherwise the node refuses it.
 
-After it reboots, run `ota status` to confirm the new version.
+After it reboots, run `ota status` to confirm the new version. On an ESP32 the new firmware runs "on trial"
+for the first minute: if it crashes or resets before then, the node goes back to the previous firmware by
+itself.
 
 ### 5. If something goes wrong
 
@@ -147,6 +172,10 @@ After it reboots, run `ota status` to confirm the new version.
 - If an **install** fails, the node won't boot a broken image — it lands in **recovery mode**:
   - **RAK4631 / nRF52:** it appears as a USB drive; drag a known-good firmware `.uf2` onto it to recover.
   - **ESP32:** it keeps the previous firmware in the other slot and rolls back.
+- An update that failed to install is remembered: automatic download and install skip it from then on (you
+  can still install it by hand).
+- On an **nRF52**, `ota install` says "update the bootloader first" when the node's bootloader can't apply
+  updates — see [Supported devices](#supported-devices).
 - When in doubt, you can always re-flash over USB the normal way.
 
 ---
@@ -173,6 +202,13 @@ ota config hops 0               # only exchange OTA with directly-connected node
 ota config                      # show the current settings
 ```
 
+Automatic download is deliberately picky: it only takes an update built for **your own board and role**, with
+a version **strictly newer** than the one you run, that passes the safety checks listed at the top (and, with
+`autofetch signed`, is signed by a key you trust). Automatic install additionally needs the update to be
+signed by a trusted key, to declare a hardware tag matching your node, and not to be one that failed to
+install before. A download that is finished is never replaced by a newer advert — it waits for you to install
+or cancel it.
+
 Recommended for most people: leave both **off** and update by hand. Use `autoinstall trusted` only once
 you've added the signer's key (next section) and you trust them to push updates unattended.
 
@@ -189,8 +225,9 @@ ota key list                    # show trusted signers
 ota key rm <public-key-hex>     # stop trusting one
 ```
 
-Only updates signed by a trusted key are eligible for auto-install. Manual `ota install` still lets you
-install anything yourself, on your own responsibility.
+Only updates signed by a trusted key are eligible for auto-install. A signed update from a key you have not
+added is refused even by a manual `ota install`; an **unsigned** update can still be installed by hand with
+`ota install`, on your own responsibility.
 
 ---
 
@@ -228,6 +265,76 @@ offers it to *its* neighbours too. So a new firmware spreads outward node-to-nod
 hammering the one node that had it first — and no node is ever overloaded, because all of this stays
 lowest-priority.
 
+A node can offer several updates at once — its own firmware, every image of an attached `motatool` folder,
+and a finished download it is passing on. Each of those takes one "slot", and a node offers at most 12 of
+them. (The `3n` in `ota ls` counts nodes, not slots.)
+
+### How much your node gives back (seeding)
+
+Handing updates to others costs airtime, so it is capped. Your node's **seed mode** decides how generous it
+is; the setting is saved:
+
+```
+ota config seed normal          # default: serve neighbours within a small airtime budget (10% of airtime)
+ota config seed off             # fetch-only: never advertise or serve (e.g. a battery/solar node at the edge)
+ota config seed super           # a dedicated distributor: large budget (50% of airtime), preferred by others
+ota config airtime 25           # set the serve budget yourself, 1-100% of airtime
+ota config airtime auto         # back to the default for the seed mode
+```
+
+The budget is a bucket of airtime that refills over time. When it runs empty the node simply stops answering
+requests for a while (and tells the mesh it is busy), so a node at the heart of the network can't be worn
+down by a firmware roll-out. Downloading nodes ask one holder at a time, prefer super seeders that aren't
+busy, and fall back to any holder if theirs goes quiet.
+
+### Running a super seeder
+
+If you have a **mains-powered node in a well-placed spot** (a hilltop repeater, a roof gateway), you can make
+it the place the rest of the mesh gets its updates from:
+
+1. Switch it on: `ota config seed super`. It starts advertising itself as a super seeder; other nodes'
+   `ota ls` then show a `*` next to updates it offers, and they pick it first as long as it isn't busy.
+2. Make sure it has the update to give. A node always offers its own running firmware, and a finished
+   download is passed on automatically (`ota pull <#> flash`, or `autofetch`). To seed firmware for *other*
+   boards, attach a folder from a computer (see [Relay a folder](#relay-a-folder-of-firmware-from-a-computer)):
+   `motatool serve --dir ./my_firmware/ --serial /dev/ttyACM0` (or `--tcp <ip>:5001` on a WiFi node).
+3. Optionally raise the budget with `ota config airtime <1-100>` if the default 50% is more than you want.
+4. Check it with `ota status` — `serving:super` — and `ota config`.
+
+`ota config seed normal` turns it back into an ordinary node.
+
+---
+
+## Supported devices
+
+OTA is built in by an allowlist, `tools/mota/ota_boards.txt`; nothing is wired per board. Run `ota status`
+on your node — if it answers, your build has OTA.
+
+**ESP32 boards** — every ESP32 variant has OTA, except builds whose flash layout has only one app slot
+(an update could be downloaded but never installed) and the explicitly excluded `Meshimi_repeater_` and
+`Meshimi_companion_radio_ble_` builds. ESP32 nodes can download, serve and install updates.
+
+**nRF52 boards** — enabled per board in the allowlist. Installing on an nRF52 needs the **OTAFIX
+bootloader** (the MeshCore OTA bootloader); a stock bootloader cannot apply an update. `ota status` shows
+`bl:apply` when yours can and `bl:NONE` when it can't.
+
+- Built around the RAK4631 bootloader: `rak4631`, `rak_wismesh_tag`, the GAT562 boards (`gat562_30s_mesh_kit`,
+  `gat562_mesh_evb_pro`, `gat562_mesh_tracker_pro`, `gat562_mesh_watch13`) and `muziworks_r1_neo`.
+- **Relay / seed only for now:** `heltec_t096` — no OTAFIX bootloader build exists for it yet, so it can
+  carry and hand out updates but refuses to install one until a bootloader exists.
+- Enabled, but the allowlist does not record whether a mOTA-capable bootloader exists for them (check `ota
+  status`; without `bl:apply` they are relay / seed only): the T-Echo family (`lilygo_techo`,
+  `lilygo_techo_card`, `lilygo_techo_lite`), `heltec_t114`, the Ikoka boards (`ikoka_handheld_nrf`,
+  `ikoka_nano_nrf`, `ikoka_stick_nrf`), `promicro`, `t1000-e`, the ThinkNode boards (`thinknode_m1`,
+  `thinknode_m3`, `thinknode_m6`), `wio-tracker-l1` (including its e-ink builds), `xiao_nrf52`,
+  `sensecap_solar` and `minewsemi_me25ls01`.
+
+nRF52 nodes can only install a small **delta** built against the firmware they currently run — never a full
+image. RP2040 and STM32 boards have no OTA path yet.
+
+Adding a board is one line in `ota_boards.txt` (nRF52) or nothing (ESP32); see the
+[developer notes](ota_protocol.md#14-build-enablement).
+
 ---
 
 ## Where firmware files come from
@@ -251,11 +358,14 @@ that only contains what changed). You get them by:
 | See my firmware + any download | `ota status` (or just `ota`) |
 | Admin: ids/hashes + serving + policy | `ota stats` (admin-only remotely) |
 | Find updates nearby | `ota ls` |
-| Download update #1 | `ota get 1` |
+| Download update #1 to this node | `ota get 1 flash` |
 | Cancel a download | `ota cancel` |
 | Install a finished download | `ota install` |
 | Turn on auto-download | `ota config autofetch any` |
 | Turn on auto-install (trusted only) | `ota config autoinstall trusted` |
+| Stop giving updates to others / become a super seeder | `ota config seed off` / `ota config seed super` |
+| Limit the airtime spent serving | `ota config airtime <1-100\|auto>` |
+| Password-protect the WiFi console | `ota config consolepw <pw\|none>` (then `login <pw>`) |
 | Trust a signer | `ota key add <hex>` |
 | Relay a folder (gateway) | `ota folder on` + the seeder daemon |
 | List what I'm offering | `ota folder` |

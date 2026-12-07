@@ -72,6 +72,19 @@ bool mota_check_root(const MotaManifest& m) {
   return memcmp(root, m.merkle_root, 4) == 0;
 }
 
+bool mota_check_payload(const MotaManifest& m) {
+  if (!m.leaves || !m.payload || m.block_count == 0) return false;
+  const uint32_t bs = m.block_size();
+  for (uint32_t i = 0; i < m.block_count; i++) {
+    uint32_t off = i * bs;
+    uint32_t blen = (m.payload_size - off < bs) ? (m.payload_size - off) : bs;
+    uint8_t leaf[4];
+    merkle_leaf(leaf, m.payload + off, blen);
+    if (memcmp(leaf, m.leaves + (size_t)i * 4, 4) != 0) return false;
+  }
+  return true;
+}
+
 bool mota_check_image_hash_full(const MotaManifest& m) {
   if (!m.is_full() || !m.payload || !m.image_hash) return false;
   uint8_t h[32];

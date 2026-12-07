@@ -23,10 +23,17 @@ struct R {
   const uint8_t* raw(uint16_t l) { if (n + l > len) { ok = false; return nullptr; } const uint8_t* r = p + n; n += l; return r; }
   uint16_t remaining() const { return len - n; }
 };
+bool has_seeder(const uint8_t* s) { return (s[0] | s[1] | s[2] | s[3]) != 0; }
+// optional trailing seeder(4): absent (older fetchers) = all-zero = "anyone"
+void opt_seeder(R& r, uint8_t out[4]) {
+  memset(out, 0, 4);
+  if (r.remaining() >= 4) memcpy(out, r.raw(4), 4);
+}
 } // namespace
 
 uint16_t encode_adv(uint8_t* buf, uint16_t cap, const AdvMsg& m) {   // tiny per-node beacon
   W w(buf, cap); w.u8(OTA_ADV); w.raw(m.seeder_id, 4); w.u8(m.n_motas); w.raw(m.set_digest, 4);
+  w.u8(m.seed_flags);
   return w.ok ? w.n : 0;
 }
 bool decode_adv(const uint8_t* buf, uint16_t len, AdvMsg& m) {
@@ -34,7 +41,9 @@ bool decode_adv(const uint8_t* buf, uint16_t len, AdvMsg& m) {
   const uint8_t* sid = r.raw(4); if (sid) memcpy(m.seeder_id, sid, 4);
   m.n_motas = r.u8();
   const uint8_t* d = r.raw(4); if (d) memcpy(m.set_digest, d, 4);
-  return r.ok;
+  if (!r.ok) return false;
+  m.seed_flags = r.remaining() ? r.u8() : 0;      // optional (older nodes send a 10-byte beacon)
+  return true;
 }
 
 uint16_t encode_query(uint8_t* buf, uint16_t cap, const QueryMsg& m) {
@@ -89,13 +98,16 @@ bool decode_manifest(const uint8_t* buf, uint16_t len, ManifestMsg& m) {
 
 uint16_t encode_req(uint8_t* buf, uint16_t cap, const ReqMsg& m) {
   W w(buf, cap); w.u8(OTA_REQ); w.raw(m.manifest_id, 4); w.u16(m.block_idx); w.u16(m.want_mask);
+  if (has_seeder(m.seeder)) w.raw(m.seeder, 4);
   return w.ok ? w.n : 0;
 }
 bool decode_req(const uint8_t* buf, uint16_t len, ReqMsg& m) {
   R r(buf, len); if (r.u8() != OTA_REQ) return false;
   const uint8_t* id = r.raw(4); if (id) memcpy(m.manifest_id, id, 4);
   m.block_idx = r.u16(); m.want_mask = r.u16();
-  return r.ok;
+  if (!r.ok) return false;
+  opt_seeder(r, m.seeder);
+  return true;
 }
 
 uint16_t encode_data(uint8_t* buf, uint16_t cap, const DataMsg& m) {
@@ -113,13 +125,16 @@ bool decode_data(const uint8_t* buf, uint16_t len, DataMsg& m) {
 
 uint16_t encode_req_proof(uint8_t* buf, uint16_t cap, const ReqProofMsg& m) {
   W w(buf, cap); w.u8(OTA_REQ_PROOF); w.raw(m.manifest_id, 4); w.u16(m.block_idx);
+  if (has_seeder(m.seeder)) w.raw(m.seeder, 4);
   return w.ok ? w.n : 0;
 }
 bool decode_req_proof(const uint8_t* buf, uint16_t len, ReqProofMsg& m) {
   R r(buf, len); if (r.u8() != OTA_REQ_PROOF) return false;
   const uint8_t* id = r.raw(4); if (id) memcpy(m.manifest_id, id, 4);
   m.block_idx = r.u16();
-  return r.ok;
+  if (!r.ok) return false;
+  opt_seeder(r, m.seeder);
+  return true;
 }
 
 uint16_t encode_proof(uint8_t* buf, uint16_t cap, const ProofMsg& m) {

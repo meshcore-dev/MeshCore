@@ -18,9 +18,16 @@ namespace ota {
 // N images costs one 10-byte beacon, not N adverts.) ----
 struct AdvMsg {
   uint8_t  seeder_id[4];     // advertiser's node id = pubkey[0:4]; the QUERY address + distinct-source id
-  uint8_t  n_motas;          // # of complete, servable mOTAs (saturates at 255)
+  uint8_t  n_motas;          // # of complete, servable mOTAs (saturates at 255) — the node's "slots in use"
   uint8_t  set_digest[4];    // sha2-256:4 over the sorted set of served mids; "did my offering change?"
+  uint8_t  seed_flags = 0;   // OPTIONAL trailing byte (absent on the wire = 0): SEED_CLASS_* | SEED_BUSY
 };
+// seed_flags: how much this node is willing to serve. Fetchers prefer a SUPER seeder (mains-powered / well
+// placed node an operator dedicated to distribution) and avoid one that reports BUSY (serve budget spent).
+static const uint8_t SEED_CLASS_MASK   = 0x03;
+static const uint8_t SEED_CLASS_NORMAL = 0x00;   // default: serves within a small airtime budget
+static const uint8_t SEED_CLASS_SUPER  = 0x01;   // dedicated distributor: large budget, preferred source
+static const uint8_t SEED_BUSY         = 0x04;   // serve budget currently exhausted (try someone else)
 
 // ---- OTA_QUERY: "list what you serve" — addressed to a source by seeder_id, FLOODED so neighbours
 // overhear it (storm suppression). set_digest identifies the offering being asked about (so an overhearer
@@ -64,7 +71,11 @@ struct ManifestMsg {
 // offset k*OTA_FRAG_DATA). A fetcher requests the full mask ((1<<nf)-1) for a fresh block and only the
 // missing bits to recover holes, so a lost fragment costs one fragment to re-send — not the whole block
 // (saves airtime and avoids the re-REQ colliding with a multi-fragment burst on half-duplex radios).
-struct ReqMsg { uint8_t manifest_id[4]; uint16_t block_idx; uint16_t want_mask; };
+// OPTIONAL trailing seeder(4): the holder this request is meant for. Every packet is a flood, so without
+// it EVERY holder in range answers (duplicate DATA bursts). An addressed REQ is answered only by that
+// node; absent / all-zero = "anyone who has it" (the fallback when the preferred seeder stays silent).
+struct ReqMsg { uint8_t manifest_id[4]; uint16_t block_idx; uint16_t want_mask;
+                uint8_t seeder[4] = {0,0,0,0}; };
 
 // ---- OTA_DATA: one self-describing fragment of a block's data (proof is fetched separately) ----
 // body: manifest_id(4) block_idx(2) frag_off(2) data[]
@@ -93,7 +104,8 @@ struct LeavesMsg {
 };
 
 // ---- OTA_REQ_PROOF: request the merkle proof for one (reassembled) block (direct) ----
-struct ReqProofMsg { uint8_t manifest_id[4]; uint16_t block_idx; };
+// (same optional trailing seeder(4) as OTA_REQ)
+struct ReqProofMsg { uint8_t manifest_id[4]; uint16_t block_idx; uint8_t seeder[4] = {0,0,0,0}; };
 
 // ---- OTA_PROOF: the merkle proof (ordered sibling digests) for one block (direct) ----
 struct ProofMsg { uint8_t manifest_id[4]; uint16_t block_idx; uint8_t n_proof; const uint8_t* proof; };

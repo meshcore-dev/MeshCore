@@ -57,6 +57,12 @@ bool mota_parse_manifest(const uint8_t* mf, uint32_t len, MotaManifest& out);
 // Recompute the merkle root from the manifest's leaves[] and compare to the merkle_root field.
 bool mota_check_root(const MotaManifest& m);
 
+// Re-hash every payload block and compare it to its leaf. mota_check_root() only proves the leaves[] array
+// is self-consistent with merkle_root; this proves the payload BYTES in the container still match those
+// leaves (catches a torn flash page, a failed write, or blocks lost across a power cut after their leaf
+// was persisted). Needs a fully parsed container (leaves + payload pointers set).
+bool mota_check_payload(const MotaManifest& m);
+
 // For FULL images only: check sha2-256:32(payload) == image_hash.
 bool mota_check_image_hash_full(const MotaManifest& m);
 

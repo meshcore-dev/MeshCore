@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "OtaStore.h"
+#include "SeederLink.h"
 
 // An OtaStore that captures an in-transit `.mota` onto a HOST folder over the mota-seeder link (the WRITE
 // half of MotaSeederProto: OP_STAT/BEGIN/WRITE/SREAD/FIN). This is the destination for `ota pull <#> folder`:
@@ -22,7 +23,7 @@ namespace ota {
 
 class FolderMotaStore : public OtaStore {
 public:
-  explicit FolderMotaStore(Stream& io, uint32_t timeout_ms = 3000) : _io(io), _to(timeout_ms) {}
+  explicit FolderMotaStore(SeederLink& link) : _link(link) {}
 
   // The container being pulled — set from the chosen `ota pull` mid before begin()/reopen().
   void set_mid(const uint8_t mid[4]) { memcpy(_mid, mid, 4); }
@@ -41,14 +42,11 @@ public:
   bool plan_layout(bool, uint32_t, uint32_t, uint32_t) override { return true; }
 
 private:
-  // One request/response transaction over the seeder link (mirrors SerialMotaSource). `arglen` is uint16 so
-  // OP_WRITE can carry its data inline. Returns true iff a well-formed OK response for `op` arrived in time.
-  bool txn(uint8_t op, const uint8_t* args, uint16_t arglen, uint8_t* payload, uint16_t payload_len) const;
-  bool readByteT(uint8_t& b) const;
-  bool readExact(uint8_t* b, uint16_t n) const;
+  bool txn(uint8_t op, const uint8_t* args, uint16_t arglen, uint8_t* payload, uint16_t payload_len) const {
+    return _link.txn(op, args, arglen, payload, payload_len);
+  }
 
-  Stream&  _io;
-  uint32_t _to;
+  SeederLink& _link;
   uint8_t  _mid[4] = {0, 0, 0, 0};
   uint32_t _total = 0;
 };

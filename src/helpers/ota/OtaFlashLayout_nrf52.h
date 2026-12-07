@@ -9,11 +9,23 @@
 // in place. These must match the bootloader and the running SoftDevice's app base.
 
 #include <stdint.h>
+#if defined(NRF52_PLATFORM)
+  #include "nrf_sdm.h"   // SD_FLASH_SIZE of the SoftDevice this build links against (S140 v6: 0x25000, v7: 0x26000)
+#endif
 
 namespace mesh {
 namespace ota {
 
-static const uint32_t MOTA_NRF52_APP_BASE   = 0x00026000u;  // S140 end (== CODE_REGION_1_START)
+// The app starts right after MBR (one 4 KB page) + SoftDevice. That differs per SoftDevice: S140 v6.x ends
+// at 0x26000, S140 v7.x at 0x27000 (boards/nrf52840_s140_v6.ld vs _v7.ld). Derive it from the SoftDevice
+// headers the build actually uses, so EndF self-identification and the staging bounds are right on both.
+// (The bootloader uses its own runtime DFU_BANK_0_REGION_START, which is the same address.) The native
+// host has no SoftDevice headers and uses the v6 value for the layout unit tests.
+#if defined(NRF52_PLATFORM) && defined(SD_FLASH_SIZE)
+static const uint32_t MOTA_NRF52_APP_BASE   = 0x00001000u + (uint32_t)(SD_FLASH_SIZE);
+#else
+static const uint32_t MOTA_NRF52_APP_BASE   = 0x00026000u;  // S140 v6 end (== CODE_REGION_1_START)
+#endif
 // Staging ceiling: the lowest filesystem region above the app. RAK4631 companion builds use the
 // extrafs ldscript with ExtraFS at 0xD4000..0xED000 (and InternalFS at 0xED000), while the repeater
 // uses the default ldscript (InternalFS at 0xED000, 0xD4000..0xED000 free). 0xD4000 is the safe
@@ -38,6 +50,8 @@ static const uint32_t MOTA_NRF52_BL_END   = 0x000FE000u;
 // Compile-time layout-ordering invariants. If a constant above is edited inconsistently these fail the
 // BUILD rather than silently letting a stage/apply corrupt the filesystem (user prefs) or the app.
 static_assert((MOTA_NRF52_APP_BASE % MOTA_NRF52_FLASH_PAGE) == 0, "APP_BASE must be page-aligned");
+static_assert(MOTA_NRF52_APP_BASE == 0x26000u || MOTA_NRF52_APP_BASE == 0x27000u,
+              "unexpected SoftDevice size: check the app base against the board's linker script");
 static_assert((MOTA_NRF52_FS_START % MOTA_NRF52_FLASH_PAGE) == 0, "FS_START must be page-aligned");
 static_assert(MOTA_NRF52_APP_BASE < MOTA_NRF52_FS_START,  "app must precede the staging ceiling");
 static_assert(MOTA_NRF52_FS_START < MOTA_NRF52_BL_START,  "staging (+FS) must end below the bootloader");
@@ -61,6 +75,15 @@ inline bool mota_nrf52_stage_plan(uint32_t total_size, uint32_t app_end, uint32_
   if (start < app_end) return false;                            // would overlap the running image
   out_start = start;
   return true;
+}
+
+// The bootloader decodes an in-place delta over the workspace [APP_BASE, staged container start): detools
+// touches memory up to the patch's --inplace-memory size, and the decode is destructive from its first
+// erase. So a container staged BELOW APP_BASE + INPLACE_MEMORY would make the bootloader bail part-way
+// through, with the app already half rewritten. The app must refuse to approve such a container.
+inline bool mota_nrf52_inplace_fits(uint32_t staged_start, uint32_t image_size) {
+  return staged_start >= MOTA_NRF52_APP_BASE + MOTA_NRF52_INPLACE_MEMORY &&
+         image_size <= MOTA_NRF52_INPLACE_MEMORY;
 }
 
 } // namespace ota

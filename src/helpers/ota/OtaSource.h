@@ -46,9 +46,23 @@ public:
   // Cheap metadata + region offsets for mota `idx`. False if idx is out of range or unparsable.
   virtual bool    describe(uint8_t idx, MotaDesc& out) = 0;
   // Random-access read of `len` bytes at absolute offset `off` of mota `idx` into `buf`. Returns true iff
-  // exactly `len` bytes were produced. May block on the transport (serial round-trip); OTA is lowest
-  // priority so latency here is acceptable.
+  // exactly `len` bytes were produced. May block on the transport, so the engine only uses it for the
+  // small, rare catalog reads (manifest + leaves) — see the non-blocking read below for payload blocks.
   virtual bool    read(uint8_t idx, uint32_t off, uint8_t* buf, uint32_t len) = 0;
+
+  // OPTIONAL non-blocking read, for a source whose transport takes real time (a serial / TCP round trip).
+  // If read_async() is true the engine serves payload blocks with read_start() + read_poll() from its
+  // service loop instead of calling read() inline, so a slow host never stalls packet handling.
+  //   read_start : begin reading `len` bytes at `off` of mota `idx` into `buf` (kept valid by the caller
+  //                until read_poll() stops returning 0). False if it cannot start now (busy / link down).
+  //   read_poll  : 0 = pending, 1 = `buf` is filled, -1 = failed.
+  //   read_abort : drop a read in flight.
+  virtual bool    read_async() const { return false; }
+  virtual bool    read_start(uint8_t idx, uint32_t off, uint8_t* buf, uint32_t len) {
+    (void)idx; (void)off; (void)buf; (void)len; return false;
+  }
+  virtual int     read_poll() { return -1; }
+  virtual void    read_abort() {}
 };
 
 } // namespace ota

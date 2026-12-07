@@ -32,7 +32,8 @@
 // COMPLETE container must persist so the bootloader can apply it after reboot. A flash page-erase halts
 // the CPU (~85 ms) and starves the LoRa RX, so the store COALESCES writes to the 4 KB page (the erase
 // unit) and commits each page once, off the per-packet path (see OtaManager.h) — RAM stays O(one page).
-// (v1 has no mid-transfer resume; an interrupted fetch simply restarts.) ESP32/native use the RAM store.
+// ESP32 stages in the inactive A/B slot (OtaStoreFlashEsp32). Both persist progress so a fetch resumes
+// after a reboot. A build without OTA_FLASH_STORE falls back to a RAM store (transfer only, no apply).
 
 namespace mesh {
 namespace ota {
@@ -68,12 +69,17 @@ struct OtaContext {
   uint8_t  serve_self_manifest[MOTA_MFL];   // fixed-layout full+unsigned manifest-minus-leaves (197 B)
   ApplyState apply_st;           // pending apply (P6)
 
-  // OTA policy (persisted via NodePrefs; autofetch lives in the manager). Conservative defaults: a fresh
+  // OTA policy (persisted in the OTA module's own config file, see OtaConfig.h; autofetch lives in the manager). Conservative defaults: a fresh
   // node discovers + announces but never fetches/installs without operator intent.
   static const uint8_t AUTOINSTALL_OFF = 0, AUTOINSTALL_TRUSTED = 1;
   uint8_t  autoinstall = AUTOINSTALL_OFF;   // 1 = auto-apply a COMPLETE fetch IF signed + allowlisted
-  bool     config_dirty = false;            // CLI set a policy/key -> CommonCLI persists + clears
-  char     hw_id[33] = {0};                 // this device's hardware tag (from board.getOtaHwId(), set in begin)
+  bool     config_loaded = false;           // a saved OTA config file was read at boot
+  bool     config_dirty = false;            // CLI set a policy/key -> the mesh glue persists + clears
+  char     hw_id[33] = {0};                 // this device's hardware tag (EndF identity, else MOTA_HW_ID)
+  uint32_t fw_version = 0;                  // running firmware version (EndF), 0 = unknown
+  // Optional password for the WiFi OTA console (port 5002). Empty (default) = open console, as designed
+  // for bench use on a trusted LAN; set one (`ota config consolepw`) to require `login <pw>` first.
+  char     console_pw[17] = {0};
 
   // ---- Pull destinations (`ota pull <#> <dest>`): where a fetched .mota is staged. `flash` (fetch_store,
   //      always present) or `folder` — an external host folder over the seeder link, registered by the app
@@ -88,45 +94,57 @@ struct OtaContext {
   }
   void clear_folder_dest() { folder_dest = nullptr; folder_dest_info[0] = 0; }
 
-  // True if the staged .mota's hw_id is compatible with this device: equal tags, or either side empty
-  // ("unknown" -> can't enforce -> permissive). Brick-safety gate for apply (esp. manual cross-target).
-  bool hwMatches(const uint8_t* mhw /*32B, may be null*/) const {
-    if (!hw_id[0] || !mhw) return true;
-    bool declared = false; for (int i = 0; i < 32; i++) if (mhw[i]) { declared = true; break; }
-    if (!declared) return true;
+  // Hardware-compatibility gate (brick safety): is a .mota built for hardware tag `mhw` (32 B NUL-padded,
+  // signed in the manifest) bootable here? Equal tags = yes. If either side has no tag the question can't
+  // be answered: `allow_undeclared` says what to do then — an operator's explicit install may proceed
+  // (they vouch for it), anything automatic may not.
+  bool hwMatches(const uint8_t* mhw, bool allow_undeclared) const {
+    bool declared = false;
+    if (mhw) for (int i = 0; i < 32; i++) if (mhw[i]) { declared = true; break; }
+    if (!hw_id[0] || !declared) return allow_undeclared;
     return strncmp((const char*)mhw, hw_id, 32) == 0;
   }
 
-  // Apply the COMPLETE fetched .mota (platform dispatch) and arm the slot; sets apply_pending on success
-  // so the deferred-reboot path (mesh loop) takes over. Caller ensures the fetch is COMPLETE. Shared by
-  // manual `ota applydelta` and the auto-install path.
-  bool apply_fetched(char* msg) {
-    // hardware-compatibility gate (brick-safety) — refuse a .mota whose hw_id is for different hardware,
-    // independent of signature; covers a manual cross-target `ota dev want` onto an incompatible board.
-    {
-      uint8_t hdr[8], mb[256];
-      uint32_t total = fetch_store.staged_size();
-      if (total >= 13 && fetch_store.read(0, hdr, 8) && memcmp(hdr, MOTA_MAGIC, 4) == 0) {
-        uint32_t mr = total - 8; if (mr > sizeof(mb)) mr = sizeof(mb);
-        MotaManifest mm;
-        if (fetch_store.read(8, mb, mr) && mota_parse_manifest(mb, mr, mm) && !hwMatches(mm.hw_id)) {
-          char want[33] = {0}; memcpy(want, mm.hw_id, 32);
-          snprintf(msg, 96, "refused: .mota hw_id '%.32s' != this device '%s' (incompatible hardware)", want, hw_id);
-          return false;
-        }
-      }
+  // Install bookkeeping (persisted) so a failed install is never retried automatically. Before rebooting
+  // into an update we record its id and the firmware we are leaving (`pending_*`). If a later boot is
+  // still that old firmware, the install did not take — the ESP32 bootloader rolled it back, or the nRF52
+  // bootloader refused/failed it — and the update's id goes to `blocked_mid`: auto-fetch and auto-install
+  // skip it from then on (an operator can still install it by hand). Cleared once the new image is confirmed.
+  bool     pending_install = false;
+  uint8_t  pending_mid[4] = {0};
+  uint8_t  pending_from[8] = {0};
+  bool     blocked = false;
+  uint8_t  blocked_mid[4] = {0};
+  bool isBlocked(const uint8_t* mid) const { return blocked && memcmp(mid, blocked_mid, 4) == 0; }
+  // Call once at boot, after the config is loaded: settle a pending install (see above).
+  void settleInstall() {
+    if (!pending_install) return;
+    SelfFwInfo fi;
+    if (ota_self_firmware(fi) && fi.valid && memcmp(fi.body_hash, pending_from, 8) == 0) {
+      memcpy(blocked_mid, pending_mid, 4); blocked = true;      // same firmware as before: it failed
+      pending_install = false; config_dirty = true;
     }
-    bool ok;
-#if defined(NRF52_PLATFORM)
-    ok = ota_apply_mota_nrf52(fetch_store.data(), fetch_store.staged_size(), allow, apply_st, msg);
-#elif defined(ESP32_PLATFORM) && defined(OTA_FLASH_STORE)
-    ok = ota_apply_detools_mota(fetch_store, allow, apply_st, msg);
-#else
-    ok = ota_apply_detools_mota(fetch_store.data(), fetch_store.staged_size(), allow, apply_st, msg);
-#endif
-    if (ok) apply_pending = true;
-    return ok;
+    // else: we are running the new image; confirmInstall() clears the record once it has proven itself
   }
+  void confirmInstall() {
+    ota_confirm_running_image();
+    if (pending_install) { pending_install = false; config_dirty = true; }
+  }
+
+  // Why the last fetch/apply was refused by policy (static string; shown by `ota status`). nullptr = n/a.
+  const char* refusal = nullptr;
+
+  // OtaManager policy hook (set in begin): everything that must hold for a manifest before its container
+  // is staged in OUR flash — valid signature (and a trusted signer where policy demands), compatible
+  // hardware, a delta built against the running image. A capture to a host folder only needs a sane
+  // signature (the .mota may be for any device). Defined in OtaContext.cpp.
+  static bool manifestCheck(void* ctx, const MotaManifest& m, bool manual);
+
+  // Apply the COMPLETE fetched .mota (platform dispatch) and arm it; on success sets apply_pending so the
+  // mesh loop reboots once the reply has gone out. `automatic` = the auto-install path (no operator in the
+  // loop): additionally requires a signed+trusted image, declared-and-matching hardware, our own target
+  // and a newer version. `msg` receives the outcome (at most `cap` bytes).
+  bool apply_fetched(char* msg, size_t cap, bool automatic = false);
 
   // Deferred apply-reboot: a verified `ota applydelta` approves the update but does NOT reboot inline,
   // so the CLI can first deliver the "verified; applying" reply (over LoRa it's the only way the
@@ -157,7 +175,9 @@ struct OtaContext {
   // then advertises + relays them alongside its own fw). Only built when OTA_FOLDER_SERIAL is configured.
 #if defined(OTA_FOLDER_SERIAL)
   bool attach_folder(char* msg, size_t cap) {
-    static SerialMotaSource src(OTA_FOLDER_SERIAL_STREAM, 600);
+    static SeederLink link(OTA_FOLDER_SERIAL_STREAM, 600);
+    static SerialMotaSource src(link);
+    link.reset();
 #ifdef OTA_FOLDER_SERIAL_BEGIN
     OTA_FOLDER_SERIAL_STREAM.begin(OTA_FOLDER_SERIAL_BAUD);     // dedicated UART; console is already up
 #endif
@@ -180,14 +200,17 @@ struct OtaContext {
 
   void begin(uint32_t target_id, OtaSend send, void* ctx, const char* hw = nullptr) {
     // Prefer the firmware's SELF-DESCRIBING EndF identity (docs §2) over the build-flag values the caller
-    // passed — it's correct on any build (build.sh injection, bare IDE build, ...), so `ota ls`/`status`
+    // passed — it's correct on any build (command line, IDE, CI), so `ota ls`/`status`
     // and fetch-routing show the right hardware/role instead of 0 / "".
     SelfFwInfo _fi;
     if (ota_self_firmware(_fi) && _fi.valid) {
       if (_fi.target_id) target_id = _fi.target_id;
       if (_fi.hw_id[0]) hw = _fi.hw_id;
+      fw_version = _fi.fw_version;
     }
     manager.begin(target_id, send, ctx);
+    manager.set_fw_version(fw_version);
+    manager.set_manifest_check(manifestCheck, this);
     if (hw) { strncpy(hw_id, hw, sizeof(hw_id) - 1); hw_id[sizeof(hw_id) - 1] = 0; }
     // a node only fetches firmware it can apply: ESP32 A/B -> sequential, nRF52 single-slot -> in-place
 #if defined(NRF52_PLATFORM)

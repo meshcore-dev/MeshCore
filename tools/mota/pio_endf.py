@@ -2,14 +2,10 @@
 PlatformIO post-build extra-script: append the MeshCore ``EndF`` trailer to the
 firmware image so a running node can self-locate its size/identity (docs/ota_protocol.md §2).
 
-Wire it (ONLY for OTA-enabled builds) from a variant/env, e.g.:
-
-    extra_scripts =
-      ${nrf52_base.extra_scripts}
-      post:tools/mota/pio_endf.py
-
-and define ``-D ENABLE_OTA=1``. With ENABLE_OTA unset this script is a no-op, so it is safe to
-leave wired everywhere.
+Wired once per platform base (esp32_base / nrf52_base) in the root platformio.ini, next to the
+`pre:tools/mota/pio_ota.py` script that decides (tools/mota/ota_boards.txt) which envs get OTA and injects
+``-D ENABLE_OTA=1`` / MOTA_HW_ID / MOTA_TARGET_ID. By the time this post script runs, those flags have been
+parsed into CPPDEFINES. With ENABLE_OTA unset (env not enabled) this script is a silent no-op.
 
 The byte logic is the same `motalib.ensure_endf` exercised by `endf.py` and the unit tests.
 
@@ -154,5 +150,3 @@ if _ota_enabled():
         env.AddPostAction("$BUILD_DIR/${PROGNAME}.hex", _append_endf_hex)  # noqa: F821
     else:
         env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", _append_endf)      # noqa: F821
-else:
-    print("EndF: ENABLE_OTA not defined; skipping trailer injection")

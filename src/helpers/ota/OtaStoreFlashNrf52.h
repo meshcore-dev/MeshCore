@@ -38,6 +38,7 @@ class OtaStoreFlashNrf52 : public OtaStore {
   uint32_t _write_start = 0;        // flash address of container offset 0 (page-aligned)
   uint32_t _total = 0;              // staged container size (0 = none)
   bool     _flushed = false;        // finalize() committed everything to flash
+  bool     _io_err = false;         // a flash write was refused/failed since begin()/reopen()
 
   uint8_t  _meta_page[PG];          // pinned flash page 0 (header + manifest + leaves + 1st payload)
   uint8_t  _pay_page[PG];           // sliding buffer for one payload page (index _pay_idx)
@@ -59,7 +60,11 @@ public:
   bool read(uint32_t offset, uint8_t* buf, uint32_t len) const override;
   uint32_t capacity() const override { return MOTA_NRF52_FS_START - MOTA_NRF52_APP_BASE; }
   uint32_t staged_size() const override { return _total; }
-  void clear() override { _total = 0; _pay_idx = 0; _flushed = false; }
+  void clear() override { _total = 0; _pay_idx = 0; _flushed = false; _io_err = false; }
+  bool ok() const override { return !_io_err; }
+  // Refuse, before any block is fetched, a container that could be staged but never applied: it must leave
+  // the bootloader its whole in-place workspace below it (see mota_nrf52_inplace_fits).
+  bool plan_layout(bool is_full, uint32_t image_size, uint32_t payload_off, uint32_t payload_size) override;
   bool set_meta_size(uint32_t meta_bytes) override { return meta_bytes <= PG; }  // leaves must fit page 0
   void finalize() override;
   void checkpoint() override;   // persist page 0 (leaves) + the open payload page so a reboot can resume

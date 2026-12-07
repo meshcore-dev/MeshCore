@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "OtaFormat.h"   // MOTA_MAGIC (resume: detect a persisted partial container)
+#include "MotaContainer.h"   // mota_parse_manifest (mota_read_staged_manifest below)
 
 // Staging backend for an in-transit `.mota` (docs/ota_protocol.md §7). Blocks may arrive out of order
 // and progress must survive reboots, so the store is random-access. The transfer/verify logic is
@@ -35,6 +36,11 @@ public:
   // reaches COMPLETE (radio idle), so a flash store does its page writes off the RX critical path.
   // After this returns, a flash store's data() view is coherent. No-op for purely in-RAM stores.
   virtual void finalize() {}
+
+  // Optional: false once a persistent write has failed (a flash driver error, or a write refused by the
+  // store's own bounds). The manager checks it after finalize() so a transfer whose bytes did not reach
+  // the backing store ends FAILED instead of COMPLETE.
+  virtual bool ok() const { return true; }
 
   // Optional: persist in-progress state (the metadata/leaf-progress page + any open payload buffer) so a
   // reboot mid-transfer can resume. Called by OtaManager every OTA_CHECKPOINT_BLOCKS committed blocks.
@@ -98,6 +104,17 @@ public:
   }
   const uint8_t* data() const { return _buf; }   // contiguous view (RAM store only)
 };
+
+// Read + parse the manifest of the container staged in `s` (the fixed MOTA_MFL bytes after the 8-byte
+// header) and check the container geometry against the staged size. `mf` backs the parsed pointers.
+// The one place that knows how to get a manifest out of a store (resume, re-seed, apply, hw gate).
+inline bool mota_read_staged_manifest(const OtaStore& s, uint8_t mf[MOTA_MFL], MotaManifest& m) {
+  uint8_t hdr[8];
+  uint32_t total = s.staged_size();
+  if (total < 8 + MOTA_MFL + 5 || !s.read(0, hdr, 8) || memcmp(hdr, MOTA_MAGIC, 4) != 0) return false;
+  if (!s.read(8, mf, MOTA_MFL) || !mota_parse_manifest(mf, MOTA_MFL, m)) return false;
+  return (uint64_t)8 + MOTA_MFL + (uint64_t)m.block_count * 4 + m.payload_size + 5 == total;
+}
 
 } // namespace ota
 } // namespace mesh

@@ -83,3 +83,14 @@ TEST(OtaFlashPlan, LeavesOutputUntouchedOnReject) {
   EXPECT_FALSE(mota_nrf52_stage_plan(CAP + 1, MOTA_NRF52_APP_BASE, start));
   EXPECT_EQ(start, 0x1234ABCDu);
 }
+
+// An in-place delta is decoded by the bootloader over [APP_BASE, staged container). A container staged
+// inside that workspace would be overwritten mid-decode (after the app is already half rewritten), so the
+// app must refuse to fetch/approve it.
+TEST(OtaFlashPlan, InPlaceWorkspaceMustStayBelowTheContainer) {
+  const uint32_t ws_end = MOTA_NRF52_APP_BASE + MOTA_NRF52_INPLACE_MEMORY;
+  EXPECT_TRUE(mota_nrf52_inplace_fits(ws_end, 500u * 1024u));
+  EXPECT_TRUE(mota_nrf52_inplace_fits(MOTA_NRF52_FS_START - MOTA_NRF52_FLASH_PAGE, MOTA_NRF52_INPLACE_MEMORY));
+  EXPECT_FALSE(mota_nrf52_inplace_fits(ws_end - MOTA_NRF52_FLASH_PAGE, 500u * 1024u));   // container inside the workspace
+  EXPECT_FALSE(mota_nrf52_inplace_fits(ws_end, MOTA_NRF52_INPLACE_MEMORY + 1));          // image larger than the workspace
+}

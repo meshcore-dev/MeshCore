@@ -33,8 +33,10 @@ Usage on device
 ---------------
 src/helpers/ota/OtaApply.cpp wraps detools_apply_patch_callbacks():
   from_read/from_seek -> running OTA slot (the delta base, via esp_partition_read)
-  patch_read          -> the .mota payload held in RAM (fetched over LoRa)
-  to_write            -> inactive OTA slot (via esp_ota_write) + running SHA-256
+  patch_read          -> the .mota payload staged at the bottom of the inactive OTA slot
+                         (OtaStoreFlashEsp32; fetched over LoRa, read back from flash)
+  to_write            -> inactive OTA slot from offset 0 (via esp_ota_write, bounded to
+                         the manifest image_size) + running SHA-256
 The decoded image is verified against the signed manifest image_hash before the
 slot is armed as boot partition.
 

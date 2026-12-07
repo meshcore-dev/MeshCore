@@ -36,6 +36,7 @@ bool OtaStoreFlashEsp32::layout() {
     _meta_part  = bottom;
     _pay_log0   = _meta_bytes; _pay_part0 = 0;
     _write_start = 0;
+    if (_pay_size != _image_size) return false;        // a FULL payload IS the image: sizes must agree
     if (_image_size > bottom) return false;            // image would overrun the bottom meta region
   } else {
     // whole container staged bottom-aligned; the decoded image fills the slot from offset 0.

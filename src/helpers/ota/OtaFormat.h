@@ -71,7 +71,7 @@ static const uint8_t  APPROVAL_NOT[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
 static const uint8_t  APPROVAL_YES[4] = { 'A', 'P', 'R', 'V' };   // 41 50 52 56
 
 // ---- LoRa protocol --------------------------------------------------------
-// The packet payload type is PAYLOAD_TYPE_OTA (0x0C), defined in src/Packet.h for the core dispatch.
+// The packet payload type is PAYLOAD_TYPE_OTA (0x0C), defined (overridably) in OtaMeshHooks.inc.
 
 enum OtaMsgType : uint8_t {
   OTA_ADV          = 0x01,
@@ -88,7 +88,6 @@ enum OtaMsgType : uint8_t {
 };
 
 static const uint16_t OTA_DEFAULT_BLOCK_SIZE = 1024;
-static const uint8_t  OTA_DEFAULT_HOP_LIMIT  = 3;
 
 } // namespace ota
 } // namespace mesh

@@ -96,6 +96,7 @@ static bool is_cmd(const char* a, const char* names, const char** rest) {
 static bool handle_dev(const char* d, char* reply, OtaContext& c);
 
 bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board) {
+  if (strncmp(command, "ota", 3) != 0) return false;
   const char* a = command + 3;
   if (*a != 0 && *a != ' ') return false;
   while (*a == ' ') a++;
@@ -111,7 +112,7 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
   if (is_cmd(a, "help|?|h", &rest)) {
     snprintf(reply, 160,
       "OTA: status | stats=admin ids/hashes | ls=find updates | get <#>=download | install | cancel | "
-      "announce | self | folder | config | key. Try `ota ls`.");
+      "announce | self | folder | config (autofetch autoinstall seed airtime hops ...) | key. Try `ota ls`.");
 
   // ---- inventory dashboard: running fw (self), the one fetch session, serving state ----
   } else if (*a == 0 || is_cmd(a, "status|st", &rest)) {
@@ -126,13 +127,18 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       unsigned have = (unsigned)c.manager.blocksHave(), tot = (unsigned)c.manager.blocksTotal();
       unsigned pct = tot ? (unsigned)((uint64_t)have * 100 / tot) : 0;
       unsigned age = c.session_started_ms ? (unsigned)((millis() - c.session_started_ms) / 1000) : 0;
-      snprintf(dl, sizeof dl, "download: %s %u/%u (%u%%) id=%s %us", state_word(fs), have, tot, pct, midhx, age);
+      if (fs == OtaManager::FAILED && c.refusal)
+        snprintf(dl, sizeof dl, "download: refused (%s) id=%s", c.refusal, midhx);
+      else
+        snprintf(dl, sizeof dl, "download: %s %u/%u (%u%%) id=%s %us", state_word(fs), have, tot, pct, midhx, age);
     }
     const char* hw = (c.hw_id[0]) ? c.hw_id : "?";
     const char* tenv = ota_target_env_name(c.manager.target());   // env name, or "?" if not in the table
     int n = snprintf(reply, 160, "OTA | this fw %s (%uK) hw=%s | %s | serving:%s (%u) | keys:%u | target:%08X (%s)",
              selfhx, (unsigned)((s ? fi.image_len : 0) / 1024), hw, dl,
-             c.serving ? "on" : "off", (unsigned)c.manager.servedCount(),
+             c.manager.seed_mode() == OtaManager::SEED_OFF ? "off" : !c.serving ? "idle"
+               : c.manager.serveBusy() ? "busy" : c.manager.seed_mode() == OtaManager::SEED_SUPER ? "super" : "on",
+             (unsigned)c.manager.servedCount(),
              (unsigned)c.allow.count(), (unsigned)c.manager.target(), tenv ? tenv : "?");
 #if defined(NRF52_PLATFORM)
     // nRF52 applies via the bootloader — show (cached) whether it can, so `ota get`/`install` won't surprise.
@@ -213,8 +219,9 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       else if (env)                   fit = env;
       else if (h->target_id == 0)     fit = "?";
       else { snprintf(hwbuf, sizeof hwbuf, "hw %08X", (unsigned)h->target_id); fit = hwbuf; }
-      n += snprintf(reply + n, CAP - n, "\n %d) %s %s [%s] %un %us%s", shown + 1, ver,
-                    codec_kind(h->codec), fit, (unsigned)h->n_seeders, (unsigned)age, tag);
+      // "3n" = three nodes offer it; "3n*" = at least one of them is a super seeder
+      n += snprintf(reply + n, CAP - n, "\n %d) %s %s [%s] %un%s %us%s", shown + 1, ver,
+                    codec_kind(h->codec), fit, (unsigned)h->n_seeders, h->has_super ? "*" : "", (unsigned)age, tag);
       shown++;
     }
     if (more && n < CAP) snprintf(reply + n, CAP - n, "\n +%d more", more);
@@ -265,6 +272,7 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       if (!c.folder_dest) { strcpy(reply, "ERR no folder connected (run motatool serve --tcp/--serial)"); return true; }
       c.folder_dest->set_mid(selmid); store = c.folder_dest; dname = validate ? "folder+validate" : "folder";
     } else { strcpy(reply, "ERR destination must be `flash` or `folder`"); return true; }
+    c.refusal = nullptr;
     c.manager.reset_session();
     c.manager.set_fetch_store(store);                        // stage this pull to the chosen destination
     c.manager.pull(selmid, seltgt, validate);                // sets want + begins the manifest fetch now
@@ -273,7 +281,9 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
 
   // ---- discard the current session (e.g. a stalled old fetch) to free the slot ----
   } else if (is_cmd(a, "drop|cancel|stop", &rest)) {
+    if (c.apply_pending) { strcpy(reply, "ERR busy applying"); return true; }
     OtaManager::FetchState fs = c.manager.fetchState();
+    c.refusal = nullptr;
     char midhx[9]; strcpy(midhx, "-");
     if (fs != OtaManager::IDLE) mesh::Utils::toHex(midhx, c.manager.fetchManifestId(), 4);
     c.manager.reset_session(); c.manager.want(0); c.manager.want_mid(nullptr);
@@ -306,7 +316,8 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
     // yes" round-trip — unreliable over LoRa): refuse unless the fetch is COMPLETE, then the apply path
     // validates in order (payload hash -> built-for-this-firmware -> signature/trust) and returns the
     // FIRST failing gate, so the operator knows exactly why it refused; it proceeds only if all pass.
-    if (c.manager.fetchState() != OtaManager::COMPLETE || c.fetch_store.staged_size() == 0) {
+    if (c.apply_pending) { strcpy(reply, "OK already applying — rebooting shortly"); return true; }
+    if (c.manager.fetchState() != OtaManager::COMPLETE) {
       sprintf(reply, "ERR no complete update fetched (fetch=%c %u/%u)",
               fstate_char(c.manager.fetchState()), (unsigned)c.manager.blocksHave(),
               (unsigned)c.manager.blocksTotal());
@@ -314,9 +325,9 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
     }
     // On success the slot is armed but NOT yet rebooted — defer so this reply reaches the operator first;
     // the mesh loop reboots once it has been transmitted (same path used by auto-install).
-    char m2[100];
-    bool ok = c.apply_fetched(m2);
-    sprintf(reply, "%s | %s", ok ? "OK" : "ERR", m2);
+    char m2[150];
+    bool ok = c.apply_fetched(m2, sizeof(m2));
+    snprintf(reply, 160, "%s | %s", ok ? "OK" : "ERR", m2);
 
   // ---- external folder relay: advertise + serve `.mota` from a host daemon over the seeder UART, so the
   //      node hosts MANY images (any architecture) it doesn't hold in flash. Trustless (fetchers verify). --
@@ -344,7 +355,7 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       }
     }
 
-  // ---- policy config (persisted via NodePrefs). conservative defaults: autofetch/autoinstall off ----
+  // ---- policy config (persisted in the OTA config file). conservative defaults: autofetch/autoinstall off ----
   } else if (is_cmd(a, "config|cfg|set", &rest)) {
     const char* p = rest;
     if (strncmp(p, "autofetch ", 10) == 0) {
@@ -375,13 +386,44 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       if (h < 0 || h > 8) { strcpy(reply, "ERR usage: ota config hops <0..8>  (hops; 0 = direct only)"); return true; }
       c.manager.set_max_hops((uint8_t)h); c.config_dirty = true;
       sprintf(reply, "OK OTA reach = %ld hop%s (saved)%s", h, h == 1 ? "" : "s", h == 0 ? " — direct only" : "");
+    } else if (strncmp(p, "seed ", 5) == 0) {           // how much this node gives back
+      const char* v = p + 5;
+      uint8_t m = strncmp(v, "super", 5) == 0  ? OtaManager::SEED_SUPER
+                : strncmp(v, "normal", 6) == 0 ? OtaManager::SEED_NORMAL
+                : strncmp(v, "on", 2) == 0     ? OtaManager::SEED_NORMAL
+                : strncmp(v, "off", 3) == 0    ? OtaManager::SEED_OFF : 0xFF;
+      if (m == 0xFF) { strcpy(reply, "ERR usage: ota config seed <off|normal|super>"); return true; }
+      c.manager.set_seed_mode(m); c.config_dirty = true;
+      if (m != OtaManager::SEED_OFF) c.manager.announce();   // tell the mesh about the new role now
+      snprintf(reply, 160, "OK seed=%s, serve budget %u%% airtime (saved)",
+               m == OtaManager::SEED_SUPER ? "super" : m == OtaManager::SEED_NORMAL ? "normal" : "off (fetch-only)",
+               m == OtaManager::SEED_OFF ? 0u : (unsigned)c.manager.serve_pct_effective());
+    } else if (strncmp(p, "airtime ", 8) == 0) {        // serve budget, % of airtime (auto = by seed mode)
+      const char* v = p + 8;
+      long pc = strncmp(v, "auto", 4) == 0 ? 0 : atol(v);
+      if (pc < 0 || pc > 100 || (pc == 0 && strncmp(v, "auto", 4) != 0 && v[0] != '0')) {
+        strcpy(reply, "ERR usage: ota config airtime <auto|1..100>  (% of airtime spent serving)"); return true; }
+      c.manager.set_serve_pct((uint8_t)pc); c.config_dirty = true;
+      snprintf(reply, 160, "OK serve budget %u%% airtime%s (saved)", (unsigned)c.manager.serve_pct_effective(),
+               pc == 0 ? " (auto)" : "");
+    } else if (strncmp(p, "consolepw ", 10) == 0) {     // WiFi OTA console password ("none" = open console)
+      const char* v = p + 10;
+      size_t l = strlen(v);
+      if (l == 0 || l > 16 || strchr(v, ' ')) { strcpy(reply, "ERR usage: ota config consolepw <1..16 chars|none>"); return true; }
+      memset(c.console_pw, 0, sizeof(c.console_pw));
+      if (strcmp(v, "none") != 0) memcpy(c.console_pw, v, l);
+      c.config_dirty = true;
+      strcpy(reply, c.console_pw[0] ? "OK console locked (saved) — new connections need `login <pw>`"
+                                    : "OK console open (saved)");
     } else {                                            // show current policy
-      uint8_t af = c.manager.autofetch();
-      sprintf(reply, "ota config: autofetch=%s autoinstall=%s checkpoint=%u advert=%umin hops=%u keys=%u  (persisted)",
+      uint8_t af = c.manager.autofetch(), sm = c.manager.seed_mode();
+      snprintf(reply, 160, "ota config: autofetch=%s autoinstall=%s seed=%s airtime=%u%%%s checkpoint=%u advert=%umin hops=%u keys=%u console=%s",
               af == OtaManager::AUTOFETCH_ANY ? "any" : af == OtaManager::AUTOFETCH_SIGNED ? "signed" : "off",
               c.autoinstall == OtaContext::AUTOINSTALL_TRUSTED ? "trusted" : "off",
+              sm == OtaManager::SEED_SUPER ? "super" : sm == OtaManager::SEED_NORMAL ? "normal" : "off",
+              (unsigned)c.manager.serve_pct_effective(), c.manager.serve_pct() ? "" : "(auto)",
               (unsigned)c.manager.checkpoint_blocks(), (unsigned)c.manager.advert_mins(),
-              (unsigned)c.manager.max_hops(), (unsigned)c.allow.count());
+              (unsigned)c.manager.max_hops(), (unsigned)c.allow.count(), c.console_pw[0] ? "locked" : "open");
     }
 
   // ---- trusted signer allowlist (security config; persisted): `ota key add|rm <hex>` / `ota key` lists ----
@@ -415,7 +457,8 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
   if (strncmp(d, "stage ", 6) == 0) {
     uint32_t sz = parse_u32(d + 6);
     if (sz == 0 || sz > OTA_SERVE_BUF_SIZE) { sprintf(reply, "ERR size 1..%u", OTA_SERVE_BUF_SIZE); }
-    else { memset(c.serve_buf, 0xFF, sz); c.serve_expected = sz; c.serving = false;
+    else { c.manager.unserve_self();                  // the manager may be serving out of this buffer
+           memset(c.serve_buf, 0xFF, sz); c.serve_expected = sz; c.serving = false;
            sprintf(reply, "OK stage %u bytes", (unsigned)sz); }
 
   } else if (strncmp(d, "recv ", 5) == 0) {
@@ -459,8 +502,8 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
     else { buf = c.serve_buf; len = c.serve_expected; }
     if (len == 0 || !buf) { strcpy(reply, "ERR nothing to verify (flash-staged: applydelta verifies)"); return true; }
     VerifyResult r = ota_verify(buf, len, c.allow);
-    sprintf(reply, "verify parsed=%d root=%d img=%d signed=%d sig=%d trust=%d | ok=%d auto=%d",
-            r.parsed, r.root_ok, r.image_ok, r.is_signed, r.sig_ok, r.trusted, r.integrity_ok(), r.auto_appliable());
+    sprintf(reply, "verify parsed=%d root=%d payload=%d img=%d signed=%d sig=%d trust=%d | ok=%d auto=%d",
+            r.parsed, r.root_ok, r.payload_ok, r.image_ok, r.is_signed, r.sig_ok, r.trusted, r.integrity_ok(), r.auto_appliable());
 
   } else if (strncmp(d, "want ", 5) == 0) {
     const char* p = d + 5; while (*p == ' ') p++;
@@ -474,27 +517,17 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
       uint32_t addr = 0, size = 0;
       if (ota_apply_slot_info(&addr, &size)) sprintf(reply, "inactive slot addr=0x%X size=%u", (unsigned)addr, (unsigned)size);
       else strcpy(reply, "ERR no A/B slot (apply unsupported on this build)");
-    } else if (strncmp(sub, "manifest", 8) == 0) {
-      if (ota_apply_set_manifest(c.serve_buf, c.serve_expected, c.allow, c.apply_st))
-        sprintf(reply, "manifest ok img=%u sig=%d trust=%d", (unsigned)c.apply_st.image_size, c.apply_st.sig_ok, c.apply_st.trusted);
-      else strcpy(reply, "ERR manifest parse / not full-image / unsupported");
-    } else if (strncmp(sub, "verify", 6) == 0) {
-      bool ok = ota_apply_verify_slot(c.apply_st);
-      sprintf(reply, "slot image_hash %s (size=%u)", ok ? "MATCH" : "MISMATCH", (unsigned)c.apply_st.image_size);
-    } else if (strncmp(sub, "commit", 6) == 0) {
-      if (!c.apply_st.slot_ok) { strcpy(reply, "ERR run 'ota dev apply verify' first (slot must match)"); return true; }
-      ota_apply_commit();                 // set boot partition + reboot; no return
-      strcpy(reply, "ERR commit failed (no A/B slot?)");
     } else {
-      strcpy(reply, "ERR ota dev apply (slot|manifest|verify|commit)");
+      strcpy(reply, "ERR ota dev apply slot   (install with `ota install`)");
     }
 
   } else if (strncmp(d, "clear", 5) == 0) {
-    c.serve_expected = 0; c.serving = false; c.fetch_store.clear(); c.manager.reset_session();
+    c.manager.unserve_self(); c.serve_expected = 0; c.serving = false;
+    c.manager.set_fetch_store(&c.fetch_store); c.fetch_store.clear(); c.manager.reset_session();
     strcpy(reply, "OK cleared");
 
   } else {
-    strcpy(reply, "ota dev: stage|recv|serve|announce|verify|want|apply slot|manifest|verify|commit|clear");
+    strcpy(reply, "ota dev: stage|recv|serve|serve self|resume|announce|verify|want|apply slot|clear");
   }
   return true;
 }
