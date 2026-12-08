@@ -125,8 +125,19 @@ def _append_endf(source, target, env):           # raw .bin path (ESP32 / RP2040
         print(f"EndF: already present in {os.path.basename(path)} (no change)")
 
 
+def _intelhex(env):
+    """The `intelhex` module, installed into PlatformIO's own Python on first use (a clean CI runner or a
+    fresh PlatformIO install does not ship it)."""
+    try:
+        from intelhex import IntelHex
+    except ImportError:
+        env.Execute("$PYTHONEXE -m pip install --quiet intelhex")
+        from intelhex import IntelHex
+    return IntelHex
+
+
 def _append_endf_hex(source, target, env):        # Intel-HEX path (nRF52: app for DFU/UF2)
-    from intelhex import IntelHex
+    IntelHex = _intelhex(env)
     path = str(target[0])
     ih = IntelHex(path)
     segs = ih.segments()
