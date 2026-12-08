@@ -3,7 +3,7 @@ Decision logic: which PlatformIO envs get firmware OTA ("mOTA") built in, and wi
 
 Plain Python (no SCons / PlatformIO imports) so it is shared by:
   * tools/mota/pio_ota.py     -- PlatformIO `pre:` script that injects the OTA defines + sources
-  * tools/mota/gen_targets.py -- regenerates src/helpers/ota/OtaTargets.h
+  * tools/mota/gen_targets.py -- lists the enabled envs / names a target id on the host
   * tools/mota/test_ota_enable.py
 
 The policy lives in tools/mota/ota_boards.txt (see the header of that file for the syntax). Fixed policy:

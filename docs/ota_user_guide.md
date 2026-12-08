@@ -89,7 +89,7 @@ and how recently it was seen. For example:
 ```
 Updates nearby (2 src) — `ota get <#>` to download:
  1) v1.2.3 delta [yours] 3n* 5s
- 2) v1.2.0 full [Heltec_v3_repeater] 1n 12s [downloading]
+ 2) v1.2.0 full [hw D1B29B18] 1n 12s [downloading]
 ```
 
 Each row shows the version, full-vs-delta, **whether it fits your node**, how many nodes have it (`3n` =
@@ -97,8 +97,8 @@ three nodes offer it; a `*` means at least one of them is a [super seeder](#runn
 long ago it was seen. The fit marker:
 
 - **[yours]** — built for your exact hardware **and** role; safe to install.
-- **[some_board_name]** (e.g. `[Heltec_v3_repeater]`) — built for a different board or role, named when your
-  firmware knows it. Don't install it. An update your firmware can't name shows as `[hw 1A2B3C4D]`.
+- **[hw 1A2B3C4D]** — built for a different board or role (the number is its target id). Don't install it.
+  To see which board that is, run `python tools/mota/gen_targets.py 1A2B3C4D` in a checkout of the firmware.
 - **[?]** — can't tell (a build with no target id set, e.g. a bare IDE build rather than a release build).
 
 Run it again after a few seconds — discovery happens in the background, so the list fills in. Nothing is

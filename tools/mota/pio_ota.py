@@ -48,6 +48,7 @@ if dec.enabled:
         "-DOTA_FOLDER_SERIAL",
         "-DMOTA_HW_ID='\"%s\"'" % dec.hw_id,
         "-DMOTA_TARGET_ID=0x%08x" % dec.target_id,
+        "-DMOTA_ENV_NAME='\"%s\"'" % env["PIOENV"],  # noqa: F821  (own name, shown by `ota status`)
     ])
     srcs = ["+<helpers/ota/*.cpp>"]
     if dec.esp32:

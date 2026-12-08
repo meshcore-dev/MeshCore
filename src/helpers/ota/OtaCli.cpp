@@ -3,7 +3,9 @@
 #include "FolderMotaStore.h"   // `ota pull <#> folder` destination (set_mid on the connected folder store)
 #include "OtaVerify.h"
 #include "OtaSelf.h"
-#include "OtaTargets.h"   // ota_target_env_name(): human-readable name for a target_id (no string on the wire)
+#ifndef MOTA_ENV_NAME
+  #define MOTA_ENV_NAME "?"   // this build's PlatformIO env name (set by tools/mota/pio_ota.py)
+#endif
 #if defined(NRF52_PLATFORM)
   #include "OtaBlInfo.h"  // ota_bootloader_caps(): can this device's bootloader apply a .mota?
 #endif
@@ -133,7 +135,7 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
         snprintf(dl, sizeof dl, "download: %s %u/%u (%u%%) id=%s %us", state_word(fs), have, tot, pct, midhx, age);
     }
     const char* hw = (c.hw_id[0]) ? c.hw_id : "?";
-    const char* tenv = ota_target_env_name(c.manager.target());   // env name, or "?" if not in the table
+    const char* tenv = MOTA_ENV_NAME;
     int n = snprintf(reply, 160, "OTA | this fw %s (%uK) hw=%s | %s | serving:%s (%u) | keys:%u | target:%08X (%s)",
              selfhx, (unsigned)((s ? fi.image_len : 0) / 1024), hw, dl,
              c.manager.seed_mode() == OtaManager::SEED_OFF ? "off" : !c.serving ? "idle"
@@ -209,14 +211,12 @@ bool handle_ota_command(const char* command, char* reply, mesh::MainBoard& board
       }
       uint32_t age = (now - h->last_ms) / 1000; if (age > 99999) age = 99999;
       char ver[20]; ver_str(ver, sizeof ver, h->fw_version);
-      // What is this update for? "yours" if same target (hw+role) as us; else the target's env name when we
-      // know it (named locally from its 4-byte target_id — no string travels on the wire); else the raw
-      // target_id hex (an env this build's OtaTargets.h table doesn't know) or '?' for an unset target.
+      // What is this update for? "yours" if same target (hw+role) as us; else the raw target_id hex ('?' for
+      // an unset target). Only the 4-byte id travels on the wire and the device carries no id -> name table
+      // (it cost ~16 KB of flash); `tools/mota/gen_targets.py <id>` names it on the host.
       char hwbuf[16];
       const char* fit;
-      const char* env = ota_target_env_name(h->target_id);
       if (myt && h->target_id == myt) fit = "yours";
-      else if (env)                   fit = env;
       else if (h->target_id == 0)     fit = "?";
       else { snprintf(hwbuf, sizeof hwbuf, "hw %08X", (unsigned)h->target_id); fit = hwbuf; }
       // "3n" = three nodes offer it; "3n*" = at least one of them is a super seeder

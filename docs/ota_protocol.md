@@ -588,16 +588,14 @@ super seeder.
 - **`target_id` vs `hw_id`** — complementary, not redundant: `target_id` is the fetch-routing key
   (hw + role + partition); `hw_id` is the human-readable brick-safety key (hardware only). Same board, two
   roles ⇒ same `hw_id`, different `target_id`.
-- **Naming a `target_id` locally:** only the 4-byte `target_id` ever travels on the wire. To show *which*
-  board/role a target is, a node (and `motatool`) reverse-looks-it-up in `src/helpers/ota/OtaTargets.h` —
-  a generated `target_id → env-name` table covering every env the build allowlist enables for OTA
-  (`tools/mota/gen_targets.py`, §14). So `ota ls` can render `[Heltec_v3_repeater]` for a neighbour's
-  beacon without the string being transmitted. An id the table does not know shows as `hw <target_id hex>`
-  (and `?` for an unset id).
+- **Naming a `target_id`:** only the 4-byte `target_id` ever travels on the wire, and the firmware carries
+  no id → name table (it cost ~16 KB of flash and had to be regenerated for every new env). `ota ls` shows
+  a foreign target as `[hw <target_id hex>]` (`[?]` for an unset id); on the host,
+  `tools/mota/gen_targets.py <hex>` names it, and with no argument prints the whole table. A node knows its
+  own env name (`MOTA_ENV_NAME`, shown by `ota status`).
 - **`fw_version`:** packed comparable uint32 (`MAJOR<<24 | MINOR<<16 | PATCH<<8 | pre`); also self-described
   in EndF. `ota ls` decodes it for display and marks each update `[yours]` when its `target_id` equals the
-  node's own, otherwise with the target's env name (`[Heltec_v3_repeater]`), `[hw <id>]` for an unknown id, or
-  `[?]` for an unset one.
+  node's own, otherwise `[hw <target_id hex>]`, or `[?]` for an unset one.
 - **`hw_id`:** 32-byte NUL-padded ASCII hardware tag inside the signed head. A `.mota` whose `hw_id` differs
   from the device's own tag is refused (fetch gate and apply gate). If either side declares no tag the
   question cannot be answered: an operator's explicit pull/install may proceed (they vouch for it), anything
@@ -947,11 +945,7 @@ devices and compared on apply (§9) — do not rename one once released.
 1. ESP32: nothing to do (unless its partition table has a single app slot, or it must be excluded).
    nRF52: add one line, `nrf52 <variant-dir>`, to `tools/mota/ota_boards.txt` (plus a `tag` line only if
    the default tag is wrong for it).
-2. Regenerate the `target_id → env-name` table so peers can name the new target:
-   `./meshcore/bin/python tools/mota/gen_targets.py` (needs `pio`; set `PIO` to choose the executable, or
-   pass the path of a cached `pio project config --json-output` dump to skip the resolve). It rewrites
-   `src/helpers/ota/OtaTargets.h` from the same decision function the build uses; commit the result.
-3. nRF52 only: the device needs the OTAFIX bootloader to *install* an update (`ota status` shows
+2. nRF52 only: the device needs the OTAFIX bootloader to *install* an update (`ota status` shows
    `bl:apply` / `bl:NONE`). Without one the node can still relay and seed. The comments in
    `ota_boards.txt` record what is known per board.
 
@@ -984,8 +978,7 @@ git config rerere.enabled true                  # remember each conflict resolut
 git remote add upstream https://github.com/meshcore-dev/MeshCore.git          # once
 git fetch upstream --tags
 git rebase --onto repeater-vX.Y.Z <previous-upstream-tag> mota
-# fix conflicts (rare, in the files above), regenerate OtaTargets.h (§14) if upstream added or renamed
-# envs, build the OTA envs, run `pio test -e native`, then:
+# fix conflicts (rare, in the files above), build the OTA envs, run `pio test -e native`, then:
 git push --force-with-lease origin mota
 for t in repeater companion room-server; do git tag $t-vX.Y.Z.mota1; done
 git push origin repeater-vX.Y.Z.mota1 companion-vX.Y.Z.mota1 room-server-vX.Y.Z.mota1

@@ -28,7 +28,7 @@ Uses the repo's Python venv (`meshcore/`). Dependencies: `detools` (delta), `cry
 | `pio_ota.py` | **PlatformIO pre-build script** (wired once per platform base in the root `platformio.ini`). For each enabled env it injects `-DENABLE_OTA=1 -DOTA_FLASH_STORE=1 -DOTA_FOLDER_SERIAL -DMOTA_HW_ID -DMOTA_TARGET_ID` and the `helpers/ota` sources; for any other env it changes nothing. |
 | `pio_endf.py` | **PlatformIO post-build hook** (wired next to `pio_ota.py`) that injects the `EndF` self-identity trailer into the flashed firmware; a silent no-op when `ENABLE_OTA` is not defined. |
 | `gen_vectors.py` | Generates `test/test_ota/mota_vectors.h` — the cross-check vectors the native C++ tests run against. |
-| `gen_targets.py` | Generates `src/helpers/ota/OtaTargets.h` — the `target_id → env-name` table for every env `ota_enable.py` enables (envs and their options come from `pio project config`). Shared by the firmware and `motatool` so a node can name a target seen over the air without sending the string. Regenerate when the OTA env set changes. |
+| `gen_targets.py` | Host-side `target_id ↔ env-name` table for every env `ota_enable.py` enables: prints the table, names one id (`gen_targets.py 1A2B3C4D`, as shown by `ota ls`), or lists the enabled envs (`--list`, used by the release workflow). The firmware carries no such table. |
 | `test_mota.py` | Unit tests for `motalib` (run directly or via pytest). |
 | `test_ota_enable.py` | Unit tests for the enablement policy (`ota_enable.py` against `ota_boards.txt`); pytest-style, run with `python -m pytest`. |
 
@@ -39,7 +39,7 @@ Uses the repo's Python venv (`meshcore/`). Dependencies: `detools` (delta), `cry
                                                    # tamper detection, approval enforcement
 ./meshcore/bin/python -m pytest tools/mota/test_ota_enable.py   # the OTA enablement policy (ota_boards.txt)
 ./meshcore/bin/python tools/mota/gen_vectors.py    # regenerate the native-test cross-check vectors
-./meshcore/bin/python tools/mota/gen_targets.py    # regenerate src/helpers/ota/OtaTargets.h (needs `pio`)
+./meshcore/bin/python tools/mota/gen_targets.py    # print the target_id -> env-name table (needs `pio`)
 ```
 
 ## Build enablement
