@@ -8,7 +8,7 @@ public:
   HeltecMeshPocketV2Board() : NRF52Board("MeshPocket_V2_OTA") {}
   PowerBank powerBank;
   void begin() override;
-  void loop() override { powerBank.poll(); }
+  void loop() override { NRF52Board::loop(); powerBank.poll(); }
   uint16_t getBattMilliVolts() override;
   bool isChargerActive() override { return powerBank.snapshot().hasChargingInput(); }
   bool toggleUsbData();
