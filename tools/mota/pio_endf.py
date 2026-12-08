@@ -116,6 +116,16 @@ def _append_endf(source, target, env):           # raw .bin path (ESP32 / RP2040
         data = f.read()
     ident = _firmware_ident()
     out, h8 = ml.ensure_endf(data, ident)
+    # PlatformIO's own size check runs on the ELF; the image that is flashed is the .bin plus this trailer.
+    # A build a few hundred bytes under the limit would pass that check and still not fit its app slot.
+    try:
+        limit = int(env.BoardConfig().get("upload.maximum_size", 0))
+    except Exception:
+        limit = 0
+    if limit and len(out) > limit:
+        sys.stderr.write(f"EndF: {os.path.basename(path)} is {len(out)} bytes with the trailer, over the "
+                         f"{limit}-byte app partition -- this env cannot carry OTA (tools/mota/ota_boards.txt)\n")
+        env.Exit(1)
     if len(out) != len(data):
         with open(path, "wb") as f:
             f.write(out)

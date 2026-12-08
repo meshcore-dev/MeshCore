@@ -23,8 +23,10 @@ exclude Meshimi_repeater_ Meshimi_companion_radio_ble_
 # Do not fit in their app partition (sizes from the v1.19.0 release build; OTA adds ~75 KB of flash):
 #   T-LoRa V2.1-1.6 BLE companion   min_spiffs table, ~46 KB over with OTA
 #   Station G3 / G2 BLE companions  default 1.25 MB table, over even without OTA (upstream does not ship them)
+#   T-Beam 1W BLE companion         default 1.25 MB table, 35 KB free upstream: the image with its EndF trailer is
+#                                   ~150 bytes over (the ELF size check passes, the flashed .bin does not fit)
 # They build exactly as upstream.
-exclude LilyGo_TLora_V2_1_1_6_companion_radio_ble
+exclude LilyGo_TLora_V2_1_1_6_companion_radio_ble LilyGo_TBeam_1W_companion_radio_ble
 exclude Station_G3_ESP32_companion_radio_ble Station_G2_companion_radio_ble
 # Safety net for future envs / boards (every table in use today other than max_app_4MB.csv has two app slots).
 single-app max_app_4MB.csv huge_app.csv no_ota.csv noota_3g.csv minimal.csv
