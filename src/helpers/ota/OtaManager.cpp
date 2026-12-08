@@ -221,7 +221,9 @@ bool OtaManager::loadSource(const ServeEntry& e) {
   if (e.is_fetch ? (_fetch == nullptr) : (e.src == nullptr)) return false;
   uint16_t mfl = (uint16_t)(d.leaves_off - 8);
   if (mfl == 0 || mfl > sizeof(_src_manifest)) return false;
-  if (d.block_count == 0 || (uint64_t)d.block_count * 4 > sizeof(_src_leaves)) return false;
+  if (d.block_count == 0 || (uint64_t)d.block_count * 4 > OTA_PROOFGEN_SCRATCH) return false;
+  // not resident: most nodes never serve an external mota, so this RAM is only taken on first use
+  if (!_src_leaves && !(_src_leaves = (uint8_t*)malloc(OTA_PROOFGEN_SCRATCH))) return false;
   // read the manifest-minus-leaves + leaves[] from the backing — an external folder MotaSource, or (for a
   // completed download we re-seed) our own fetch store. Container offsets are absolute, so a store read
   // at the same offsets works identically.
@@ -264,7 +266,7 @@ void OtaManager::serveFetched() {
   if (!_fetch || _fstate != COMPLETE || _fbc == 0 || _floff < 8) return;
   uint16_t mfl = (uint16_t)(_floff - 8);
   if (mfl == 0 || mfl > sizeof(_src_manifest)) return;
-  if ((uint64_t)_fbc * 4 > sizeof(_src_leaves)) return;     // proof-gen scratch caps re-seed at <=1024 blocks
+  if ((uint64_t)_fbc * 4 > OTA_PROOFGEN_SCRATCH) return;     // proof-gen scratch caps re-seed at <=1024 blocks
   uint8_t head[MOTA_MFL];
   MotaManifest m;
   if (!mota_read_staged_manifest(*_fetch, head, m)) return;
@@ -457,6 +459,7 @@ void OtaManager::handleReq(const uint8_t* m, uint16_t n) {
     // arrives meanwhile is dropped and simply retried by its fetcher.
     if (v == &_srcv && _srcv_rdctx.src && _srcv_rdctx.src->read_async()) {
       if (_ps.active) return;
+      if (!_ps_buf && !(_ps_buf = (uint8_t*)malloc(OTA_MAX_BLOCK))) return;
       if (!_srcv_rdctx.src->read_start(_srcv_rdctx.idx, _srcv_rdctx.payload_off + off, _ps_buf, blen)) return;
       _ps.active = true; _ps.src = _srcv_rdctx.src;
       memcpy(_ps.mid, v->m.merkle_root, 4); _ps.idx = idx; _ps.blen = blen; _ps.mask = rq.want_mask;

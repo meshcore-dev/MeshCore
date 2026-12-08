@@ -458,7 +458,10 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
     uint32_t sz = parse_u32(d + 6);
     if (sz == 0 || sz > OTA_SERVE_BUF_SIZE) { sprintf(reply, "ERR size 1..%u", OTA_SERVE_BUF_SIZE); }
     else { c.manager.unserve_self();                  // the manager may be serving out of this buffer
-           memset(c.serve_buf, 0xFF, sz); c.serve_expected = sz; c.serving = false;
+           free(c.serve_buf); c.serve_expected = 0; c.serving = false;
+           c.serve_buf = (uint8_t*)malloc(sz);
+           if (!c.serve_buf) { strcpy(reply, "ERR out of memory"); return true; }
+           memset(c.serve_buf, 0xFF, sz); c.serve_expected = sz;
            sprintf(reply, "OK stage %u bytes", (unsigned)sz); }
 
   } else if (strncmp(d, "recv ", 5) == 0) {
@@ -469,7 +472,7 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
     int blen = (int)strlen(hex) / 2;
     uint8_t tmp[80];
     if (blen <= 0 || blen > (int)sizeof(tmp) || !mesh::Utils::fromHex(tmp, blen, hex)) strcpy(reply, "ERR hex");
-    else if (off + blen > c.serve_expected) strcpy(reply, "ERR off>size (stage first)");
+    else if (!c.serve_buf || off + blen > c.serve_expected) strcpy(reply, "ERR off>size (stage first)");
     else { memcpy(c.serve_buf + off, tmp, blen); sprintf(reply, "OK %d@%u", blen, (unsigned)off); }
 
   } else if (strncmp(d, "serve self", 10) == 0) {     // host our own running firmware, served from flash
@@ -481,7 +484,7 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
       sprintf(reply, "OK serving self fw mid=%s (%u B, flash-backed) — peers can pull it", midhx, (unsigned)img);
     } else strcpy(reply, "ERR serve self (no EndF / image too big / OOM)");
   } else if (strncmp(d, "serve", 5) == 0) {
-    c.serving = c.manager.serve(c.serve_buf, c.serve_expected);
+    c.serving = c.serve_buf && c.manager.serve(c.serve_buf, c.serve_expected);
     if (!c.serving) { strcpy(reply, "ERR serve (bad .mota)"); return true; }
     VerifyResult r = ota_verify(c.serve_buf, c.serve_expected, c.allow);
     sprintf(reply, "OK serving | root=%d img=%d sig=%d trust=%d", r.root_ok, r.image_ok, r.sig_ok, r.trusted);
@@ -523,6 +526,7 @@ static bool handle_dev(const char* d, char* reply, OtaContext& c) {
 
   } else if (strncmp(d, "clear", 5) == 0) {
     c.manager.unserve_self(); c.serve_expected = 0; c.serving = false;
+    free(c.serve_buf); c.serve_buf = nullptr;
     c.manager.set_fetch_store(&c.fetch_store); c.fetch_store.clear(); c.manager.reset_session();
     strcpy(reply, "OK cleared");
 

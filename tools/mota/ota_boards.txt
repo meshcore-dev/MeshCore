@@ -20,13 +20,12 @@
 # ---------------------------------------------------------------- ESP32 exclusions
 # max_app_4MB.csv = a single ~4MB app slot, no OTA partition -> OTA can never apply.
 exclude Meshimi_repeater_ Meshimi_companion_radio_ble_
-# BLE companions that do not fit with OTA added (found by the release build): classic ESP32 + Bluedroid runs out
-# of DRAM (.bss overflows by ~14 KB). They build exactly as upstream. (Station G2 BLE already overflows its app
-# partition upstream, without OTA.)
-exclude Heltec_v2_companion_radio_ble LilyGo_TLora_V2_1_1_6_companion_radio_ble Station_G3_ESP32_companion_radio_ble
-exclude Tbeam_SX1262_companion_radio_ble Tbeam_SX1276_companion_radio_ble LilyGo_TBeam_1W_companion_radio_ble
-exclude Meshadventurer_sx1262_companion_radio_ble Meshadventurer_sx1268_companion_radio_ble
-exclude Station_G2_companion_radio_ble
+# Do not fit in their app partition (sizes from the v1.19.0 release build; OTA adds ~75 KB of flash):
+#   T-LoRa V2.1-1.6 BLE companion   min_spiffs table, ~46 KB over with OTA
+#   Station G3 / G2 BLE companions  default 1.25 MB table, over even without OTA (upstream does not ship them)
+# They build exactly as upstream.
+exclude LilyGo_TLora_V2_1_1_6_companion_radio_ble
+exclude Station_G3_ESP32_companion_radio_ble Station_G2_companion_radio_ble
 # Safety net for future envs / boards (every table in use today other than max_app_4MB.csv has two app slots).
 single-app max_app_4MB.csv huge_app.csv no_ota.csv noota_3g.csv minimal.csv
 

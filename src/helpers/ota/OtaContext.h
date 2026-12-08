@@ -57,7 +57,7 @@ struct OtaContext {
   OtaStoreRam<OTA_FETCH_BUF_SIZE> fetch_store;
 #endif
   SignerAllowlist allow;
-  uint8_t  serve_buf[OTA_SERVE_BUF_SIZE];
+  uint8_t* serve_buf = nullptr;  // `ota dev stage` upload buffer (heap, only while a dev upload exists)
   uint32_t serve_expected = 0;   // size declared by `ota stage`
   bool     serving = false;      // manager.serve() succeeded
   // flash-backed self-serve: cached merkle leaves (heap, freed on re-serve) + assembled manifest of our

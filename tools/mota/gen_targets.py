@@ -41,6 +41,9 @@ def ota_envs(cfg):
 
 def main():
     envs = ota_envs(resolved_config())
+    if "--list" in sys.argv[1:]:              # just name the OTA-enabled envs (used by the release workflow)
+        print("\n".join(sorted(envs)))
+        return
     rows = [(ml.target_id_for_env(e), e) for e in envs]
 
     seen = {}

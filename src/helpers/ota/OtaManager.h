@@ -419,7 +419,8 @@ private:
   bool        _fetch_served = false;                 // we re-seed our last completed download (epidemic spread)
   MotaDesc    _fetch_desc;                            // its catalog descriptor (mid + region offsets)
   uint8_t     _src_manifest[OTA_SRC_MANIFEST_MAX];   // manifest-minus-leaves of the loaded source mota
-  uint8_t     _src_leaves[OTA_PROOFGEN_SCRATCH];     // leaves[] of the loaded source mota (<=1024 blocks)
+  uint8_t*    _src_leaves = nullptr;                 // leaves[] of the loaded source mota (<=1024 blocks): OTA_PROOFGEN_SCRATCH
+                                                     // bytes of heap, taken the first time an external mota is served
   uint8_t     _scratch[OTA_PROOFGEN_SCRATCH];        // proof-gen / fetch root-check working buffer
 
   // fetch
@@ -470,7 +471,7 @@ private:
   // asked for it, answered from service() when the bytes are in.
   struct PendingServe { bool active = false; MotaSource* src = nullptr; uint8_t mid[4]; uint32_t idx = 0;
                         uint32_t blen = 0; uint16_t mask = 0; } _ps;
-  uint8_t    _ps_buf[OTA_MAX_BLOCK];
+  uint8_t*   _ps_buf = nullptr;                 // OTA_MAX_BLOCK bytes of heap, taken on the first asynchronous read
   // seeding policy + serve budget
   uint8_t    _seed_mode = SEED_NORMAL;
   uint8_t    _serve_pct = 0;                    // 0 = automatic by seed mode
