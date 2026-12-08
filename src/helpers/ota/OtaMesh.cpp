@@ -90,7 +90,7 @@ void Mesh::otaSend(const uint8_t* msg, uint16_t len) {
   memcpy(p->payload, msg, len);
   p->payload_len = len;
   p->setPathHashSizeAndCount(1, 0);
-  _tables->hasSeen(p);                  // mark as sent, in case it floods back to us
+  _tables->markSeen(p);                 // mark as sent, in case it floods back to us
   sendPacket(p, OTA_TX_PRIORITY);
 }
 
@@ -101,7 +101,8 @@ DispatcherAction Mesh::otaRecv(Packet* pkt) {
   if (n > hops) return ACTION_RELEASE;  // beyond our horizon: neither process nor relay
   // Process EVERY accepted copy: handlers are idempotent and retries deliberately repeat identical
   // requests, so gating on the seen-table would swallow them. It only decides whether to re-flood.
-  bool seen = _tables->hasSeen(pkt);
+  bool seen = _tables->wasSeen(pkt);
+  if (!seen) _tables->markSeen(pkt);
   oc.manager.set_clock(_ms->getMillis());
   oc.manager.on_message(pkt->payload, pkt->payload_len);
   oc.track_session(oc.manager.fetchState(), _ms->getMillis());

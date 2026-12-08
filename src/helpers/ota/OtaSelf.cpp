@@ -117,7 +117,9 @@ static bool self_read_cb(void* ctx, uint32_t off, uint8_t* buf, uint32_t len) {
 // hand the manager a flash-read callback for the payload. The image is read ONCE here to compute the
 // leaves + image_hash; thereafter a block REQ reads only that block (proof comes from the cached leaves).
 // Pack the first "MAJOR.MINOR.PATCH" found in `s` into the comparable uint32 the manifest uses
-// (MAJOR<<24 | MINOR<<16 | PATCH<<8). Returns 0 if there's no dotted number (e.g. a "dev-<sha>" build).
+// (MAJOR<<24 | MINOR<<16 | PATCH<<8 | REV). REV is the optional fork revision of a release build,
+// "v1.19.0.mota2" (or "1.19.0.2") -> 2, so a re-release on the same upstream version still compares newer.
+// Returns 0 if there's no dotted number (e.g. a "dev-<sha>" build).
 static uint32_t parse_fw_version(const char* s) {
   if (!s) return 0;
   for (; *s; s++) {                                   // find the start of a "d.d" run
@@ -129,7 +131,15 @@ static uint32_t parse_fw_version(const char* s) {
       else if (*p == '.' && dots < 2) { dots++; cur = (dots == 1) ? &b : &d; }
       else break;
     }
-    if (dots >= 1) return FwVersion{ (uint8_t)a, (uint8_t)b, (uint8_t)d, 0 }.pack();
+    if (dots >= 1) {
+      uint32_t rev = 0;
+      if (dots == 2 && *p == '.') {
+        p++;
+        if (strncmp(p, "mota", 4) == 0) p += 4;
+        for (; *p >= '0' && *p <= '9'; p++) rev = rev * 10 + (uint32_t)(*p - '0');
+      }
+      return FwVersion{ (uint8_t)a, (uint8_t)b, (uint8_t)d, (uint8_t)rev }.pack();
+    }
     s = p - 1;                                        // a bare number, no dots — keep scanning
   }
   return 0;

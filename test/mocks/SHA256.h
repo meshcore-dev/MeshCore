@@ -57,7 +57,8 @@ public:
     buf_len = 0; total_len = 0;
   }
 
-  void update(const uint8_t* data, size_t n) {
+  void update(const void* vdata, size_t n) {   // void*, like the rweather API (callers hash non-byte fields)
+    const uint8_t* data = static_cast<const uint8_t*>(vdata);
     total_len += n;
     while (n) {
       size_t take = 64 - buf_len; if (take > n) take = n;

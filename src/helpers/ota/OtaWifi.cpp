@@ -1,6 +1,6 @@
 #include "OtaWifi.h"
 
-#if defined(ESP32) && defined(WIFI_SSID) && defined(ENABLE_OTA)
+#if defined(ESP32) && defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_OTA)
 
 #include <WiFi.h>
 #include "OtaContext.h"
@@ -27,7 +27,7 @@
 namespace mesh {
 namespace ota {
 
-static mesh::MainBoard* s_board = nullptr;
+static mesh::MainBoard* s_board = nullptr;   // non-null once ota_wifi_begin() ran (WiFi may be disabled in prefs)
 
 #if OTA_WIFI_SEEDER
 static WiFiServer seeder_server(OTA_SEEDER_TCP_PORT);
@@ -134,6 +134,7 @@ void ota_wifi_begin(mesh::MainBoard& board) {
 }
 
 void ota_wifi_loop() {
+  if (!s_board) return;
 #if OTA_WIFI_SEEDER
   seeder_loop();
 #endif

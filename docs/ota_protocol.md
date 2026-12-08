@@ -772,7 +772,7 @@ split: a transport-free `SeederCore` (the catalog logic) under a swappable frami
 
 ### 10.3 WiFi helpers (`OtaWifi.cpp`, ESP32 WiFi companion)
 
-On an ESP32 build that joins a WiFi network (`WIFI_SSID` defined — the WiFi companion), `examples/companion_radio`
+On an ESP32 build that joins a WiFi network (`ENABLE_WIFI_INTERFACE` — the WiFi companion, with WiFi enabled in its settings), `examples/companion_radio`
 calls `ota_wifi_begin()` / `ota_wifi_loop()`. Two listeners, each of which can be left out at build time:
 
 | listener | port (default) | purpose | build switch |
@@ -963,7 +963,7 @@ devices and compared on apply (§9) — do not rename one once released.
 
 Everything OTA lives in files this repository adds (`src/helpers/ota/`, `tools/mota/`, `test/test_ota/`,
 `docs/ota_*.md`) plus a deliberately tiny footprint in upstream files. The complete footprint (39 added lines,
-none removed), from `git diff 1869b57d --stat -- . ':!src/helpers/ota' ':!tools' ':!docs' ':!test'`:
+none removed), from `git diff <upstream-tag> --stat -- . ':!src/helpers/ota' ':!tools' ':!docs' ':!test'`:
 
 | file | lines | what |
 |---|---|---|
@@ -974,19 +974,29 @@ none removed), from `git diff 1869b57d --stat -- . ':!src/helpers/ota' ':!tools'
 | `examples/companion_radio/main.cpp` | +9 | the `OtaWifi.h` include and the `ota_wifi_begin()` / `ota_wifi_loop()` calls (WiFi companion) |
 | `.gitignore` | +2 | `__pycache__/` |
 
-(`1869b57d` is the upstream base commit the footprint is measured against.) Each file is a handful of guarded
-lines that rarely conflict. Suggested workflow for following upstream:
+Each file is a handful of guarded lines that rarely conflict.
+
+The fork lives on the branch `mota` (the fork's default branch): one commit stack on top of an upstream
+release tag. Following a new upstream release:
 
 ```
 git config rerere.enabled true                  # remember each conflict resolution
 git remote add upstream https://github.com/meshcore-dev/MeshCore.git          # once
 git fetch upstream --tags
-git rebase --onto <upstream-tag> <previous-upstream-tag> feature/ota-lora   # replay the patch stack
-# fix conflicts (rare, in the files above), build the OTA envs, run test/test_ota, then:
-git tag <upstream-tag>-mota.1                   # <upstream-tag>-mota.N; N counts fork releases on that base
+git rebase --onto repeater-vX.Y.Z <previous-upstream-tag> mota
+# fix conflicts (rare, in the files above), regenerate OtaTargets.h (§14) if upstream added or renamed
+# envs, build the OTA envs, run `pio test -e native`, then:
+git push --force-with-lease origin mota
+for t in repeater companion room-server; do git tag $t-vX.Y.Z.mota1; done
+git push origin repeater-vX.Y.Z.mota1 companion-vX.Y.Z.mota1 room-server-vX.Y.Z.mota1
 ```
 
-Rebase onto each upstream release tag rather than merging a moving branch, and tag every fork release as
-`<upstream-tag>-mota.N` so a build always names the upstream base it is derived from. With `rerere` enabled a
-conflict resolved once is replayed automatically on the next rebase. After a rebase, regenerate
-`OtaTargets.h` (§14) if upstream added or renamed envs.
+**Releases mirror upstream's.** Upstream publishes three releases per version (`repeater-vX.Y.Z`,
+`companion-vX.Y.Z`, `room-server-vX.Y.Z`), built by its tag-triggered workflows. The fork uses the same
+workflows unchanged: pushing `<upstream-tag>.motaN` builds the same boards and creates the matching release,
+with the same asset names plus the suffix (`Heltec_v3_repeater-v1.19.0.mota1-<sha>.bin`). `N` counts fork
+releases on that upstream version and is part of the firmware version: `v1.19.0.mota2` packs as `1.19.0.2`
+in the manifest, so a fork re-release on the same upstream base still compares newer for auto-fetch. (The
+suffix is joined with a dot because upstream's workflow takes the version as everything after the tag's last
+`-`.) The workflow leaves the release as a draft; publish it with
+`gh release edit <tag> --draft=false` once the builds have finished.

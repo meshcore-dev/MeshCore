@@ -18,8 +18,8 @@
 namespace mesh {
 namespace ota {
 
-void ota_wifi_begin(mesh::MainBoard& board);   // call once after WiFi.begin()
-void ota_wifi_loop();                          // call from loop()
+void ota_wifi_begin(mesh::MainBoard& board);   // call once after WiFi.begin() (skip it while WiFi is disabled)
+void ota_wifi_loop();                          // call from loop(); a no-op until ota_wifi_begin() ran
 
 } // namespace ota
 } // namespace mesh
