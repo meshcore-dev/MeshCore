@@ -23,6 +23,7 @@ Once you have a working app/project, you need to be able to demonstrate it exist
 | 0150            | Road Events                 | juraj@bednar.io — https://github.com/jooray/roadbeacon/blob/main/nips/road-events.md |
 | 0160            | Knit                        | jeff@getknit.app — https://getknit.app                            |
 | 0170            | MeshTrax                    | venahamtrack@gmail.com — https://github.com/venamartin/meshtrax   |
+| 0180            | meshseq                     | gurton-thego@proton.me — https://github.com/gurton-thego/meshseq  |
 | FF00 - FFFF     | -reserved for testing/dev-  |                                                                   |
 
 (add rows, inside the range 0100 - FEFF for custom apps)
