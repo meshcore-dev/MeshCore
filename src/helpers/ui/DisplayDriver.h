@@ -5,33 +5,37 @@
 
 struct MarqueeScroller {
   int offset = 0;
-  unsigned long next_time = 0;
-  bool paused = true;
+  unsigned long next_time = 0;   // 0 = not started: hold at the start first
+  bool at_end = false;
 
   void reset() {
     offset = 0;
     next_time = 0;
-    paused = true;
+    at_end = false;
   }
 
-  // Call once per loop iteration to advance the scroll.
-  // textW/displayW in pixels, now = millis().
-  void update(int textW, int displayW, unsigned long now,
-              unsigned long speed_ms = 150, unsigned long pause_ms = 2000) {
+  // Call once per loop iteration to advance the scroll: hold at the start, scroll one
+  // pixel per speed_ms, hold at the end so the last characters can be read, jump back.
+  // textW/displayW in pixels, now = millis(). Returns true while the text is scrolling
+  // (wider than the display), so the caller can redraw more often.
+  bool update(int textW, int displayW, unsigned long now,
+              unsigned long speed_ms = 50, unsigned long pause_ms = 2000) {
     int maxScroll = textW - displayW;
-    if (maxScroll <= 0) { offset = 0; return; }
-    if (now < next_time) return;
-    if (paused) {
-      paused = false;
+    if (maxScroll <= 0) { reset(); return false; }
+    if (offset > maxScroll) offset = maxScroll;   // text got shorter
+    if (next_time == 0) { next_time = now + pause_ms; return true; }
+    if ((long)(now - next_time) < 0) return true;
+    if (at_end) {
+      offset = 0;
+      at_end = false;
+      next_time = now + pause_ms;
+    } else if (++offset >= maxScroll) {
+      at_end = true;
       next_time = now + pause_ms;
     } else {
-      offset++;
-      if (offset >= maxScroll) {
-        offset = 0;
-        paused = true;
-      }
       next_time = now + speed_ms;
     }
+    return true;
   }
 };
 
