@@ -1,6 +1,10 @@
 #include "UITask.h"
 #include <target.h>
 
+#ifdef ENABLE_WIFI_INTERFACE
+  #include <WiFi.h>
+#endif
+
 #define DISPLAY_AUTO_OFF_MILLIS  30000  // 30 seconds
 #define BOOT_SCREEN_MILLIS       4000   // 4 seconds
 #define SCROLL_SPEED_MS          150    // pixels per tick
@@ -21,6 +25,10 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   _started_at = millis();
   _auto_off = millis() + DISPLAY_AUTO_OFF_MILLIS;
   _scroller.reset();
+#ifdef ENABLE_WIFI_INTERFACE
+  _status_scroller.reset();
+  updateWifiStatus();
+#endif
 
   // strip off dash and commit hash, e.g: v1.2.3-abcdef -> v1.2.3
   strncpy(_version, ver, sizeof(_version) - 1);
@@ -50,6 +58,21 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
   wakeDisplay();
 }
 
+#ifdef ENABLE_WIFI_INTERFACE
+// No network set (or WiFi turned off): "USB Ready". Network set but not joined: "WiFi...".
+// Joined: "WiFi <ip>".
+void UITask::updateWifiStatus() {
+  if (!_node_prefs->wifi_enabled || _node_prefs->getWifiSSID()[0] == 0) {
+    strcpy(_status_text, "USB Ready");
+  } else if (WiFi.status() == WL_CONNECTED) {
+    IPAddress ip = WiFi.localIP();
+    snprintf(_status_text, sizeof(_status_text), "WiFi %u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  } else {
+    strcpy(_status_text, "WiFi...");
+  }
+}
+#endif
+
 void UITask::renderScreen() {
   if (_display == NULL) return;
 
@@ -76,6 +99,14 @@ void UITask::renderScreen() {
     _display->drawTextCentered(w / 2, 0, tmp);
   } else {
     _display->drawTextCentered(w / 2, 0, "Ready");
+  }
+#elif defined(ENABLE_WIFI_INTERFACE)
+  // Centred when it fits, otherwise scrolls like the node name
+  if (_display->getTextWidth(_status_text) <= w) {
+    _display->drawTextCentered(w / 2, 0, _status_text);
+  } else {
+    _display->setCursor(-_status_scroller.offset, 0);
+    _display->print(_status_text);
   }
 #else
   _display->drawTextCentered(w / 2, 0, "USB Ready");
@@ -124,6 +155,11 @@ void UITask::loop() {
     // Update marquee scroll
     _scroller.update(_display->getTextWidth(_disp_name),
                      _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
+#ifdef ENABLE_WIFI_INTERFACE
+    updateWifiStatus();
+    _status_scroller.update(_display->getTextWidth(_status_text),
+                            _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
+#endif
 
     if (millis() >= _next_refresh) {
       _display->startFrame();

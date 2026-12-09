@@ -20,6 +20,9 @@ public:
     _started_at = 0;
     _version[0] = 0;
     _disp_name[0] = 0;
+#ifdef ENABLE_WIFI_INTERFACE
+    _status_text[0] = 0;
+#endif
   }
 
   void begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs, MultiSerialInterface* serial,
@@ -48,4 +51,9 @@ private:
   char _version[16];
   char _disp_name[32];   // node name with non-ASCII (emoji etc) mapped to displayable blocks
   MarqueeScroller _scroller;
+#ifdef ENABLE_WIFI_INTERFACE
+  void updateWifiStatus();
+  char _status_text[24];   // "USB Ready", "WiFi..." or "WiFi <ip>"
+  MarqueeScroller _status_scroller;
+#endif
 };
