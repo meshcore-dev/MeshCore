@@ -7,8 +7,10 @@
 
 #define DISPLAY_AUTO_OFF_MILLIS  30000  // 30 seconds
 #define BOOT_SCREEN_MILLIS       4000   // 4 seconds
-#define SCROLL_SPEED_MS          150    // pixels per tick
+#define SCROLL_SPEED_MS          50     // ms per pixel
 #define SCROLL_PAUSE_MS          2000   // pause at start/end
+#define REFRESH_MS               200
+#define REFRESH_SCROLL_MS        SCROLL_SPEED_MS   // while a line scrolls, redraw every step
 
 #ifdef DISPLAY_CLASS
   UITask ui_task(&board);
@@ -153,19 +155,19 @@ void UITask::loop() {
     _display->translateUTF8ToBlocks(_disp_name, _node_prefs->node_name, sizeof(_disp_name));
 
     // Update marquee scroll
-    _scroller.update(_display->getTextWidth(_disp_name),
-                     _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
+    bool scrolling = _scroller.update(_display->getTextWidth(_disp_name),
+                                      _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
 #ifdef ENABLE_WIFI_INTERFACE
     updateWifiStatus();
-    _status_scroller.update(_display->getTextWidth(_status_text),
-                            _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
+    scrolling |= _status_scroller.update(_display->getTextWidth(_status_text),
+                                         _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
 #endif
 
     if (millis() >= _next_refresh) {
       _display->startFrame();
       renderScreen();
       _display->endFrame();
-      _next_refresh = millis() + 200;  // faster refresh for smooth scroll
+      _next_refresh = millis() + (scrolling ? REFRESH_SCROLL_MS : REFRESH_MS);
     }
 
     if (millis() > _auto_off) {

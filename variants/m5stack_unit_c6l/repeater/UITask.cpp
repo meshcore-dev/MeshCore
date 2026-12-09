@@ -9,7 +9,7 @@
 
 #define DISPLAY_AUTO_OFF_MILLIS  20000  // 20 seconds
 #define BOOT_SCREEN_MILLIS       4000   // 4 seconds
-#define SCROLL_SPEED_MS          150
+#define SCROLL_SPEED_MS          50     // ms per pixel
 #define SCROLL_PAUSE_MS          2000
 
 #ifdef DISPLAY_CLASS
@@ -17,6 +17,7 @@
 #endif
 
 static MarqueeScroller s_scroller;
+static bool s_scrolling = false;
 static char s_disp_name[32];   // node name with non-ASCII (emoji etc) mapped to displayable blocks
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
@@ -83,7 +84,7 @@ long UITask::renderCurrScreen() {
     _display->setCursor(0, 36);
     _display->print(tmp);
   }
-  return 200;   // fast refresh for smooth marquee scroll
+  return s_scrolling ? SCROLL_SPEED_MS : 200;   // while the name scrolls, redraw every step
 }
 
 void UITask::loop() {
@@ -103,8 +104,8 @@ void UITask::loop() {
     _display->translateUTF8ToBlocks(s_disp_name, _node_prefs->node_name, sizeof(s_disp_name));
 
     // Update marquee scroll
-    s_scroller.update(_display->getTextWidth(s_disp_name),
-                      _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
+    s_scrolling = s_scroller.update(_display->getTextWidth(s_disp_name),
+                                    _display->width(), millis(), SCROLL_SPEED_MS, SCROLL_PAUSE_MS);
   }
 
   BaseUITask::loop();   // renders the frame and handles auto-off
