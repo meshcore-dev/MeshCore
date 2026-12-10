@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <queue>
 #include <vector>
 
@@ -49,6 +50,8 @@ public:
     _writes.clear();
     return frames;
   }
+
+  size_t writtenBytes() const { return _writes.size(); }
 
   bool blocked = false;
 
@@ -120,7 +123,25 @@ private:
 
 class NoSensors : public SensorManager {
 public:
-  bool querySensors(uint8_t, CayenneLPP&) override { return false; }
+  bool begin() override {
+    if (on_begin) on_begin();
+    begin_calls++;
+    return begin_result;
+  }
+  bool querySensors(uint8_t permissions, CayenneLPP&) override {
+    query_calls++;
+    last_permissions = permissions;
+    began_before_query = (begin_calls > 0);
+    return query_result;
+  }
+
+  std::function<void()> on_begin;
+  int begin_calls = 0;
+  int query_calls = 0;
+  uint8_t last_permissions = 0;
+  bool began_before_query = false;
+  bool begin_result = true;
+  bool query_result = false;
 };
 
 class KissHwControlTest : public ::testing::Test {
@@ -541,6 +562,187 @@ TEST_F(KissRxBoostTest, SetWhileHostOutputBackedUpIsRejected) {
   modem.loop();
   EXPECT_EQ(g_polls, 0);
   EXPECT_EQ(g_rx_boost_sets, 0);
+}
+
+TEST_F(KissHwControlTest, SensorsNotInitializedUntilGetSensors) {
+  EXPECT_EQ(hw1({HW_CMD_PING}), (std::vector<uint8_t>{HW_RESP(HW_CMD_PING)}));
+  EXPECT_EQ(hw1({HW_CMD_GET_VERSION}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_VERSION), 2, 0}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+}
+
+TEST_F(KissHwControlTest, GetSensorsShortPayloadDoesNotInitializeSensors) {
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS}), (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_INVALID_LENGTH}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+}
+
+TEST_F(KissHwControlTest, GetSensorsInitializesSensorsOnceBeforeQuery) {
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_TRUE(sensors.began_before_query);
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 1);
+  EXPECT_EQ(sensors.last_permissions, 0x07);
+
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x04}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 2);
+  EXPECT_EQ(sensors.last_permissions, 0x04);
+}
+
+TEST_F(KissHwControlTest, GetSensorsDoesNotRetryFailedBegin) {
+  sensors.begin_result = false;
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 2);
+}
+
+TEST_F(KissHwControlTest, ModemReBeginDoesNotReinitializeSensors) {
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  modem.begin();
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 2);
+}
+
+TEST_F(KissHwControlTest, PreInitializedSensorsSkipLazyBeginEvenDuringTx) {
+  modem.setSensorsInitialized();
+  startTxAndHold();
+  serial.takeHardwareFrames();
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 1);
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsDuringTxRepliesTxBusyAndRetriesOnceIdle) {
+  startTxAndHold();
+  serial.takeHardwareFrames();
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_TX_BUSY}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+
+  radio.send_complete = true;
+  modem.loop();  // TX done -> TX_DONE_PENDING
+  modem.loop();  // TxDone flushed -> TX_IDLE
+  serial.takeHardwareFrames();
+
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 1);
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsWithPendingTxInSameBurstRepliesTxBusy) {
+  serial.pushRx({KISS_FEND, KISS_CMD_DATA, 0x42, KISS_FEND,
+                 KISS_FEND, KISS_CMD_SETHARDWARE, HW_CMD_GET_SENSORS, 0x07, KISS_FEND});
+  modem.loop();
+  auto frames = serial.takeHardwareFrames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames[0], (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_TX_BUSY}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+  EXPECT_TRUE(modem.isTxBusy());
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsWhileHostOutputBackedUpRepliesTxBusy) {
+  g_poll_modem = &modem;
+  g_poll_has_packet = false;
+  g_polls = 0;
+  modem.setPollRxCallback(fakePollRx);
+
+  serial.blocked = true;
+  static constexpr uint8_t PKT[] = {0x01};
+  modem.onPacketReceived(0, 0, PKT, sizeof(PKT));
+  serial.pushRx({KISS_FEND, KISS_CMD_SETHARDWARE, HW_CMD_GET_SENSORS, 0x07, KISS_FEND});
+  modem.loop();
+  EXPECT_EQ(g_polls, 0);
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+
+  serial.blocked = false;
+  for (int i = 0; i < 5; i++) modem.loop();
+  auto frames = serial.takeHardwareFrames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[0][0], HW_RESP_RX_META);
+  EXPECT_EQ(frames[1], (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_TX_BUSY}));
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsWithPendingFemOpRepliesTxBusy) {
+  board.has_lna = true;
+  hw({HW_CMD_SET_SIGNAL_REPORT, 0});
+
+  serial.blocked = true;
+  static constexpr uint8_t PKT[] = {0x01};
+  modem.onPacketReceived(0, 0, PKT, sizeof(PKT));
+  modem.onPacketReceived(0, 0, PKT, sizeof(PKT));  // fill both output queue slots
+  serial.pushRx({KISS_FEND, KISS_CMD_SETHARDWARE, HW_CMD_SET_FEM_STATE, HW_FEM_RX_GAIN, HW_FEM_RX_GAIN, KISS_FEND});
+  modem.loop();  // FEM applied; reply remains pending in _fem_ops
+  ASSERT_TRUE(board.lna);
+  ASSERT_FALSE(modem.isTxBusy());
+
+  // Unblock so tryFlushFrames() clears host output before GetSensors is parsed,
+  // leaving _fem_op_count > 0 as the only active busy condition.
+  serial.blocked = false;
+  serial.pushRx({KISS_FEND, KISS_CMD_SETHARDWARE, HW_CMD_GET_SENSORS, 0x07, KISS_FEND});
+  modem.loop();
+  auto frames = serial.takeHardwareFrames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[0], (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_TX_BUSY}));
+  EXPECT_EQ(frames[1], (std::vector<uint8_t>{0x9F, 0x01, 0x01}));
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+
+  EXPECT_EQ(hw1({HW_CMD_GET_SENSORS, 0x07}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 1);
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsDrainsCompletedRxBeforeBegin) {
+  g_poll_modem = &modem;
+  g_poll_has_packet = true;
+  g_polls = 0;
+  modem.setPollRxCallback(fakePollRx);
+
+  int polls_before_begin = -1;
+  size_t bytes_written_before_begin = 0;
+  bool backed_up_before_begin = true;
+  sensors.on_begin = [&]() {
+    polls_before_begin = g_polls;
+    bytes_written_before_begin = serial.writtenBytes();
+    backed_up_before_begin = modem.isHostOutputBackedUp();
+  };
+
+  auto frames = hw({HW_CMD_GET_SENSORS, 0x07});
+  EXPECT_EQ(polls_before_begin, 1);
+  EXPECT_GT(bytes_written_before_begin, 0U);
+  EXPECT_FALSE(backed_up_before_begin);
+  EXPECT_EQ(g_polls, 1);
+  EXPECT_EQ(sensors.begin_calls, 1);
+  EXPECT_EQ(sensors.query_calls, 1);
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[0][0], HW_RESP_RX_META);
+  EXPECT_EQ(frames[1], (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_SENSORS)}));
+}
+
+TEST_F(KissHwControlTest, UninitializedGetSensorsSkipsBeginWhenRxDrainBacksUpHostOutput) {
+  g_poll_modem = &modem;
+  g_poll_has_packet = true;
+  g_polls = 0;
+  modem.setPollRxCallback(fakePollRx);
+
+  serial.blocked = true;
+  serial.pushRx({KISS_FEND, KISS_CMD_SETHARDWARE, HW_CMD_GET_SENSORS, 0x07, KISS_FEND});
+  modem.loop();
+  EXPECT_EQ(g_polls, 1);
+  EXPECT_EQ(sensors.begin_calls, 0);
+  EXPECT_EQ(sensors.query_calls, 0);
+
+  serial.blocked = false;
+  for (int i = 0; i < 5; i++) modem.loop();
+  auto frames = serial.takeHardwareFrames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[0][0], HW_RESP_RX_META);
+  EXPECT_EQ(frames[1], (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_TX_BUSY}));
 }
 
 }  // namespace
