@@ -20,6 +20,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
   - [GPS](#gps-when-gps-support-is-compiled-in)
   - [Sensors](#sensors-when-sensor-support-is-compiled-in)
   - [Bridge](#bridge-when-bridge-support-is-compiled-in)
+  - [Network time](#network-time)
   - [Ethernet](#ethernet-when-ethernet-support-is-compiled-in)
 
 ---
@@ -1321,6 +1322,30 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Note:** Returns an error on boards without power management support.
 
 ---
+
+### Network time
+
+Wi-Fi and Ethernet companion builds and RAK13800 Ethernet repeaters and room servers sync
+when the network gets an IP address and periodically thereafter. Each round makes up to
+four attempts, waiting 15 seconds between failed attempts. On ESP32 each attempt first
+tries the DHCP time server if available. If it fails, or on builds without a DHCP time
+server, the client tries the configured NTP host. The build flag `NTP_HOST` defaults to
+`pool.ntp.org`. Each server gets two seconds to reply. After four failed attempts the
+client waits for `NTP_SYNC_INTERVAL_MS`.
+
+- `ntp` or `ntp status` shows the last round's outcome when online: the accepted UTC epoch, a network failure, or a declined backward correction.
+- `ntp sync` requests a sync and allows a correction of any size in either direction. The command returns immediately.
+- `ntp host` shows the current DHCP time server, if available, and the configured NTP host.
+- `ntp host time.lan` sets the NTP host by saving a hostname or IPv4 address in the `ntp_host` preference. `ntp host reset` restores the build default. Both commands start a fresh sync round when NTP is enabled and the network is ready. The usual automatic clock-correction limits apply.
+- `ntp off` and `ntp on` disable or enable sync. The aliases `set ntp off` and `set ntp on` also work. The setting survives a reboot.
+
+NTP commands ignore letter case and trailing whitespace.
+
+The first successful sync after boot can also correct the clock in either direction. Later
+automatic syncs can advance it freely or step it back by up to `NTP_MAX_BACKSTEP_SECS`
+(default 120). A larger backward correction ends the round and can be applied with `ntp sync`.
+All replies must be at least as recent as 48 hours before the firmware build time.
+The [NTP helper header](../src/helpers/ntp/NtpClock.h) lists the build flags.
 
 ### Ethernet (when Ethernet support is compiled in)
 

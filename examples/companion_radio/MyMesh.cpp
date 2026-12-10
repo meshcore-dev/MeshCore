@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #endif
 #include <Mesh.h>
+#include <helpers/ntp/NtpClock.h>
 
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
@@ -2077,6 +2078,12 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     command += 3;
   }
 
+#if !defined(NTP_DISABLED) && (defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED))
+  if (ntp::handleCommand(command, reply, 160 - 3)) {  // allow for the reflected CLI prefix
+    if (_prefs.isDirty()) savePrefs();
+    return true;
+  }
+#endif
   if (_prefs.getRadioPrefs()->handleCommand(command, sender_timestamp, reply)) {  // is radio CLI command?
     if (_prefs.getRadioPrefs()->isDirty()) { savePrefs(); }
     return true;
