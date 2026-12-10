@@ -32,7 +32,24 @@ public:
     return "Seeed SenseCAP MeshTracker X1";
   }
 
-  void powerOff() override {
+  int buttonStateChanged() {
+  #ifdef BUTTON_PIN
+    uint8_t v = digitalRead(BUTTON_PIN);
+    if (v != btn_prev_state) {
+      btn_prev_state = v;
+      return (v == USER_BTN_PRESSED) ? 1 : -1;
+    }
+  #endif
+    return 0;
+  }
+
+  // Called by NRF52Board::powerOff() before SYSTEMOFF.
+  // Order matters: first let the base class shut down the LR2021
+  // (reset + sleep) and stop the GPS cleanly while everything is still
+  // powered, then cut the board-specific power rails.
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+
     #ifdef HAS_GPS
         digitalWrite(GPS_VRTC_EN, LOW);
         digitalWrite(GPS_RESET, LOW);
@@ -52,7 +69,9 @@ public:
     #ifdef PIN_3V3_EN
         digitalWrite(PIN_3V3_EN, LOW);
     #endif
+  }
 
+  void powerOff() override {
     // set led on and wait for button release before poweroff
     #ifdef LED_PIN
     digitalWrite(LED_PIN, HIGH);
@@ -68,6 +87,15 @@ public:
     nrf_gpio_cfg_sense_input(BUTTON_PIN, NRF_GPIO_PIN_PULLDOWN, NRF_GPIO_PIN_SENSE_HIGH);
     #endif
 
-    sd_power_system_off();
+    // Base implementation calls shutdownPeripherals() (our override above:
+    // LR2021 reset + sleep, GPS stop, then power rails off) and enters SYSTEMOFF.
+    // Previously sd_power_system_off() was called directly here, which
+    // skipped peripheral shutdown and left the board drawing ~10.8 mA.
+    NRF52Board::powerOff();
   }
+
+private:
+#ifdef BUTTON_PIN
+  uint8_t btn_prev_state = !USER_BTN_PRESSED;  // start as "not pressed"
+#endif
 };
