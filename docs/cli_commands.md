@@ -90,6 +90,27 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+### Update firmware over LoRa (mOTA)
+**Usage:**
+- `ota` or `ota status` - running firmware, current download, whether this node is serving updates to others
+- `ota ls` - list the updates other nodes nearby are offering (`ota neighbors` / `ota updates` also work)
+- `ota get <#> <flash|folder>` - download update `#` from the list (`ota pull` / `ota download` also work)
+- `ota install` - install a finished download (`ota apply` / `ota applydelta` also work)
+- `ota cancel` - drop the current download (`ota drop` / `ota stop` also work)
+- `ota config` - show the OTA settings
+- `ota config autofetch <off|any|signed>`
+- `ota config autoinstall <off|trusted>`
+- `ota config seed <off|normal|super>`
+- `ota config airtime <auto|1..100>`
+- `ota config advert <minutes>`, `ota config hops <0..8>`, `ota config checkpoint <blocks>`
+- `ota config consolepw <pw|none>` - password for the WiFi companion's OTA console
+- `ota key add <hex>`, `ota key rm <hex>`, `ota key` - trusted firmware signers
+- `ota help` - list the commands
+
+**Note:** Only present in firmware built with OTA over LoRa enabled (most ESP32 builds, and the nRF52 boards listed in `tools/mota/ota_boards.txt`). Unlike `start ota`, this downloads firmware from neighbouring nodes over the radio; nothing is installed unless you run `ota install` (or opt into `autoinstall`). Settings are stored in the OTA module's own file, not in the node preferences. See [the OTA user guide](ota_user_guide.md) for how to use it and [the protocol spec](ota_protocol.md) for the full command list.
+
+---
+
 ### Erase/Factory Reset
 **Usage:**
 - `erase`
