@@ -333,7 +333,20 @@ static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 static Adafruit_INA219 INA219_ALT((TELEM_INA219_ADDRESS == 0x40) ? 0x41 : 0x40);
 static Adafruit_INA219* active_ina219 = &INA219;
 
+// INA219 has no ID register, so Adafruit_INA219::begin() accepts any device
+// that ACKs. INA226, INA260 and INA3221 share its addresses and answer 0x5449
+// ("TI") at register 0xFE; reject those before begin() writes INA219 config.
+static bool is_ti_id_device(TwoWire* wire, uint8_t addr) {
+  wire->beginTransmission(addr);
+  wire->write(0xFE);
+  if (wire->endTransmission() != 0) return false;
+  if (wire->requestFrom(addr, (uint8_t)2) != 2) return false;
+  uint16_t id = ((uint16_t)wire->read() << 8) | wire->read();
+  return id == 0x5449;
+}
+
 static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
+  if (is_ti_id_device(wire, addr)) return 0;
   active_ina219 = (addr == TELEM_INA219_ADDRESS) ? &INA219 : &INA219_ALT;
   return active_ina219->begin(wire) ? 1 : 0;
 }
