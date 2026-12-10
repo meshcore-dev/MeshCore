@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/ui/RecentAdverts.h>
 #include "target.h"
 #include <time.h>
 #include <RTClib.h>
@@ -116,11 +117,6 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 }
 #endif
 
-struct AdvertPath {
-  char    name[32];
-  uint32_t recv_timestamp;
-};
-
 class HomeScreen : public UIScreen {
   enum HomePage {
     FIRST,
@@ -151,8 +147,7 @@ class HomeScreen : public UIScreen {
   NodePrefs* _node_prefs;
   uint8_t _page;
   bool _shutdown_init;
-  int recent_next_idx;
-  AdvertPath recent[UI_RECENT_LIST_SIZE];
+  RecentAdvertList<UI_RECENT_LIST_SIZE> recent;
 #if UI_DISCOVER_SCREEN
   DiscoveredNode discovered[DISCOVERED_NODES_TABLE_SIZE]; // not circular, latest discovered nodes are not kept
   uint32_t disc_node_req_tag = 0;
@@ -256,16 +251,10 @@ public:
      : _task(task), _rtc(rtc), _sensors(sensors), _node_prefs(node_prefs), _page(0),
        _shutdown_init(false), sensors_lpp(200)
   {
-    memset(recent, 0, sizeof(recent));
-    recent_next_idx = 0;
   }
 
   void addToRecents(ContactInfo &contact) {
-    auto p = &recent[recent_next_idx];
-    recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
-
-    StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
-    p->recv_timestamp = _rtc->getCurrentTime();
+    recent.add(contact.id.pub_key, contact.name, _rtc->getCurrentTime());
   }
 
 #if UI_DISCOVER_SCREEN
@@ -439,9 +428,9 @@ public:
     } else if (_page == HomePage::RECENT) {
       display.setColor(UIColor::primary_txt);
       int y = 20;
-      for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, k = (k + 1) % UI_RECENT_LIST_SIZE) {
-        auto a = &recent[k];
-        if (a->name[0] == 0) continue;  // empty slot
+      for (int i = 0; i < recent.count(); i++) {
+        auto a = &recent[i];
+        if (a->name[0] == 0) continue;  // empty name
         int secs = _rtc->getCurrentTime() - a->recv_timestamp;
         if (secs < 60) {
           sprintf(tmp, "%ds", secs);
