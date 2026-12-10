@@ -32,6 +32,15 @@ protected:
 
 public:
   bool hasConnection() const { return _interfaceManager->isConnected(); }
+  // Over USB serial isConnected() is always true, so without Bluetooth or WiFi
+  // the radio cannot tell whether an app is listening: it alerts anyway.
+  bool appHandlesAlerts() const {
+#if defined(BLE_PIN_CODE) || defined(ENABLE_WIFI_INTERFACE)
+    return hasConnection();
+#else
+    return false;
+#endif
+  }
   uint16_t getBattMilliVolts() const { return _board->getBattMilliVolts(); }
   bool isBluetoothEnabled() const { return _interfaceManager->isBluetoothEnabled(); }
   void enableBluetooth() { _interfaceManager->enableBluetooth(); }

@@ -552,7 +552,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
     _next_refresh = 100;  // trigger refresh
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::contactMessage);
   }
 }
@@ -567,7 +567,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
     _next_refresh = 100;  // trigger refresh
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::channelMessage);
   }
 }

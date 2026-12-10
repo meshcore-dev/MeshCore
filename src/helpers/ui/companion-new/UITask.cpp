@@ -961,7 +961,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
     }
   }
 
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::contactMessage);
   }
 }
@@ -981,7 +981,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
     }
   }
 
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::channelMessage);
   }
 }
