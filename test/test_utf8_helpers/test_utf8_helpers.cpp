@@ -2,6 +2,8 @@
 
 #include <helpers/UTF8Helpers.h>
 
+#include <string>
+
 TEST(UTF8Helpers, KeepsCompleteNameWithinLimit) {
   const char* name = "Example RPT 🔋🇵🇱";
 
@@ -35,4 +37,31 @@ TEST(UTF8Helpers, RejectsUnexpectedContinuationByte) {
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+static std::string toAscii(const char* src, size_t dest_size = 64) {
+  char dest[64];
+  mesh::utf8ToAscii(dest, src, dest_size);
+  return dest;
+}
+
+TEST(UTF8Helpers, AsciiDropsAccentsFromLatinLetters) {
+  EXPECT_EQ("Ca va? ete, noel, Ecole", toAscii("Ça va? été, noël, École"));
+  EXPECT_EQ("coeur, AEther, strasse", toAscii("cœur, Æther, straße"));
+}
+
+TEST(UTF8Helpers, AsciiMapsTypographicSigns) {
+  EXPECT_EQ("l'heure \"ok\" - fin...", toAscii("l\xE2\x80\x99heure \xC2\xAB" "ok\xC2\xBB \xE2\x80\x94 fin\xE2\x80\xA6"));
+}
+
+TEST(UTF8Helpers, AsciiShowsOtherCharactersAsQuestionMarks) {
+  EXPECT_EQ("RPT ?", toAscii("RPT 🔋"));
+  EXPECT_EQ("?", toAscii("❤️"));  // variation selector dropped
+  const char invalid[] = {'A', static_cast<char>(0x80), 'B', static_cast<char>(0xC3), 0};
+  EXPECT_EQ("A?B?", toAscii(invalid));
+}
+
+TEST(UTF8Helpers, AsciiStopsAtBufferSize) {
+  EXPECT_EQ("Ca v", toAscii("Ça va", 5));
+  EXPECT_EQ("ab..", toAscii("ab\xE2\x80\xA6", 5));
 }
