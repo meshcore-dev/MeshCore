@@ -41,6 +41,35 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
 DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
   if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
     if (pkt->path_len < MAX_PATH_SIZE) {
+      // The generic resend-cancel block further down is never reached for TRACE (this branch always
+      // returns). Do the same here: when a later hop's forward of a TRACE we already sent is overheard
+      // (isRetryMatch: same payload, longer SNR list with ours as prefix), drop our queued resend.
+      // Only for well-formed TRACE (plain SNR count, whole route entries, no more SNRs than hops) and
+      // only for non-terminal legs (a terminal-leg resend is never queued, see below).
+      // The received packet is processed normally afterwards.
+      if ((pkt->path_len & 0xC0) == 0 && pkt->payload_len >= 9 && _mgr->getOutboundTotal() > 0) {
+        uint8_t sz = pkt->payload[8] & 0x03;
+        uint16_t route_len = pkt->payload_len - 9;
+        if ((route_len % (1u << sz)) == 0 && ((uint16_t)pkt->path_len << sz) <= route_len) {
+          for (int qi = _mgr->getOutboundTotal() - 1; qi >= 0; qi--) {
+            Packet *q = _mgr->getOutboundByIdx(qi);
+            if (!q || q->sending_attempts == 0 || !q->isRouteDirect()) continue;
+            if (q->getPayloadType() != PAYLOAD_TYPE_TRACE || q->payload_len < 9) continue;
+            uint8_t qsz = q->payload[8] & 0x03;
+            if (((uint16_t)(q->path_len & 0x3F) << qsz) >= (uint16_t)(q->payload_len - 9)) continue;   // terminal leg
+            if (pkt->isRetryMatch(q)) {
+              noteResendEcho(q);   // the next hop echoes: per-next-hop echo feedback
+              Packet *removed = _mgr->removeOutboundByIdx(qi);
+              if (removed) {
+                MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): downstream forwarded queued TRACE resend, canceling",
+                                   getLogDateTime());
+                releasePacket(removed);
+              }
+              break;
+            }
+          }
+        }
+      }
       uint8_t i = 0;
       uint32_t trace_tag;
       memcpy(&trace_tag, &pkt->payload[i], 4); i += 4;
@@ -60,6 +89,17 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         // append SNR (Not hash!)
         pkt->path[pkt->path_len++] = (int8_t) (pkt->getSNR()*4);
 
+        // Last forwarding hop before the TRACE destination: the destination does not forward,
+        // so a retry could never be cancelled by overhearing a downstream forward. To avoid
+        // flooding the destination, send it once without retransmissions from this hop.
+        // Higher layers or the sender must retry the entire TRACE if needed.
+        // no_retry instead of pre-setting sending_attempts = max: a pre-set counter made the
+        // first send look like a resend, so it went through the resend LBT gate (IRQ or RSSI
+        // margin over the noise floor) instead of the normal one and was counted as a resend.
+        if (offset + (1 << path_sz) >= len) {
+          pkt->no_retry = true;
+        }
+
         uint32_t d = getDirectRetransmitDelay(pkt);
         return ACTION_RETRANSMIT_DELAYED(5, d);  // schedule with priority 5 (for now), maybe make configurable?
       }
@@ -75,7 +115,49 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
     return ACTION_RELEASE;
   }
 
-  if (pkt->isRouteDirect() && pkt->getPathHashCount() > 0) {
+  if (pkt->isRouteDirect()) {
+    const bool is_next_hop = (pkt->getPathHashCount() > 0) && self_id.isHashMatch(pkt->path, pkt->getPathHashSize());
+
+    // Only do this when the packet is NOT addressed to us as next hop to avoid dropping fresh packets.
+    if (!is_next_hop) {
+      // Check if the received packet is a downstream forward of one we recently sent;
+      // if yes, our hop was received, so remove our scheduled retransmit from the outbound queue.
+      // This runs for ANY path_len (including 0 = downstream relay forwarding to final destination),
+      // so that we cancel pending retries as soon as we overhear a relay forwarding our packet.
+      // Only QUEUED resends are examined: Dispatcher::loop() processes received packets only while
+      // no send is in progress, so there is no 'current outbound' packet to look at here.
+      //
+      // For TRACE packets we cannot use the packet hash, because TRACE appends SNR bytes
+      // and increments path_len per hop, which changes the hash. Packet::isRetryMatch()
+      // handles this by comparing payload and SNR prefix for TRACE, and hash for all others.
+      // A copy from UPSTREAM (the originator's or an earlier relay's resend) is the same message
+      // but must not cancel anything: isRetryMatch() only accepts a copy that is further down
+      // the path than our own.
+
+      if (_mgr->getOutboundTotal() > 0) {
+        for (int i = _mgr->getOutboundTotal() - 1; i >= 0; i--) {
+          Packet *queued_pkt = _mgr->getOutboundByIdx(i);
+          if (queued_pkt && queued_pkt->sending_attempts > 0 && queued_pkt->isRouteDirect()) {
+            if (pkt->isRetryMatch(queued_pkt)) {
+              noteResendEcho(queued_pkt);   // the next hop echoes: per-next-hop echo feedback
+              MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): downstream forwarded packet detected, canceling "
+                                 "retransmit (attempt=%d)",
+                                 getLogDateTime(), queued_pkt->sending_attempts);
+              Packet *removed = _mgr->removeOutboundByIdx(i);
+              if (removed) releasePacket(removed);
+              return ACTION_RELEASE; // don't process further: confirmed successful forwarding
+            }
+          }
+        }
+      }
+
+    }
+
+    // For direct packets with no relay hashes (zero-hop, addressed straight to us),
+    // no further path-based processing applies. A zero-hop ACK is handled where the flood ACKs
+    // are handled, in the switch below.
+    if (pkt->getPathHashCount() == 0) goto direct_path_done;
+
     // check for 'early received' ACK
     if (pkt->getPayloadType() == PAYLOAD_TYPE_ACK) {
       int i = 0;
@@ -86,13 +168,18 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       }
     }
 
-    if (self_id.isHashMatch(pkt->path, pkt->getPathHashSize()) && allowPacketForward(pkt)) {
+    if (is_next_hop && allowPacketForward(pkt)) {
       uint32_t d = getDirectRetransmitDelay(pkt);
       if (pkt->getPayloadType() == PAYLOAD_TYPE_MULTIPART) {
         return forwardMultipartDirect(pkt, d);
       } else if (pkt->getPayloadType() == PAYLOAD_TYPE_ACK) {
         if (!_tables->wasSeen(pkt)) {  // don't retransmit!
           _tables->markSeen(pkt);
+          // This ACK travels back along the return path with us as the next hop, i.e. it passes
+          // through the relay that delivered the message: proof that the destination received it.
+          // Cancel one pending final-hop resend, so that it is not sent needlessly. Only for the
+          // first copy: a repeated one must not cancel a second resend.
+          cancelPendingFinalHopResend();
           removeSelfFromPath(pkt);
           routeDirectRecvAcks(pkt, d);
         }
@@ -101,14 +188,30 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
       if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
+
+        // Detect the final relay hop: only our own hash remained in the path, so after
+        // removeSelfFromPath() the destination is reached implicitly (it lives in the payload
+        // dest_hash, not as a relay hash) and getPathHashCount() becomes 0. The normal resend
+        // guard (getPathHashCount() > 0) would then suppress any retransmit, leaving a lost
+        // final-hop TX unrecoverable at the relay layer. TXT_MSG destinations ACK receipt, so
+        // mark this packet to allow exactly one ACK-cancellable resend (see resendPacket() and
+        // cancelPendingFinalHopResend()): the resend self-cancels on the returning ACK, so the
+        // destination is not flooded.
+        if (pkt->getPathHashCount() == 1 && pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+          pkt->final_hop_ack_resend = true;
+        }
+
         removeSelfFromPath(pkt);
 
-        return ACTION_RETRANSMIT_DELAYED(0, d);  // Routed traffic is HIGHEST priority 
+        MESH_DEBUG_PRINTLN("Mesh::onRecvPacket(): prepare to repeat packet %s", pkt->getHashHex());
+
+        return ACTION_RETRANSMIT_DELAYED(0, d);  // Routed traffic is HIGHEST priority
       }
     }
     return ACTION_RELEASE;   // this node is NOT the next hop (OR this packet has already been forwarded), so discard.
   }
 
+direct_path_done:
   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
 
   DispatcherAction action = ACTION_RELEASE;
@@ -122,6 +225,14 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete ACK packet", getLogDateTime());
       } else if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
+        // An ACK heard straight from a neighbour, with no relay hashes yet. A destination that
+        // has no return path to the originator sends its ACK as a flood, so it arrives here and
+        // not in the direct branch above. It proves that a message we delivered as the final
+        // relay hop has arrived: cancel the pending final-hop resend. Checked here, before
+        // routeRecvPacket() appends this node's hash, and only for the first copy of the ACK.
+        if (pkt->getPathHashCount() == 0) {
+          cancelPendingFinalHopResend();
+        }
         onAckRecv(pkt, ack_crc);
         action = routeRecvPacket(pkt);
       }
@@ -338,6 +449,37 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
   uint8_t sz = pkt->getPathHashSize();
   for (int k = 0; k < pkt->getPathHashCount()*sz; k += sz) {  // shuffle path by 1 'entry'
     memcpy(&pkt->path[k], &pkt->path[k + sz], sz);
+  }
+}
+
+void Mesh::cancelPendingFinalHopResend() {
+  // A destination has ACKed receipt. ACKs are produced in delivery order, so the OLDEST pending
+  // final-hop resend is taken as the one for the message this ACK acknowledges (FIFO). Cancel
+  // exactly one — the earliest still-queued resend. Called when an ACK is heard straight from a
+  // neighbour (no relay hashes yet: the flood ACK of a destination without a return path, or a
+  // zero-hop direct ACK) and when an ACK travels back along the return path with us as next hop.
+  // The message is encrypted for the relay, so the ACK cannot be matched to it: an ACK for
+  // another message, or of another neighbour, can cancel this resend instead.
+  //
+  // The sending_attempts > 0 guard is essential: it selects only actual resends (the attempt
+  // counter is bumped in resendPacket() before re-queueing) and never the original final-hop
+  // forward, which is also flagged final_hop_ack_resend while it sits in the queue waiting to
+  // be TXed. Without it, an ACK arriving in that brief pre-TX window would cancel the delivery
+  // itself. (send_queue.add() appends, so index 0 is the oldest entry.)
+  //
+  // An in-flight resend (the 'outbound' packet, already on-air) is deliberately NOT touched:
+  // aborting a mid-TX send risks radio state, and the duplicate it delivers is harmless (the
+  // destination dedups via wasSeen). Only queued, not-yet-sent resends are cancelled.
+  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+    Packet* queued = _mgr->getOutboundByIdx(i);
+    if (queued && queued->final_hop_ack_resend && queued->sending_attempts > 0 &&
+        queued->isRouteDirect() && queued->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+      MESH_DEBUG_PRINTLN("%s Mesh::cancelPendingFinalHopResend(): ACK heard, canceling oldest "
+                         "final-hop resend (queued) %s", getLogDateTime(), queued->getHashHex());
+      Packet* removed = _mgr->removeOutboundByIdx(i);
+      if (removed) releasePacket(removed);
+      return;
+    }
   }
 }
 
