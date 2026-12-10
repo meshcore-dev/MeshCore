@@ -22,6 +22,7 @@
 #define RESP_SERVER_LOGIN_OK        0 // response to ANON_REQ
 
 #define LAZY_CONTACTS_WRITE_DELAY    5000
+#define LAZY_POSTS_WRITE_DELAY       5000
 
 struct ServerStats {
   uint16_t batt_milli_volts;
@@ -64,6 +65,7 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
   next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
 
   next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
+  dirty_posts_expiry = futureMillis(LAZY_POSTS_WRITE_DELAY);
   _num_posted++; // stats
   MESH_DEBUG_PRINTLN("room.post: next_post_idx=%d num_posted=%d push scheduled", next_post_idx, _num_posted);
 }
@@ -120,6 +122,62 @@ uint8_t MyMesh::getUnsyncedCount(ClientInfo *client) {
   return count;
 }
 
+void MyMesh::loadPosts() {
+  if (!_fs->exists(POSTS_FILE)) return;
+#if defined(RP2040_PLATFORM)
+  File file = _fs->open(POSTS_FILE, "r");
+#else
+  File file = _fs->open(POSTS_FILE);
+#endif
+  if (!file) return;
+
+  uint32_t latest = 0;
+  while (true) {
+    PostInfo p;
+    uint8_t text_len;
+
+    bool success = (file.read(p.author.pub_key, PUB_KEY_SIZE) == PUB_KEY_SIZE);
+    success = success && (file.read((uint8_t *)&p.post_timestamp, 4) == 4);
+    success = success && (file.read(&text_len, 1) == 1) && text_len <= MAX_POST_TEXT_LEN;
+    success = success && (file.read((uint8_t *)p.text, text_len) == text_len);
+
+    if (!success) break; // EOF
+
+    p.text[text_len] = 0;
+    posts[next_post_idx] = p; // file is oldest first, so the newest MAX_UNSYNCED_POSTS are kept
+    next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
+    if (p.post_timestamp > latest) latest = p.post_timestamp;
+  }
+  file.close();
+
+  // without a battery-backed RTC the clock restarts in the past; restored posts would never be
+  // pushed (and new ones would sort before them), so move it forward past the newest post
+  if (latest >= getRTCClock()->getCurrentTime()) {
+    getRTCClock()->setCurrentTime(latest + 1);
+  }
+  MESH_DEBUG_PRINTLN("room.post: loadPosts next_post_idx=%d latest=%u", next_post_idx, latest);
+}
+
+void MyMesh::savePosts() {
+  File file = openWrite(POSTS_FILE);
+  if (file) {
+    for (int k = 0, idx = next_post_idx; k < MAX_UNSYNCED_POSTS; k++) { // oldest first
+      auto p = &posts[idx];
+      idx = (idx + 1) % MAX_UNSYNCED_POSTS;
+      if (p->post_timestamp == 0) continue; // empty slot
+
+      uint8_t text_len = strlen(p->text);
+      bool success = (file.write(p->author.pub_key, PUB_KEY_SIZE) == PUB_KEY_SIZE);
+      success = success && (file.write((uint8_t *)&p->post_timestamp, 4) == 4);
+      success = success && (file.write(&text_len, 1) == 1);
+      success = success && (file.write((uint8_t *)p->text, text_len) == text_len);
+
+      if (!success) break; // write failed
+    }
+    file.close();
+  }
+}
+
 bool MyMesh::processAck(const uint8_t *data) {
   for (int i = 0; i < acl.getNumClients(); i++) {
     auto client = acl.getClientByIdx(i);
@@ -147,6 +205,17 @@ File MyMesh::openAppend(const char *fname) {
   return _fs->open(fname, "a");
 #else
   return _fs->open(fname, "a", true);
+#endif
+}
+
+File MyMesh::openWrite(const char *fname) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  _fs->remove(fname);
+  return _fs->open(fname, FILE_O_WRITE);
+#elif defined(RP2040_PLATFORM)
+  return _fs->open(fname, "w");
+#else
+  return _fs->open(fname, "w", true);
 #endif
 }
 
@@ -654,7 +723,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   last_millis = 0;
   uptime_millis = 0;
   next_local_advert = next_flood_advert = 0;
-  dirty_contacts_expiry = 0;
+  dirty_contacts_expiry = dirty_posts_expiry = 0;
   _logging = false;
   region_load_active = false;
   set_radio_at = revert_radio_at = 0;
@@ -718,6 +787,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
 
   acl.load(_fs, self_id);
   region_map.load(_fs);
+  loadPosts();
 
   // establish default-scope
   {
@@ -1087,6 +1157,12 @@ void MyMesh::loop() {
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
     acl.save(_fs, MyMesh::saveFilter);
     dirty_contacts_expiry = 0;
+  }
+
+  // is pending posts write needed?
+  if (dirty_posts_expiry && millisHasNowPassed(dirty_posts_expiry)) {
+    savePosts();
+    dirty_posts_expiry = 0;
   }
 
   // TODO: periodically check for OLD/inactive entries in known_clients[], and evict
