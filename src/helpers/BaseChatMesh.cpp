@@ -488,6 +488,7 @@ bool BaseChatMesh::onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_
     // also got an encoded ACK!
     if (processAck(extra) != NULL) {
       txt_send_timeout = 0;   // matched one we're waiting for, cancel timeout timer
+      onSessionKeyAcked(from);
     }
   } else if (extra_type == PAYLOAD_TYPE_RESPONSE && extra_len > 0) {
     if (extra_len >= 5 && extra[4] == RESP_TYPE_SESSION_KEY_ACCEPT && handleSessionKeyResponse(from, extra, extra_len)) {
@@ -503,6 +504,7 @@ void BaseChatMesh::onAckRecv(mesh::Packet* packet, uint32_t ack_crc) {
   ContactInfo* from;
   if ((from = processAck((uint8_t *)&ack_crc)) != NULL) {
     txt_send_timeout = 0;   // matched one we're waiting for, cancel timeout timer
+    onSessionKeyAcked(*from);
 
     if (packet->isRouteFlood() && from->out_path_len != OUT_PATH_UNKNOWN) {
       // we have direct path, but other node is still sending flood, so maybe they didn't receive reciprocal path properly(?)
@@ -1497,6 +1499,14 @@ void BaseChatMesh::checkSessionKeyTimeouts() {
       }
     }
   }
+}
+
+// An ACK proves the peer decrypted what we sent. ACKs themselves are not encrypted, so without this a peer that
+// only ever ACKs (one-way traffic) looks dead: stale after 50 sends, ECB after 100.
+void BaseChatMesh::onSessionKeyAcked(const ContactInfo& contact) {
+  auto entry = session_keys.findByPrefix(contact.id.pub_key);
+  // NOTE: once stale we're sending with the static secret, so an ACK says nothing about the session key
+  if (entry && entry->sends_since_last_recv < SESSION_KEY_STALE_THRESHOLD) entry->sends_since_last_recv = 0;
 }
 
 // Virtual overrides for session key decrypt path
