@@ -232,7 +232,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
                   }
                 }
               } else {
-                onPeerDataRecv(pkt, pkt->getPayloadType(), j, getPeerEncryptionKey(j, secret), data, len);
+                onPeerDataRecv(pkt, pkt->getPayloadType(), j, secret, data, len);
               }
               found = true;
               break;
