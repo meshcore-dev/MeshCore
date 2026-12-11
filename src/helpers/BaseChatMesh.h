@@ -172,6 +172,7 @@ protected:
   bool handleSessionKeyResponse(ContactInfo& contact, const uint8_t* data, uint8_t len);
   uint8_t handleIncomingSessionKeyInit(ContactInfo& from, uint32_t sender_timestamp, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf);
   void checkSessionKeyTimeouts();
+  void onSessionKeyAcked(const ContactInfo& contact);
 
   // Session key persistence helpers (for subclass to call)
   bool applyLoadedSessionKey(const uint8_t* rec) { return session_keys.applyRecord(rec); }
