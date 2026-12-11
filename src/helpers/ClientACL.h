@@ -96,7 +96,7 @@ public:
   void setRNG(mesh::RNG* rng) { _rng = rng; }
   uint16_t nextAeadNonceFor(const ClientInfo& client);
   void loadNonces();
-  void saveNonces();
+  bool saveNonces();
   void finalizeNonceLoad(bool needs_bump);
   bool isNonceDirty() const { return nonce_dirty; }
   void clearNonceDirty() {
@@ -113,15 +113,14 @@ public:
   void onSessionConfirmed(const uint8_t* pub_key);
   bool isSessionKeysDirty() const { return _session_keys_dirty; }
   void loadSessionKeys();
-  void saveSessionKeys();
+  bool saveSessionKeys();
 
 private:
   // Flash-backed session key wrappers
   SessionKeyEntry* findSessionKey(const uint8_t* pub_key);
   SessionKeyEntry* allocateSessionKey(const uint8_t* pub_key);
   void removeSessionKey(const uint8_t* pub_key);
-  bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix,
-      uint8_t* flags, uint16_t* nonce, uint8_t* session_key, uint8_t* prev_session_key);
+  bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix, uint8_t* rec);  // rec: SESSION_KEY_RECORD_SIZE
 
 public:
 
