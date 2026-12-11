@@ -9,6 +9,7 @@ public:
   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomLLCC68 *)_radio)->setFrequency(freq);
     ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
     ((CustomLLCC68 *)_radio)->setBandwidth(bw);
@@ -20,6 +21,11 @@ public:
 
   }
 
+  bool lastRxHadCRC() override {
+    bool crc = true;
+    ((CustomLLCC68 *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);
+    return crc;
+  }
   bool isReceivingPacket() override { 
     return ((CustomLLCC68 *)_radio)->isReceiving();
   }
@@ -35,8 +41,9 @@ public:
   }
   uint8_t getSpreadingFactor() const override { return ((CustomLLCC68 *)_radio)->spreadingFactor; }
 
-  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio); }
+  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
 
+  bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {
     return ((CustomLLCC68 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
   }
