@@ -5,9 +5,28 @@
 
 #ifdef THINKNODE_M1
 
+// The battery-backed RTC can leave SDA low across an MCU power cycle.
+// Clock out its remaining bits before Wire starts a blocking transaction.
+static void clearRtcBus() {
+  pinMode(PIN_WIRE_SDA, INPUT_PULLUP);
+  pinMode(PIN_WIRE_SCL, INPUT_PULLUP);
+  delayMicroseconds(5);
+
+  // Drive SCL low only. Release it to the pull-up so the RTC can stretch it.
+  digitalWrite(PIN_WIRE_SCL, LOW);
+  for (uint8_t pulses = 0; pulses < 9 && digitalRead(PIN_WIRE_SDA) == LOW &&
+                           digitalRead(PIN_WIRE_SCL) == HIGH; ++pulses) {
+    pinMode(PIN_WIRE_SCL, OUTPUT);
+    delayMicroseconds(5);
+    pinMode(PIN_WIRE_SCL, INPUT_PULLUP);
+    delayMicroseconds(10);
+  }
+}
+
 void ThinkNodeM1Board::begin() {
   NRF52Board::begin();
 
+  clearRtcBus();
   Wire.begin();
 
 #ifdef P_LORA_TX_LED
