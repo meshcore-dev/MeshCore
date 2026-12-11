@@ -92,6 +92,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
   uint32_t last_millis;
   uint64_t uptime_millis;
+  uint32_t clock_check_rtc;            // for detecting jumps of our clock (GPS, 'clock sync', ...)
+  unsigned long clock_check_millis;
+  uint32_t last_post_ts;               // newest post_timestamp handed out (post stamps must stay unique & increasing)
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
   bool region_load_active;
@@ -123,6 +126,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   void storePost(const mesh::Identity& author, const char* postData);
   void pushPostToClient(ClientInfo* client, PostInfo& post);
   uint8_t getUnsyncedCount(ClientInfo* client);
+  void checkClockJump();
+  void onClockJump(uint32_t old_now, uint32_t new_now);
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
   File openAppend(const char* fname);
