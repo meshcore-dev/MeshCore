@@ -11,6 +11,16 @@
 
 #define NONCE_RECORD_SIZE  (PEER_KEY_PREFIX_SIZE + 2)   // nonce files: [pub_prefix:8][nonce_ceiling:2]
 
+// Peers whose 1-byte hashes are equal derive the same message key and IV in both directions for a given nonce
+// (see Utils::aeadEncrypt), which matters most for session keys: both sides count up from 1 under one key.
+// For those pairs the nonce space is split: the side with the lower public key only uses even nonces, the
+// other side odd ones. Returns how far to advance from the 'last' used nonce (1 or 2).
+static inline uint8_t aeadNonceStep(uint16_t last, const uint8_t* self_pub, const uint8_t* peer_pub) {
+  if (self_pub == NULL || self_pub[0] != peer_pub[0]) return 1;
+  uint8_t want_odd = memcmp(self_pub, peer_pub, PUB_KEY_SIZE) > 0;
+  return (((last + 1) & 1) == want_odd) ? 1 : 2;
+}
+
 // offsets in a persisted record, see SessionKeyPool::encodeRecord()
 #define REC_FLAGS   PEER_KEY_PREFIX_SIZE
 #define REC_NONCE   (PEER_KEY_PREFIX_SIZE + 1)
@@ -39,9 +49,13 @@ struct SessionKeyEntry {
 
   // Makes sure the next nonce is covered by 'nonce_ceiling'. Returns true if the ceiling was raised, in which
   // case the caller must persist the entry BEFORE using the nonce (and restore 'nonce_ceiling' if that fails)
-  bool needsReserve() {
-    if (nonce < nonce_ceiling) return false;
-    nonce_ceiling = (nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : nonce + NONCE_RESERVE;
+  // 'step' is from aeadNonceStep()
+  bool hasReserved(uint8_t step) const { return (uint32_t)nonce + step <= nonce_ceiling; }
+  bool needsReserve(uint8_t step) {
+    if (hasReserved(step)) return false;
+    uint16_t ceiling = (nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : nonce + NONCE_RESERVE;
+    if (ceiling == nonce_ceiling) return false;   // nothing left to reserve
+    nonce_ceiling = ceiling;
     return true;
   }
 
