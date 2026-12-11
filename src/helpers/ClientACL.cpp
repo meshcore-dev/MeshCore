@@ -182,28 +182,31 @@ uint16_t ClientACL::nextAeadNonceFor(const ClientInfo& client) {
 
 bool ClientACL::loadNonceFromFlash(const uint8_t* prefix, uint16_t* nonce) {
   if (!_fs) return false;
-  File file = openReadOrTmp(_fs, "/s_nonces", "/s_nonces.tmp");
+  File file = openReadOrTmp(_fs, "/s_nonces2", "/s_nonces2.tmp");
   if (!file) return false;
   bool found = false;
-  uint8_t rec[6];
-  while (!found && file.read(rec, 6) == 6) {
-    found = (memcmp(rec, prefix, 4) == 0);
+  uint8_t rec[NONCE_RECORD_SIZE];
+  while (!found && file.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
+    found = (memcmp(rec, prefix, PEER_KEY_PREFIX_SIZE) == 0);
   }
   file.close();
-  if (found) memcpy(nonce, &rec[4], 2);
+  if (found) memcpy(nonce, &rec[PEER_KEY_PREFIX_SIZE], 2);
   return found;
 }
 
 void ClientACL::loadNonces() {
   if (!_fs) return;
-  File file = openReadOrTmp(_fs, "/s_nonces", "/s_nonces.tmp");
+  if (_fs->exists("/s_nonces")) _fs->remove("/s_nonces");         // files from test builds, with 4 byte key prefixes
+  if (_fs->exists("/s_sess_keys")) _fs->remove("/s_sess_keys");
+
+  File file = openReadOrTmp(_fs, "/s_nonces2", "/s_nonces2.tmp");
   if (file) {
-    uint8_t rec[6];  // 4-byte pub_key prefix + 2-byte nonce
-    while (file.read(rec, 6) == 6) {
+    uint8_t rec[NONCE_RECORD_SIZE];
+    while (file.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
       uint16_t nonce;
-      memcpy(&nonce, &rec[4], 2);
+      memcpy(&nonce, &rec[PEER_KEY_PREFIX_SIZE], 2);
       for (int i = 0; i < num_clients; i++) {
-        if (memcmp(clients[i].id.pub_key, rec, 4) == 0) {
+        if (memcmp(clients[i].id.pub_key, rec, PEER_KEY_PREFIX_SIZE) == 0) {
           clients[i].aead_nonce = nonce;   // continue from the ceiling, lower values may have been used
           break;
         }
@@ -221,31 +224,31 @@ void ClientACL::loadNonces() {
 
 bool ClientACL::saveNonces() {
   if (!_fs) return false;
-  recoverFile(_fs, "/s_nonces.tmp", "/s_nonces");
-  File file = openWrite(_fs, "/s_nonces.tmp");
+  recoverFile(_fs, "/s_nonces2.tmp", "/s_nonces2");
+  File file = openWrite(_fs, "/s_nonces2.tmp");
   if (!file) return false;
 
   bool success = true;
   for (int i = 0; success && i < num_clients; i++) {
-    uint8_t rec[6];
-    memcpy(rec, clients[i].id.pub_key, 4);
-    memcpy(&rec[4], &nonce_ceiling[i], 2);
-    success = (file.write(rec, 6) == 6);
+    uint8_t rec[NONCE_RECORD_SIZE];
+    memcpy(rec, clients[i].id.pub_key, PEER_KEY_PREFIX_SIZE);
+    memcpy(&rec[PEER_KEY_PREFIX_SIZE], &nonce_ceiling[i], 2);
+    success = (file.write(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE);
   }
   // keep the records of clients that are no longer in the table (most recently forgotten come first)
-  File old = openRead(_fs, "/s_nonces");
+  File old = openRead(_fs, "/s_nonces2");
   if (old) {
-    uint8_t rec[6];
+    uint8_t rec[NONCE_RECORD_SIZE];
     int num_kept = 0;
-    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, 6) == 6) {
-      if (getClient(rec, 4)) continue;
-      success = (file.write(rec, 6) == 6);
+    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
+      if (getClient(rec, PEER_KEY_PREFIX_SIZE)) continue;
+      success = (file.write(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE);
       num_kept++;
     }
     old.close();
   }
   file.close();
-  return success && replaceFile(_fs, "/s_nonces.tmp", "/s_nonces");
+  return success && replaceFile(_fs, "/s_nonces2.tmp", "/s_nonces2");
 }
 
 bool ClientACL::applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms) {
@@ -441,11 +444,11 @@ uint16_t ClientACL::peerEncryptionNonce(int peer_idx, const int* matching_indexe
 
 bool ClientACL::loadSessionKeyRecordFromFlash(const uint8_t* prefix, uint8_t* rec) {
   if (!_fs) return false;
-  File f = openReadOrTmp(_fs, "/s_sess_keys", "/s_sess_keys.tmp");
+  File f = openReadOrTmp(_fs, "/s_sess_keys2", "/s_sess_keys2.tmp");
   if (!f) return false;
   bool found = false;
   while (!found && readSessionKeyRecord(f, rec) > 0) {
-    found = (memcmp(rec, prefix, 4) == 0);
+    found = (memcmp(rec, prefix, PEER_KEY_PREFIX_SIZE) == 0);
   }
   f.close();
   return found;
@@ -485,7 +488,7 @@ void ClientACL::removeSessionKey(const uint8_t* pub_key) {
 
 void ClientACL::loadSessionKeys() {
   if (!_fs) return;
-  File file = openReadOrTmp(_fs, "/s_sess_keys", "/s_sess_keys.tmp");
+  File file = openReadOrTmp(_fs, "/s_sess_keys2", "/s_sess_keys2.tmp");
   if (!file) return;
   uint8_t rec[SESSION_KEY_RECORD_SIZE];
   while (readSessionKeyRecord(file, rec) > 0) {
@@ -499,14 +502,14 @@ bool ClientACL::saveSessionKeys() {
   if (!_fs) return false;
   uint8_t rec[SESSION_KEY_RECORD_SIZE];
   int len;
-  recoverFile(_fs, "/s_sess_keys.tmp", "/s_sess_keys");
+  recoverFile(_fs, "/s_sess_keys2.tmp", "/s_sess_keys2");
 
   // 1. count what will be written, so the oldest flash-only records can be dropped at the cap
   int total = 0;
   for (int i = 0; i < session_keys.getCount(); i++) {
     if (session_keys.encodeRecord(i, rec) > 0) total++;
   }
-  File rf = openRead(_fs, "/s_sess_keys");
+  File rf = openRead(_fs, "/s_sess_keys2");
   if (rf) {
     while (readSessionKeyRecord(rf, rec) > 0) {
       if (!session_keys.hasPrefix(rec) && !session_keys.isRemoved(rec)) total++;
@@ -516,10 +519,10 @@ bool ClientACL::saveSessionKeys() {
   int num_to_drop = total - MAX_SESSION_KEYS_FLASH;
 
   // 2. write merged file: kept flash-only records first, then the RAM pool
-  File wf = openWrite(_fs, "/s_sess_keys.tmp");
+  File wf = openWrite(_fs, "/s_sess_keys2.tmp");
   if (!wf) return false;
   bool success = true;
-  rf = openRead(_fs, "/s_sess_keys");
+  rf = openRead(_fs, "/s_sess_keys2");
   if (rf) {
     while (success && (len = readSessionKeyRecord(rf, rec)) > 0) {
       if (session_keys.hasPrefix(rec) || session_keys.isRemoved(rec)) continue;
@@ -534,7 +537,7 @@ bool ClientACL::saveSessionKeys() {
   }
   wf.close();
   memset(rec, 0, sizeof(rec));
-  if (!success || !replaceFile(_fs, "/s_sess_keys.tmp", "/s_sess_keys")) return false;
+  if (!success || !replaceFile(_fs, "/s_sess_keys2.tmp", "/s_sess_keys2")) return false;
 
   _session_keys_dirty = false;
   session_keys.clearRemoved();
