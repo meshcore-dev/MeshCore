@@ -385,12 +385,16 @@ File DataStore::openReadOrTmp(const char* filename, const char* tmp_name) {
 }
 
 void DataStore::loadNonces(DataStoreHost* host) {
-  File file = openReadOrTmp("/nonces", "/nonces.tmp");
+  FILESYSTEM* fs = _getContactsChannelsFS();
+  if (fs->exists("/nonces")) fs->remove("/nonces");         // files from test builds, with 4 byte key prefixes
+  if (fs->exists("/sess_keys")) fs->remove("/sess_keys");
+
+  File file = openReadOrTmp("/nonces2", "/nonces2.tmp");
   if (file) {
-    uint8_t rec[6];  // 4-byte pub_key prefix + 2-byte nonce
-    while (file.read(rec, 6) == 6) {
+    uint8_t rec[NONCE_RECORD_SIZE];
+    while (file.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
       uint16_t nonce;
-      memcpy(&nonce, &rec[4], 2);
+      memcpy(&nonce, &rec[PEER_KEY_PREFIX_SIZE], 2);
       host->onNonceLoaded(rec, nonce);
     }
     file.close();
@@ -399,47 +403,47 @@ void DataStore::loadNonces(DataStoreHost* host) {
 
 bool DataStore::saveNonces(DataStoreHost* host) {
   FILESYSTEM* fs = _getContactsChannelsFS();
-  recoverFile(fs, "/nonces.tmp", "/nonces");
-  File file = openWrite(fs, "/nonces.tmp");
+  recoverFile(fs, "/nonces2.tmp", "/nonces2");
+  File file = openWrite(fs, "/nonces2.tmp");
   if (!file) return false;
 
   bool success = true;
-  uint8_t rec[6];
+  uint8_t rec[NONCE_RECORD_SIZE];
   uint16_t nonce;
   for (int idx = 0; success && host->getNonceForSave(idx, rec, &nonce); idx++) {
-    memcpy(&rec[4], &nonce, 2);
-    success = (file.write(rec, 6) == 6);
+    memcpy(&rec[PEER_KEY_PREFIX_SIZE], &nonce, 2);
+    success = (file.write(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE);
   }
   // keep the records of peers that are no longer contacts (most recently forgotten come first)
-  File old = openRead(fs, "/nonces");
+  File old = openRead(fs, "/nonces2");
   if (old) {
     int num_kept = 0;
-    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, 6) == 6) {
+    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
       if (host->isNonceInRAM(rec)) continue;
-      success = (file.write(rec, 6) == 6);
+      success = (file.write(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE);
       num_kept++;
     }
     old.close();
   }
   file.close();
-  return success && replaceFile(fs, "/nonces.tmp", "/nonces");
+  return success && replaceFile(fs, "/nonces2.tmp", "/nonces2");
 }
 
 bool DataStore::loadNonceByPrefix(const uint8_t* prefix, uint16_t* nonce) {
-  File file = openReadOrTmp("/nonces", "/nonces.tmp");
+  File file = openReadOrTmp("/nonces2", "/nonces2.tmp");
   if (!file) return false;
   bool found = false;
-  uint8_t rec[6];
-  while (!found && file.read(rec, 6) == 6) {
-    found = (memcmp(rec, prefix, 4) == 0);
+  uint8_t rec[NONCE_RECORD_SIZE];
+  while (!found && file.read(rec, NONCE_RECORD_SIZE) == NONCE_RECORD_SIZE) {
+    found = (memcmp(rec, prefix, PEER_KEY_PREFIX_SIZE) == 0);
   }
   file.close();
-  if (found) memcpy(nonce, &rec[4], 2);
+  if (found) memcpy(nonce, &rec[PEER_KEY_PREFIX_SIZE], 2);
   return found;
 }
 
 void DataStore::loadSessionKeys(DataStoreHost* host) {
-  File file = openReadOrTmp("/sess_keys", "/sess_keys.tmp");
+  File file = openReadOrTmp("/sess_keys2", "/sess_keys2.tmp");
   if (!file) return;
   uint8_t rec[SESSION_KEY_RECORD_SIZE];
   while (readSessionKeyRecord(file, rec) > 0) {
@@ -453,14 +457,14 @@ bool DataStore::saveSessionKeys(DataStoreHost* host) {
   FILESYSTEM* fs = _getContactsChannelsFS();
   uint8_t rec[SESSION_KEY_RECORD_SIZE];
   int len;
-  recoverFile(fs, "/sess_keys.tmp", "/sess_keys");
+  recoverFile(fs, "/sess_keys2.tmp", "/sess_keys2");
 
   // 1. count what will be written, so the oldest flash-only records can be dropped at the cap
   int total = 0;
   for (int idx = 0; idx < MAX_SESSION_KEYS_RAM; idx++) {
     if (host->getSessionKeyForSave(idx, rec) > 0) total++;
   }
-  File rf = openRead(fs, "/sess_keys");
+  File rf = openRead(fs, "/sess_keys2");
   if (rf) {
     while (readSessionKeyRecord(rf, rec) > 0) {
       if (!host->isSessionKeyInRAM(rec) && !host->isSessionKeyRemoved(rec)) total++;
@@ -470,10 +474,10 @@ bool DataStore::saveSessionKeys(DataStoreHost* host) {
   int num_to_drop = total - MAX_SESSION_KEYS_FLASH;
 
   // 2. write merged file: kept flash-only records first, then the RAM pool
-  File wf = openWrite(fs, "/sess_keys.tmp");
+  File wf = openWrite(fs, "/sess_keys2.tmp");
   if (!wf) return false;
   bool success = true;
-  rf = openRead(fs, "/sess_keys");
+  rf = openRead(fs, "/sess_keys2");
   if (rf) {
     while (success && (len = readSessionKeyRecord(rf, rec)) > 0) {
       if (host->isSessionKeyInRAM(rec) || host->isSessionKeyRemoved(rec)) continue;
@@ -488,15 +492,15 @@ bool DataStore::saveSessionKeys(DataStoreHost* host) {
   }
   wf.close();
   memset(rec, 0, sizeof(rec));
-  return success && replaceFile(fs, "/sess_keys.tmp", "/sess_keys");
+  return success && replaceFile(fs, "/sess_keys2.tmp", "/sess_keys2");
 }
 
 bool DataStore::loadSessionKeyByPrefix(const uint8_t* prefix, uint8_t* rec) {
-  File f = openReadOrTmp("/sess_keys", "/sess_keys.tmp");
+  File f = openReadOrTmp("/sess_keys2", "/sess_keys2.tmp");
   if (!f) return false;
   bool found = false;
   while (!found && readSessionKeyRecord(f, rec) > 0) {
-    found = (memcmp(rec, prefix, 4) == 0);
+    found = (memcmp(rec, prefix, PEER_KEY_PREFIX_SIZE) == 0);
   }
   f.close();
   return found;

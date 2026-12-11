@@ -31,7 +31,7 @@ uint16_t BaseChatMesh::nextAeadNonceFor(const ContactInfo& contact) {
 
 bool BaseChatMesh::applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonce) {
   for (int i = 0; i < num_contacts; i++) {
-    if (memcmp(contacts[i].id.pub_key, pub_key_prefix, 4) == 0) {
+    if (memcmp(contacts[i].id.pub_key, pub_key_prefix, PEER_KEY_PREFIX_SIZE) == 0) {
       contacts[i].aead_nonce = nonce_ceiling[i] = nonce;   // continue from the ceiling, lower values may have been used
       return true;
     }
@@ -41,7 +41,7 @@ bool BaseChatMesh::applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonc
 
 bool BaseChatMesh::hasNonceEntry(const uint8_t* pub_key_prefix) const {
   for (int i = 0; i < num_contacts; i++) {
-    if (memcmp(contacts[i].id.pub_key, pub_key_prefix, 4) == 0) return true;
+    if (memcmp(contacts[i].id.pub_key, pub_key_prefix, PEER_KEY_PREFIX_SIZE) == 0) return true;
   }
   return false;
 }
@@ -58,7 +58,7 @@ void BaseChatMesh::seedNonceFor(int idx) {
 
 bool BaseChatMesh::getNonceEntry(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) {
   if (idx >= num_contacts) return false;
-  memcpy(pub_key_prefix, contacts[idx].id.pub_key, 4);
+  memcpy(pub_key_prefix, contacts[idx].id.pub_key, PEER_KEY_PREFIX_SIZE);
   *nonce = nonce_ceiling[idx];
   return true;
 }
@@ -1438,7 +1438,7 @@ void BaseChatMesh::checkSessionKeyTimeouts() {
       // Retry: find the contact and resend INIT
       ContactInfo* contact = nullptr;
       for (int j = 0; j < num_contacts; j++) {
-        if (memcmp(contacts[j].id.pub_key, entry->peer_pub_prefix, 4) == 0) {
+        if (memcmp(contacts[j].id.pub_key, entry->peer_pub_prefix, PEER_KEY_PREFIX_SIZE) == 0) {
           contact = &contacts[j];
           break;
         }
@@ -1471,8 +1471,8 @@ void BaseChatMesh::checkSessionKeyTimeouts() {
         entry->state = SESSION_STATE_ACTIVE;   // re-key failed: the established key is still good
       } else {
         // first negotiation failed: drop the entry, so the contact just stays on static ECDH
-        uint8_t prefix[4];
-        memcpy(prefix, entry->peer_pub_prefix, 4);
+        uint8_t prefix[PEER_KEY_PREFIX_SIZE];
+        memcpy(prefix, entry->peer_pub_prefix, PEER_KEY_PREFIX_SIZE);
         removeSessionKey(prefix);
         i--;   // entries shifted down
       }
