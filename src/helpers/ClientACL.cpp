@@ -389,7 +389,8 @@ uint16_t ClientACL::getEncryptionNonce(const ClientInfo& client) {
   }
   entry = findSessionKey(client.id.pub_key);
   // Progressive fallback: keep incrementing counter even when not using session key
-  if (entry && entry->sends_since_last_recv < 255) {
+  // (not for a key that has simply run out of nonces: that says nothing about whether the client is still there)
+  if (entry && entry->nonce < 0xFFFF && entry->sends_since_last_recv < 255) {
     entry->sends_since_last_recv++;
     if (entry->sends_since_last_recv >= SESSION_KEY_ABANDON_THRESHOLD) {
       int idx = &client - clients;

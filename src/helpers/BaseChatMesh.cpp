@@ -1248,9 +1248,11 @@ uint16_t BaseChatMesh::getEncryptionNonceFor(const ContactInfo& contact) {
     entry->nonce += aeadNonceStep(entry->nonce, self_id.pub_key, contact.id.pub_key);  // at the end of the range the key stops being usable → static ECDH
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
     nonce = entry->nonce;
-  } else if ((entry = findSessionKey(contact.id.pub_key)) != nullptr && entry->hasKey() && entry->sends_since_last_recv < 255) {
+  } else if ((entry = findSessionKey(contact.id.pub_key)) != nullptr && entry->hasKey() && entry->nonce < 0xFFFF
+             && entry->sends_since_last_recv < 255) {
     // Progressive fallback: keep incrementing counter even when not using session key
-    // (only for an established session; a pending first negotiation must not count towards ECB fallback)
+    // (only for an established session; a pending first negotiation must not count towards ECB fallback,
+    //  nor a key that has simply run out of nonces: that says nothing about whether the peer is still there)
     entry->sends_since_last_recv++;
     if (entry->sends_since_last_recv >= SESSION_KEY_ABANDON_THRESHOLD) {
       // Give up: clear AEAD capability and remove session key
