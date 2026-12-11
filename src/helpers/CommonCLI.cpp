@@ -978,7 +978,9 @@ void CommonCLI::handleRegionCmd(char* command, char* reply) {
       if (def == NULL) {
         def = _region_map->putRegion(parts[2], 0);  // auto-create the default region
       }
-      if (def) {
+      if (def && def->id == ANY_REGION_ID) {
+        strcpy(reply, "Err - fallback scope has no transport key");
+      } else if (def) {
         def->flags = 0;   // make sure allow flood enabled
         _region_map->setDefaultRegion(def);
         _callbacks->onDefaultRegionChanged(def);
