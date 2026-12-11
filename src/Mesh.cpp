@@ -174,13 +174,12 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
                 const uint8_t* prev_key = getPeerPrevSessionKey(j);
                 if (prev_key) {
                   len = Utils::aeadDecrypt(prev_key, data, macAndData, macAndDataLen, assoc, 3, dest_hash, src_hash);
-                  if (len > 0) {
-                    decoded_session = true;
-                    decoded_aead = true;
-                  }
+                  // NOTE: a decode with the old key must NOT confirm the new one (that drops the old key
+                  //   while the peer is still using it), so decoded_session stays false here.
+                  if (len > 0) decoded_aead = true;
                 }
               }
-              if (!decoded_session) {
+              if (len <= 0) {
                 // Session key failed — try static ECDH, then ECB
                 len = Utils::aeadDecrypt(secret, data, macAndData, macAndDataLen, assoc, 3, dest_hash, src_hash);
                 if (len > 0) {
