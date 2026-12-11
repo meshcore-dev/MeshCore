@@ -60,7 +60,7 @@ public:
   NodePrefs* getNodePrefs() { return &_prefs; }
   void savePrefs() override { _cli.savePrefs(_fs); }
   void onBeforeReboot() override {
-    if (acl.isNonceDirty()) acl.saveNonces();
+    if (acl.isSessionKeysDirty()) acl.saveSessionKeys();
   }
   bool formatFileSystem() override;
   void sendSelfAdvertisement(int delay_millis, bool flood) override;
@@ -158,7 +158,7 @@ private:
   CommonCLI _cli;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   unsigned long dirty_contacts_expiry;
-  unsigned long next_nonce_persist;
+  unsigned long next_sess_keys_persist;
   CayenneLPP telemetry;
   TransportKeyStore key_store;
   RegionMap region_map, temp_map;
