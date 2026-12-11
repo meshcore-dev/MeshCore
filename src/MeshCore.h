@@ -27,6 +27,7 @@
 // AEAD nonce persistence: flash holds a per-peer 'ceiling'. A nonce is only used if it's <= the ceiling in
 // flash, and every boot starts counting from that ceiling, so no reset (of any kind) can reuse a nonce.
 #define NONCE_RESERVE           64   // nonces reserved per flash write (and at most this many skipped per boot)
+#define NONCE_MAX_ORPHANS       64   // nonce records kept for peers we've since forgotten (the secret is the same if they return)
 
 // Session key negotiation (Phase 2)
 #define REQ_TYPE_SESSION_KEY_INIT   0x08
