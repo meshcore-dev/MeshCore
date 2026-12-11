@@ -21,6 +21,30 @@ struct SessionKeyEntry {
   uint8_t ephemeral_prv[PRV_KEY_SIZE]; // initiator-only: ephemeral private key (zeroed after use)
   uint8_t ephemeral_pub[PUB_KEY_SIZE]; // initiator-only: ephemeral public key
   uint32_t last_used;                // LRU counter (higher = more recent)
+
+  bool hasKey() const { return nonce > 0; }   // nonce is 0 only until a key has been established
+
+  // Responder: install a freshly negotiated key.
+  // The old key stays valid for decode (DUAL_DECODE) only if there IS a confirmed old key, otherwise
+  // prev_session_key would be all zeroes, ie. a key anyone can use.
+  void installNewKey(const uint8_t* new_key) {
+    if (state == SESSION_STATE_ACTIVE || (state == SESSION_STATE_INIT_SENT && hasKey())) {
+      memcpy(prev_session_key, session_key, SESSION_KEY_SIZE);
+      state = SESSION_STATE_DUAL_DECODE;
+    } else if (state != SESSION_STATE_DUAL_DECODE) {
+      memset(prev_session_key, 0, SESSION_KEY_SIZE);
+      state = SESSION_STATE_ACTIVE;   // no old key, so nothing to dual-decode
+    }
+    // else: already DUAL_DECODE (INIT retry), keep prev_session_key. It's the key the peer is still using,
+    //       the current session_key was never confirmed.
+    memcpy(session_key, new_key, SESSION_KEY_SIZE);
+    nonce = 1;
+    sends_since_last_recv = 0;
+    retries_left = 0;
+    timeout_at = 0;
+    memset(ephemeral_prv, 0, sizeof(ephemeral_prv));
+    memset(ephemeral_pub, 0, sizeof(ephemeral_pub));
+  }
 };
 
 class SessionKeyPool {
@@ -142,7 +166,12 @@ public:
     auto e = allocate(pub_key_prefix);
     if (!e) return false;
     e->nonce = nonce;
-    e->state = (flags & SESSION_FLAG_PREV_VALID) ? SESSION_STATE_DUAL_DECODE : SESSION_STATE_ACTIVE;
+    e->state = SESSION_STATE_ACTIVE;
+    if (flags & SESSION_FLAG_PREV_VALID) {
+      for (int i = 0; i < SESSION_KEY_SIZE; i++) {   // never dual-decode with an all-zero prev key
+        if (prev_session_key[i]) { e->state = SESSION_STATE_DUAL_DECODE; break; }
+      }
+    }
     e->sends_since_last_recv = 0;
     e->retries_left = 0;
     e->timeout_at = 0;

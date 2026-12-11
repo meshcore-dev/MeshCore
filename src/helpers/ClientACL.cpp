@@ -273,20 +273,14 @@ int ClientACL::handleSessionKeyInit(const ClientInfo* client, const uint8_t* eph
   }
   memset(ephemeral_secret, 0, PUB_KEY_SIZE);
 
-  // 4. Store in pool (dual-decode: new key active, old key still valid)
+  // 4. Store in pool (new key active; a confirmed old key, if any, stays valid for decode)
   auto entry = allocateSessionKey(client->id.pub_key);
   if (!entry) {
     memset(new_session_key, 0, SESSION_KEY_SIZE);
     return 0;
   }
 
-  if (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE) {
-    memcpy(entry->prev_session_key, entry->session_key, SESSION_KEY_SIZE);
-  }
-  memcpy(entry->session_key, new_session_key, SESSION_KEY_SIZE);
-  entry->nonce = 1;
-  entry->state = SESSION_STATE_DUAL_DECODE;
-  entry->sends_since_last_recv = 0;
+  entry->installNewKey(new_session_key);
   memset(new_session_key, 0, SESSION_KEY_SIZE);
 
   // 5. Persist immediately
