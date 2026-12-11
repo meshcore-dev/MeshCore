@@ -9,8 +9,15 @@
 #define SESSION_STATE_ACTIVE      3  // session key confirmed and in use
 
 
+#define NONCE_RECORD_SIZE  (PEER_KEY_PREFIX_SIZE + 2)   // nonce files: [pub_prefix:8][nonce_ceiling:2]
+
+// offsets in a persisted record, see SessionKeyPool::encodeRecord()
+#define REC_FLAGS   PEER_KEY_PREFIX_SIZE
+#define REC_NONCE   (PEER_KEY_PREFIX_SIZE + 1)
+#define REC_KEY     (PEER_KEY_PREFIX_SIZE + 3)
+
 struct SessionKeyEntry {
-  uint8_t peer_pub_prefix[4];       // first 4 bytes of peer's public key
+  uint8_t peer_pub_prefix[PEER_KEY_PREFIX_SIZE];  // start of peer's public key
   uint8_t session_key[SESSION_KEY_SIZE];
   uint8_t prev_session_key[SESSION_KEY_SIZE];
   uint16_t nonce;                    // last used session key nonce (starts at 1)
@@ -65,7 +72,7 @@ class SessionKeyPool {
   uint32_t lru_counter;
 
   // Track prefixes removed since last save, so merge-save doesn't resurrect them
-  uint8_t removed_prefixes[MAX_SESSION_KEYS_RAM][4];
+  uint8_t removed_prefixes[MAX_SESSION_KEYS_RAM][PEER_KEY_PREFIX_SIZE];
   int removed_count;
 
   void touch(SessionKeyEntry* entry) {
@@ -82,7 +89,7 @@ public:
 
   SessionKeyEntry* findByPrefix(const uint8_t* pub_key) {
     for (int i = 0; i < count; i++) {
-      if (memcmp(entries[i].peer_pub_prefix, pub_key, 4) == 0) {
+      if (memcmp(entries[i].peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE) == 0) {
         touch(&entries[i]);
         return &entries[i];
       }
@@ -93,7 +100,7 @@ public:
   // Lookup without updating LRU — use during save/merge to avoid perturbing eviction order
   bool hasPrefix(const uint8_t* pub_key) const {
     for (int i = 0; i < count; i++) {
-      if (memcmp(entries[i].peer_pub_prefix, pub_key, 4) == 0) return true;
+      if (memcmp(entries[i].peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE) == 0) return true;
     }
     return false;
   }
@@ -107,7 +114,7 @@ public:
     if (count < MAX_SESSION_KEYS_RAM) {
       auto e = &entries[count++];
       memset(e, 0, sizeof(*e));
-      memcpy(e->peer_pub_prefix, pub_key, 4);
+      memcpy(e->peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE);
       touch(e);
       return e;
     }
@@ -123,17 +130,17 @@ public:
     }
     if (evict_idx < 0) evict_idx = 0;  // all INIT_SENT — shouldn't happen, fall back to [0]
     memset(&entries[evict_idx], 0, sizeof(entries[evict_idx]));
-    memcpy(entries[evict_idx].peer_pub_prefix, pub_key, 4);
+    memcpy(entries[evict_idx].peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE);
     touch(&entries[evict_idx]);
     return &entries[evict_idx];
   }
 
   void remove(const uint8_t* pub_key) {
     for (int i = 0; i < count; i++) {
-      if (memcmp(entries[i].peer_pub_prefix, pub_key, 4) == 0) {
+      if (memcmp(entries[i].peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE) == 0) {
         // Track removed prefix for merge-save
         if (removed_count < MAX_SESSION_KEYS_RAM) {
-          memcpy(removed_prefixes[removed_count++], entries[i].peer_pub_prefix, 4);
+          memcpy(removed_prefixes[removed_count++], entries[i].peer_pub_prefix, PEER_KEY_PREFIX_SIZE);
         }
         // Shift remaining entries down
         count--;
@@ -148,7 +155,7 @@ public:
 
   bool isRemoved(const uint8_t* pub_key_prefix) const {
     for (int i = 0; i < removed_count; i++) {
-      if (memcmp(removed_prefixes[i], pub_key_prefix, 4) == 0) return true;
+      if (memcmp(removed_prefixes[i], pub_key_prefix, PEER_KEY_PREFIX_SIZE) == 0) return true;
     }
     return false;
   }
@@ -159,9 +166,9 @@ public:
   SessionKeyEntry* getByIdx(int idx) { return (idx >= 0 && idx < count) ? &entries[idx] : nullptr; }
 
   // Persistence — variable-length records:
-  //   [pub_prefix:4][flags:1][nonce:2][session_key:32][prev_session_key:32 if flags & PREV_VALID]
+  //   [pub_prefix:8][flags:1][nonce:2][session_key:32][prev_session_key:32 if flags & PREV_VALID]
   static int recordLen(const uint8_t* rec) {
-    return (rec[4] & SESSION_FLAG_PREV_VALID) ? SESSION_KEY_RECORD_SIZE : SESSION_KEY_RECORD_MIN_SIZE;
+    return (rec[REC_FLAGS] & SESSION_FLAG_PREV_VALID) ? SESSION_KEY_RECORD_SIZE : SESSION_KEY_RECORD_MIN_SIZE;
   }
 
   // Returns record length, or 0 if there is nothing to persist for this slot.
@@ -169,24 +176,24 @@ public:
   int encodeRecord(int idx, uint8_t* rec) const {
     if (idx < 0 || idx >= count || !entries[idx].hasKey()) return 0;
     auto& e = entries[idx];
-    memcpy(rec, e.peer_pub_prefix, 4);
-    rec[4] = (e.state == SESSION_STATE_DUAL_DECODE) ? SESSION_FLAG_PREV_VALID : 0;
-    memcpy(&rec[5], &e.nonce_ceiling, 2);   // NOT the nonce: next boot starts from the ceiling
-    memcpy(&rec[7], e.session_key, SESSION_KEY_SIZE);
-    if (rec[4] & SESSION_FLAG_PREV_VALID) memcpy(&rec[7 + SESSION_KEY_SIZE], e.prev_session_key, SESSION_KEY_SIZE);
+    memcpy(rec, e.peer_pub_prefix, PEER_KEY_PREFIX_SIZE);
+    rec[REC_FLAGS] = (e.state == SESSION_STATE_DUAL_DECODE) ? SESSION_FLAG_PREV_VALID : 0;
+    memcpy(&rec[REC_NONCE], &e.nonce_ceiling, 2);   // NOT the nonce: next boot starts from the ceiling
+    memcpy(&rec[REC_KEY], e.session_key, SESSION_KEY_SIZE);
+    if (rec[REC_FLAGS] & SESSION_FLAG_PREV_VALID) memcpy(&rec[REC_KEY + SESSION_KEY_SIZE], e.prev_session_key, SESSION_KEY_SIZE);
     return recordLen(rec);
   }
 
   bool applyRecord(const uint8_t* rec) {
     auto e = allocate(rec);
     if (!e) return false;
-    memcpy(&e->nonce, &rec[5], 2);
+    memcpy(&e->nonce, &rec[REC_NONCE], 2);
     e->nonce_ceiling = e->nonce;
-    memcpy(e->session_key, &rec[7], SESSION_KEY_SIZE);
+    memcpy(e->session_key, &rec[REC_KEY], SESSION_KEY_SIZE);
     memset(e->prev_session_key, 0, SESSION_KEY_SIZE);
     e->state = SESSION_STATE_ACTIVE;
-    if (rec[4] & SESSION_FLAG_PREV_VALID) {
-      const uint8_t* prev = &rec[7 + SESSION_KEY_SIZE];
+    if (rec[REC_FLAGS] & SESSION_FLAG_PREV_VALID) {
+      const uint8_t* prev = &rec[REC_KEY + SESSION_KEY_SIZE];
       for (int i = 0; i < SESSION_KEY_SIZE; i++) {   // never dual-decode with an all-zero prev key
         if (prev[i]) { e->state = SESSION_STATE_DUAL_DECODE; break; }
       }
@@ -205,7 +212,7 @@ public:
 // Returns its length, or 0 on EOF or a truncated record.
 template <typename F> static int readSessionKeyRecord(F& f, uint8_t* rec) {
   if (f.read(rec, SESSION_KEY_RECORD_MIN_SIZE) != SESSION_KEY_RECORD_MIN_SIZE) return 0;
-  if (rec[4] & SESSION_FLAG_PREV_VALID) {
+  if (rec[REC_FLAGS] & SESSION_FLAG_PREV_VALID) {
     if (f.read(&rec[SESSION_KEY_RECORD_MIN_SIZE], SESSION_KEY_SIZE) != SESSION_KEY_SIZE) return 0;
   }
   return SessionKeyPool::recordLen(rec);
