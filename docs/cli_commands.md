@@ -6,6 +6,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 - [Operational](#operational)
 - [Neighbors](#neighbors-repeater-only)
+- [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
 - [Information](#info)
@@ -129,6 +130,19 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+## Posts (Room Server Only)
+
+### Post a message as the room server
+**Usage:**
+- `room.post <message>`
+
+**Parameters:**
+- `message`: The text of the post
+
+**Note:** The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.
+
+---
+
 ## Statistics
 
 ### Clear Stats
@@ -141,6 +155,19 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `stats-core`
 
 **Serial Only:** Yes
+
+**Note:** Output format: `{"battery_mv":<mV>,"uptime_secs":<secs>,"errors":<flags>,"queue_len":<count>}`
+
+**Note:** `errors` is a bitmask shown as "Debug flags" in the app's repeater status.
+
+| Value | Flag | Meaning |
+|-------|------|---------|
+| 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
+| 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
+| 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+| 8 | `ERR_EVENT_WATCHDOG_RESET` | nRF52 only: the watchdog restarted the node. Shown in the app's repeater status, not by `stats-core`. |
+
+Flags stay set until the node reboots or `clear stats` is run. `clear stats` doesn't clear `ERR_EVENT_WATCHDOG_RESET`.
 
 ---
 
@@ -215,6 +242,10 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Note:** Requires reboot to apply
 
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
+
 ---
 
 #### View or change this node's transmit power
@@ -229,7 +260,9 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Default:** Varies by board
 
-**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output. Refer to the node's manual for the correct setting to use. **Setting a value too high may violate the laws in your country.**
+**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output.
+Refer to the node's manual for the correct setting to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -243,6 +276,10 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `sf`: Spreading factor (5-12)
 - `cr`: Coding rate (5-8)
 - `timeout_mins`: Duration in minutes (must be > 0)
+
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
 
 **Note:** This is not saved to preferences and will clear on reboot
 
@@ -397,6 +434,23 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 **Set by build flag:** `ROOM_PASSWORD` (Room Server only)
 
 **Default:** `<blank>`
+
+---
+
+#### View or change this node's read-only password
+**Usage:**
+- `get ro.password`
+- `set ro.password <password>`
+- `set ro.password` (clears it)
+
+**Parameters:**
+- `password`: Read-only password, must differ from the admin and guest passwords
+
+**Default:** `<blank>` (read-only logins disabled)
+
+**Note:** Repeater and Sensor only. Logins with this password get the read-only role (full telemetry, subscriptions) but are not saved to the ACL, so changing it revokes access after the next reboot. On a sensor, location is withheld from these logins.
+
+**Note:** On a sensor, a blank guest password disables guest logins.
 
 ---
 
@@ -574,6 +628,9 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - `set dutycycle 1` — 1% duty cycle (strictest EU requirement)
 
 > **Note:** Added in firmware v1.15.0
+
+**Notes:** Refer to the node's manual for the correct settings to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -1092,7 +1149,7 @@ region save
 ---
 
 #### GPS anti-spoofing guard (When built with `GPS_GUARD`)
-With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
+With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: a position on Earth (latitude within ±90°, longitude within ±180°), at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
 
 GPS time is written to the clock only while such a fix is current, never earlier than the firmware build date, and, once the clock holds a plausible time (from the build date to 10 years after it), only within `GPS_GUARD_TIME_MAX_STEP` seconds for the first sync and within clock drift (`GPS_GUARD_TIME_DRIFT_BASE` s + `GPS_GUARD_TIME_DRIFT_PPM`) afterwards. Setting the clock manually (`time`, `clock sync`) resets that anchor. A clock outside that window (e.g. a bogus date in 2080) is corrected by the first trusted fix.
 

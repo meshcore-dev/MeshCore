@@ -80,6 +80,20 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 
 ---
 
+#### View or change the buzzer state
+**Usage:**
+- `get buzzer`
+- `set buzzer <state>`
+
+**Parameters:**
+- `state`: `on`|`off`
+
+**Default:** `on`
+
+**Note:** Only available on boards with a buzzer (`PIN_BUZZER`). This is the same setting as the buzzer toggle in the device UI.
+
+---
+
 ### Radio
 
 Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
@@ -574,6 +588,21 @@ If `backlight_delay` is set to `0` then this setting has no effect, backlight wo
 If disabled, when screen is shut the displays stays on screen and is not updated (an sleep icons covers battery to show the screen is sleeping).
 
 When screen is blanked, the controller is also put into hibernation, which should preserve the screen a little and some battery ...
+
+---
+
+#### Keep message previews when the eink screen turns off
+**Usage:**
+- `set ui.auto_off_keep_msgs <state>`
+- `get ui.auto_off_keep_msgs`
+
+**Parameters:**
+- `state`: `0` (disable) or `1` (enable)
+
+**Default:** `1`
+
+**Note:**
+Only has an effect when `ui.auto_off_blank` is enabled. If the message preview screen is showing when the screen turns off, it is left on screen instead of being blanked.
 
 ---
 
