@@ -1395,6 +1395,11 @@ uint8_t BaseChatMesh::handleIncomingSessionKeyInit(ContactInfo& from, uint32_t s
   // a replayed INIT would make us switch to a key the peer doesn't have
   if (existing && sender_timestamp <= existing->last_init_timestamp) return 0;
 
+  // Both sides initiated at the same time. Answering each other would leave two different keys, so the
+  // side with the lower public key ignores the other's INIT, and the other side accepts (dropping its own).
+  if (existing && existing->state == SESSION_STATE_INIT_SENT
+      && memcmp(self_id.pub_key, from.id.pub_key, PUB_KEY_SIZE) < 0) return 0;
+
   // 1. Generate ephemeral keypair B
   uint8_t seed[SEED_SIZE];
   getRNG()->random(seed, SEED_SIZE);
