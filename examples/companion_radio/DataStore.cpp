@@ -256,6 +256,45 @@ bool DataStore::savePrefs(NodePrefs& _prefs) {
   return false;
 }
 
+#define BATT_STATE_FILE      "/batt_gauge"
+#define BATT_STATE_TMP_FILE  "/batt_gauge.tmp"
+
+int DataStore::loadBatteryState(uint8_t* dest, int max_len) {
+  _fs->remove(BATT_STATE_TMP_FILE);
+  File file = openRead(_fs, BATT_STATE_FILE);
+  if (!file) return 0;
+  int len = file.size();
+  int want = len < max_len ? len : max_len;
+  if ((int)file.read(dest, want) != want) len = 0;
+  file.close();
+  return len;
+}
+
+static bool fileMatches(File& file, const uint8_t* src, int len) {
+  if (!file) return false;
+  bool success = (int)file.size() == len;
+  for (int i = 0; i < len && success; i++) {
+    success = file.read() == src[i];
+  }
+  file.close();
+  return success;
+}
+
+bool DataStore::saveBatteryState(const uint8_t* src, int len) {
+  File file = openWrite(_fs, BATT_STATE_TMP_FILE);
+  if (!file) return false;
+  bool success = file.write(src, len) == (size_t)len;
+  file.close();
+  if (!success) return false;
+
+  // the nRF52 core drops sync errors on close, so check the tmp before it replaces the last good record
+  file = openRead(_fs, BATT_STATE_TMP_FILE);
+  if (!fileMatches(file, src, len) || !_fs->rename(BATT_STATE_TMP_FILE, BATT_STATE_FILE)) return false;
+
+  file = openRead(_fs, BATT_STATE_FILE);
+  return fileMatches(file, src, len);
+}
+
 void DataStore::loadContacts(DataStoreHost* host) {
 File file = openRead(_getContactsChannelsFS(), "/contacts3");
     if (file) {

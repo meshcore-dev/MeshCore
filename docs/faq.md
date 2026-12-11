@@ -84,6 +84,7 @@ A list of frequently-asked questions and answers for MeshCore
     - [7.6. Q: How do I connect to the companion via Wi-Fi, e.g. using a Heltec V3?](#76-q-how-do-i-connect-to-the-companion-via-wi-fi-eg-using-a-heltec-v3)
     - [7.7. Q: I have a Station G2, or a Heltec V4, or an Ikoka Stick, or a radio with an EByte E22-900M30S or an EByte E22-900M33S module, what should their transmit power be set to?](#77-q-i-have-a-station-g2-or-a-heltec-v4-or-an-ikoka-stick-or-a-radio-with-an-ebyte-e22-900m30s-or-an-ebyte-e22-900m33s-module-what-should-their-transmit-power-be-set-to)
     - [7.8. Q: How do I use Ethernet with a RAK4631?](#78-q-how-do-i-use-ethernet-with-a-rak4631)
+    - [7.9. Q: How accurate is the Wio Tracker L1 Pro battery percentage, and how is it calibrated?](#79-q-how-accurate-is-the-wio-tracker-l1-pro-battery-percentage-and-how-is-it-calibrated)
 
 ## 1. Introduction
 
@@ -847,3 +848,6 @@ Flash one of the Ethernet-enabled firmware variants:
 - Use the `eth.status` CLI command to check connection status and see the assigned IP address.
 
 ---
+
+### 7.9. Q: How accurate is the Wio Tracker L1 Pro battery percentage, and how is it calibrated?
+**A:** The L1 Pro companion estimates remaining charge from modeled radio, display and GPS use, so its percentage and usable capacity are approximate. It learns the usable capacity from every discharge that runs from a full charge to the automatic low-battery shutdown. See the [battery gauge guide](wio_tracker_l1_battery.md) for details and the limits of the estimate.
