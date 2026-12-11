@@ -1181,15 +1181,14 @@ SessionKeyEntry* BaseChatMesh::findSessionKey(const uint8_t* pub_key) {
   if (entry) return entry;
 
   // Cache miss — try flash
-  uint8_t flags; uint16_t nonce;
-  uint8_t sk[SESSION_KEY_SIZE], psk[SESSION_KEY_SIZE];
-  if (!loadSessionKeyRecordFromFlash(pub_key, &flags, &nonce, sk, psk)) return nullptr;
+  uint8_t rec[SESSION_KEY_RECORD_SIZE];
+  if (!loadSessionKeyRecordFromFlash(pub_key, rec)) return nullptr;
 
   // Save dirty evictee before overwriting
   if (session_keys.isFull() && session_keys_dirty) {
     mergeAndSaveSessionKeys();
   }
-  session_keys.applyLoaded(pub_key, flags, nonce, sk, psk);
+  session_keys.applyRecord(rec);
   return session_keys.findByPrefix(pub_key);
 }
 
@@ -1532,15 +1531,4 @@ uint16_t BaseChatMesh::getPeerEncryptionNonce(int peer_idx) {
   if (i >= 0 && i < num_contacts)
     return getEncryptionNonceFor(contacts[i]);
   return getPeerNextAeadNonce(peer_idx);
-}
-
-// Session key persistence helpers (delegated to subclass for file I/O)
-bool BaseChatMesh::applyLoadedSessionKey(const uint8_t* pub_key_prefix, uint8_t flags, uint16_t nonce,
-                                          const uint8_t* session_key, const uint8_t* prev_session_key) {
-  return session_keys.applyLoaded(pub_key_prefix, flags, nonce, session_key, prev_session_key);
-}
-
-bool BaseChatMesh::getSessionKeyEntry(int idx, uint8_t* pub_key_prefix, uint8_t* flags, uint16_t* nonce,
-                                       uint8_t* session_key, uint8_t* prev_session_key) {
-  return session_keys.getEntryForSave(idx, pub_key_prefix, flags, nonce, session_key, prev_session_key);
 }
