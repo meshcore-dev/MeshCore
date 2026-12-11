@@ -57,7 +57,6 @@ public:
   virtual void sleep(uint32_t secs) override;
   virtual void loop() override;
   bool isExternalPowered() override;
-  void enterLightSleep(uint32_t secs, int pin_wake_btn = -1) { sleep(secs); }
   void initWatchdogTimer(uint32_t timeout_ms);
   void feedWatchdogTimer();
 
