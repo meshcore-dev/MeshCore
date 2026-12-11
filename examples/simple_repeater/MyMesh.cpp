@@ -847,7 +847,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       if (data[4] == REQ_TYPE_SESSION_KEY_INIT && len >= 37) {
         memcpy(reply_data, &timestamp, 4);
         reply_data[4] = RESP_TYPE_SESSION_KEY_ACCEPT;
-        int n = acl.handleSessionKeyInit(client, &data[5], &reply_data[5], getRNG());
+        int n = acl.handleSessionKeyInit(client, timestamp, &data[5], &reply_data[5], getRNG());
         reply_len = (n > 0) ? 5 + n : 0;
         use_static_secret = true;  // ACCEPT must use static secret (initiator doesn't have session key yet)
       } else {

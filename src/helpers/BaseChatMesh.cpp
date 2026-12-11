@@ -416,7 +416,7 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     if (len >= 5 + PUB_KEY_SIZE && data[4] == REQ_TYPE_SESSION_KEY_INIT) {
       memcpy(temp_buf, &sender_timestamp, 4);
       temp_buf[4] = RESP_TYPE_SESSION_KEY_ACCEPT;
-      uint8_t n = handleIncomingSessionKeyInit(from, &data[5], &temp_buf[5]);
+      uint8_t n = handleIncomingSessionKeyInit(from, sender_timestamp, &data[5], &temp_buf[5]);
       if (n > 0) {
         reply_len = 5 + n;
         use_static_secret = true;  // ACCEPT must use static secret (initiator doesn't have session key yet)
@@ -1390,7 +1390,11 @@ bool BaseChatMesh::handleSessionKeyResponse(ContactInfo& contact, const uint8_t*
   return true;
 }
 
-uint8_t BaseChatMesh::handleIncomingSessionKeyInit(ContactInfo& from, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf) {
+uint8_t BaseChatMesh::handleIncomingSessionKeyInit(ContactInfo& from, uint32_t sender_timestamp, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf) {
+  auto existing = findSessionKey(from.id.pub_key);
+  // a replayed INIT would make us switch to a key the peer doesn't have
+  if (existing && sender_timestamp <= existing->last_init_timestamp) return 0;
+
   // 1. Generate ephemeral keypair B
   uint8_t seed[SEED_SIZE];
   getRNG()->random(seed, SEED_SIZE);
@@ -1423,6 +1427,7 @@ uint8_t BaseChatMesh::handleIncomingSessionKeyInit(ContactInfo& from, const uint
   }
 
   entry->installNewKey(new_session_key);
+  entry->last_init_timestamp = sender_timestamp;
   memset(new_session_key, 0, SESSION_KEY_SIZE);
 
   // 5. Persist immediately

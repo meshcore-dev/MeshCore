@@ -27,6 +27,7 @@ struct SessionKeyEntry {
   uint8_t retries_left;              // remaining INIT retries this round
   unsigned long timeout_at;          // millis timestamp for INIT timeout
   uint32_t init_tag;                 // initiator-only: tag of the INIT we sent, the ACCEPT must echo it
+  uint32_t last_init_timestamp;      // responder-only: sender timestamp of the last INIT accepted (RAM only)
   uint8_t ephemeral_prv[PRV_KEY_SIZE]; // initiator-only: ephemeral private key (zeroed after use)
   uint8_t ephemeral_pub[PUB_KEY_SIZE]; // initiator-only: ephemeral public key
   uint32_t last_used;                // LRU counter (higher = more recent)

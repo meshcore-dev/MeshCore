@@ -90,7 +90,7 @@ public:
   bool saveNonces();
 
   // Session key support (Phase 2)
-  int handleSessionKeyInit(const ClientInfo* client, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf, mesh::RNG* rng);
+  int handleSessionKeyInit(const ClientInfo* client, uint32_t sender_timestamp, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf, mesh::RNG* rng);
   const uint8_t* getSessionKey(const uint8_t* pub_key);
   const uint8_t* getPrevSessionKey(const uint8_t* pub_key);
   const uint8_t* getEncryptionKey(const ClientInfo& client);
