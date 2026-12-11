@@ -284,7 +284,12 @@ bool ClientACL::applyPermissions(const mesh::LocalIdentity& self_id, const uint8
 
 // --- Session key support (Phase 2) ---
 
-int ClientACL::handleSessionKeyInit(const ClientInfo* client, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf, mesh::RNG* rng) {
+int ClientACL::handleSessionKeyInit(const ClientInfo* client, uint32_t sender_timestamp, const uint8_t* ephemeral_pub_A, uint8_t* reply_buf, mesh::RNG* rng) {
+  auto existing = findSessionKey(client->id.pub_key);
+  // a replayed INIT would make us switch to a key the client doesn't have
+  // (the caller's own timestamp check doesn't survive a reboot, and not every caller rejects an equal timestamp)
+  if (existing && sender_timestamp <= existing->last_init_timestamp) return 0;
+
   // 1. Generate ephemeral keypair B
   uint8_t seed[SEED_SIZE];
   rng->random(seed, SEED_SIZE);
@@ -316,6 +321,7 @@ int ClientACL::handleSessionKeyInit(const ClientInfo* client, const uint8_t* eph
   }
 
   entry->installNewKey(new_session_key);
+  entry->last_init_timestamp = sender_timestamp;
   memset(new_session_key, 0, SESSION_KEY_SIZE);
 
   // 5. Persist immediately
