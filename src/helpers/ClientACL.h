@@ -106,6 +106,7 @@ private:
   SessionKeyEntry* usableSessionKey(const ClientInfo& client, bool reserve);
   SessionKeyEntry* allocateSessionKey(const uint8_t* pub_key);
   void removeSessionKey(const uint8_t* pub_key);
+  bool loadNonceFromFlash(const uint8_t* pub_key_prefix, uint16_t* nonce);
   bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix, uint8_t* rec);  // rec: SESSION_KEY_RECORD_SIZE
 
 public:

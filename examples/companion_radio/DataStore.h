@@ -13,6 +13,7 @@ public:
   virtual bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) =0;
   virtual bool onNonceLoaded(const uint8_t* pub_key_prefix, uint16_t nonce) { return false; }
   virtual bool getNonceForSave(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) { return false; }
+  virtual bool isNonceInRAM(const uint8_t* pub_key_prefix) { return false; }
   // session key records are variable length, up to SESSION_KEY_RECORD_SIZE (see SessionKeyPool.h)
   virtual bool onSessionKeyLoaded(const uint8_t* rec) { return false; }
   virtual int getSessionKeyForSave(int idx, uint8_t* rec) { return 0; }   // returns record length, 0 if slot is empty
@@ -48,6 +49,7 @@ public:
   void saveChannels(DataStoreHost* host);
   void loadNonces(DataStoreHost* host);
   bool saveNonces(DataStoreHost* host);
+  bool loadNonceByPrefix(const uint8_t* prefix, uint16_t* nonce);
   void loadSessionKeys(DataStoreHost* host);
   bool saveSessionKeys(DataStoreHost* host);
   bool loadSessionKeyByPrefix(const uint8_t* prefix, uint8_t* rec);

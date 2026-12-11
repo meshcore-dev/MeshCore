@@ -172,6 +172,7 @@ protected:
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
   bool onNonceLoaded(const uint8_t* pub_key_prefix, uint16_t nonce) override { return applyLoadedNonce(pub_key_prefix, nonce); }
   bool getNonceForSave(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) override { return getNonceEntry(idx, pub_key_prefix, nonce); }
+  bool isNonceInRAM(const uint8_t* pub_key_prefix) override { return hasNonceEntry(pub_key_prefix); }
   bool onSessionKeyLoaded(const uint8_t* rec) override { return applyLoadedSessionKey(rec); }
   int getSessionKeyForSave(int idx, uint8_t* rec) override { return getSessionKeyRecord(idx, rec); }
   bool isSessionKeyInRAM(const uint8_t* pub_key_prefix) override;
@@ -221,6 +222,10 @@ private:
   void saveChannels() { _store->saveChannels(this); }
   void saveContacts();
   bool persistNonces() override { return _store->saveNonces(this); }
+  bool loadNonceFromFlash(const uint8_t* pub_key_prefix, uint16_t* nonce) override {
+    // during begin() loadNonces() does this for all contacts in one pass
+    return _nonces_loaded && _store->loadNonceByPrefix(pub_key_prefix, nonce);
+  }
   bool saveSessionKeys() {
     if (!_store->saveSessionKeys(this)) return false;
     clearSessionKeysDirty();
@@ -258,6 +263,7 @@ private:
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
   unsigned long next_sess_keys_persist;
+  bool _nonces_loaded;
 
   TransportKey send_scope;
 
