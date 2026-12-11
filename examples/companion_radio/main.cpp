@@ -72,7 +72,45 @@ MultiSerialInterface interface_manager;
 // include usb interface
 #if defined(ENABLE_USB_INTERFACE)
   #include <helpers/ArduinoSerialInterface.h>
+  // The ESP32 transports with native USB (CDC-on-boot), named once here:
+  //   COMPANION_USB_HWCDC        USB-Serial-JTAG (ARDUINO_USB_MODE == 1)
+  //   COMPANION_USB_TINYUSB_OTG  USB-OTG with the TinyUSB CDC stack
+  // Neither is defined on a UART-backed Serial (no CDC-on-boot), nor on
+  // nRF52/RP2040, whose TinyUSB-CDC has its own branch below.
+  #if defined(ESP32) && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    #if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE == 1
+      #define COMPANION_USB_HWCDC
+    #else
+      #define COMPANION_USB_TINYUSB_OTG
+      #include <tusb.h>    // tud_cdc_n_connected(): the predicate USBCDC::write() gates on, see setup()
+    #endif
+  #endif
   ArduinoSerialInterface usb_serial_interface;
+  #ifndef USB_CLIENT_IDLE_TIMEOUT
+    // how long a USB client is still considered present after its last frame,
+    // for targets which cannot report DTR (see setConnectedCheck below)
+    #define USB_CLIENT_IDLE_TIMEOUT   (10*60*1000UL)
+  #endif
+  #if defined(COMPANION_USB_HWCDC)
+  #include <helpers/UsbLinkDebounce.h>
+  // Debounced link state: the HWCDC indication drops out on isolated missed
+  // SOF ticks, and acting on a single false sample retires a live session
+  // (the debounce itself is UsbLinkDebounce).
+  #define USB_LINK_DOWN_CONFIRM_MS  500
+  static UsbLinkDebounce usb_link(USB_LINK_DOWN_CONFIRM_MS);
+  static bool usb_link_up() {
+    if (usb_link.sample((bool)Serial, millis(), usb_serial_interface.getFrameCount())) return true;
+
+    // Confirmed. Retire the activity mark HERE, not from the outer loop: any
+    // caller may be the one that confirms it, and a link that returns before
+    // the loop looks again would otherwise cancel the pending loss and leave
+    // the next session inheriting eligibility it never earned.
+    if (usb_serial_interface.hasActivity()) {
+      usb_serial_interface.resetActivity();
+    }
+    return false;
+  }
+  #endif
 #endif
 
 // include ethernet interface
@@ -137,6 +175,12 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
+#if defined(COMPANION_USB_HWCDC)
+  // BEFORE begin(): setTxBufferSize() frees the old ring without masking the
+  // HWCDC interrupt, so resizing a live buffer can hand a TX-empty ISR freed
+  // memory. While the ISR is still inactive the same call is harmless.
+  Serial.setTxBufferSize(4096);
+#endif
   Serial.begin(115200);
   board.begin();
 
@@ -267,6 +311,67 @@ void setup() {
 // add usb interface
 #if defined(ENABLE_USB_INTERFACE)
   usb_serial_interface.begin(Serial);
+  // NOTE: flow control is enabled per transport below, NOT unconditionally.
+  // It must only run on native CDC links; on a UART-backed Serial (no
+  // CDC-on-boot) it would pace and drop against a buffer whose size the sketch
+  // may change, while isConnected() there has no link state to go by and
+  // always answers "connected". Whole-frame drop and pacing further need a TX
+  // buffer that can hold a whole frame: that holds on HWCDC (4096 bytes) and
+  // nRF52/RP2040 (256), but not on ESP32 TinyUSB-OTG (64-byte FIFO), where the
+  // buffer never reaches whole-frame size, so only the no-session drop is
+  // effective there.
+#if defined(COMPANION_USB_HWCDC)
+  // ESP32 USB-Serial-JTAG (HWCDC): has NO DTR concept -- (bool)Serial is true
+  // as soon as the host has merely enumerated the device (SOF/IN-EMPTY), and
+  // write() blocks up to 100ms per call against a stalled host with only a
+  // 256 byte TX buffer. Bigger buffer + short timeout + activity-based
+  // connection detection (a real client must have sent a frame recently).
+  // whole-frame writes (a frame waits at most SERIAL_TX_WAIT_MS for room) +
+  // pacing of the contact sync stream: prevents torn frames / blocking writes
+  // when the host stalls or nothing drains the port
+  usb_serial_interface.enableFlowControl(true);
+  Serial.setTxTimeoutMs(5);   // buffer was sized before begin(), see setup()
+  usb_serial_interface.setConnectedCheck([]() {
+    return usb_link_up() && usb_serial_interface.frameWithin(USB_CLIENT_IDLE_TIMEOUT);
+  });
+  // Push notifications must survive a client that only listens, so the session
+  // does not use the ten minute window above (which ages out a client that
+  // left without unplugging): once a real frame has arrived it stands until
+  // the link drops. resetActivity() clears the activity flag on link-down, so
+  // this does not resurrect a ghost session.
+  usb_serial_interface.setEstablishedCheck([]() {
+    return usb_link_up() && usb_serial_interface.hasActivity();
+  });
+#elif defined(COMPANION_USB_TINYUSB_OTG)
+  // ESP32 USB-OTG (TinyUSB CDC): USBCDC::operator bool() is NOT the right test --
+  // it only turns true once the host asserts DTR *and* RTS. Clients that leave
+  // RTS low on purpose (the usual way to keep the auto-reset circuit on these
+  // boards quiet) can exchange data perfectly well, and would have every reply
+  // silently dropped. USBCDC::write() and availableForWrite() gate on
+  // tud_cdc_n_connected(): the port is mounted, not suspended, and DTR is set.
+  // The connection state uses the same predicate, so it cannot say "connected"
+  // while writes are refused; the raw DTR bit would stay latched across a
+  // suspend-only cable pull. A suspended port reads as link loss, as on HWCDC.
+  // Queried live rather than latched from the line-state event, because USB is
+  // up before setup() runs -- a host that asserts DTR before we could register
+  // a handler would never be seen, and USBCDC suppresses duplicate events.
+  usb_serial_interface.enableFlowControl(true);
+  usb_serial_interface.setConnectedCheck([]() {
+    return tud_cdc_n_connected(0);
+  });
+#elif defined(NRF52_PLATFORM) || defined(RP2040_PLATFORM)
+  // TinyUSB-CDC: (bool)Serial reflects real DTR (host has the port open); a
+  // false "always connected" would hide the BLE pairing PIN on the display
+  // and suppress new-message notifications.
+  // (classic ESP32 with a UART bridge keeps the old assume-connected behaviour
+  //  AND stays without flow control -- see the note above)
+  usb_serial_interface.enableFlowControl(true);
+  usb_serial_interface.setConnectedCheck([]() { return (bool)Serial; });
+  // RP2040: A host that suspends the bus reads as no session here ((bool)Serial
+  // is false while suspended), so pushes are dropped before SerialUSB::write(),
+  // which would have asked the host for a USB remote wakeup. That frame was
+  // lost there too; waking the host safely needs changes in the core.
+#endif
   interface_manager.addInterface(InterfaceType::USB, &usb_serial_interface);
 #endif
 
@@ -335,6 +440,22 @@ void setup() {
 // Work that must keep running even while the UI is blocked (e.g. by an e-ink refresh).
 // Called from loop() and from the display busy hook, so both always run the same set.
 static void loopCore() {
+#if defined(COMPANION_USB_HWCDC)
+  // HWCDC: client activity must not survive the USB session it happened in.
+  // (bool)Serial goes true on mere enumeration, so without this a re-plug
+  // within the 10min activity window counts as "client connected" before the
+  // new session has sent a single frame. Poll the link so a loss is noticed
+  // even when nothing else asks: the retirement itself happens inside
+  // usb_link_up(), at the moment the loss is confirmed. Nothing is drained and
+  // the parser is not touched.
+  // Known limit: a host SUSPEND reads as link-down too -- HWCDC has no DTR,
+  // and a suspended host and a pulled cable both just stop the SOF ticks -- so
+  // the session is retired. After a resume the client gets no pushes until it
+  // sends one frame; local alerts (buzzer, display wake) follow the strict
+  // connection test, isConnected(), and so keep firing until the client has
+  // sent that frame.
+  (void)usb_link_up();
+#endif
   the_mesh.loop();
   interface_manager.loop();
   sensors.loop();
