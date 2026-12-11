@@ -158,20 +158,24 @@ ClientInfo* ClientACL::putClient(const mesh::Identity& id, uint8_t init_perms, b
   if (_rng) {
     c->aead_nonce = (uint16_t)_rng->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
   }
-  nonce_at_last_persist[idx] = c->aead_nonce;
+  nonce_ceiling[idx] = c->aead_nonce;
   return c;
 }
 
 uint16_t ClientACL::nextAeadNonceFor(const ClientInfo& client) {
-  uint16_t nonce = client.nextAeadNonce();
-  if (nonce != 0) {
-    int idx = &client - clients;
-    if (idx >= 0 && idx < num_clients &&
-        (uint16_t)(client.aead_nonce - nonce_at_last_persist[idx]) >= NONCE_PERSIST_INTERVAL) {
-      nonce_dirty = true;
+  int idx = &client - clients;
+  if (idx < 0 || idx >= num_clients) return 0;
+  if (!(client.flags & CONTACT_FLAG_AEAD) || client.aead_nonce == 0xFFFF) return 0;   // no AEAD, or exhausted (use ECB)
+
+  if (client.aead_nonce >= nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
+    uint16_t prev = nonce_ceiling[idx];
+    nonce_ceiling[idx] = (client.aead_nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : client.aead_nonce + NONCE_RESERVE;
+    if (!saveNonces()) {
+      nonce_ceiling[idx] = prev;
+      return 0;
     }
   }
-  return nonce;
+  return ++client.aead_nonce;
 }
 
 void ClientACL::loadNonces() {
@@ -184,12 +188,18 @@ void ClientACL::loadNonces() {
       memcpy(&nonce, &rec[4], 2);
       for (int i = 0; i < num_clients; i++) {
         if (memcmp(clients[i].id.pub_key, rec, 4) == 0) {
-          clients[i].aead_nonce = nonce;
+          clients[i].aead_nonce = nonce;   // continue from the ceiling, lower values may have been used
           break;
         }
       }
     }
     file.close();
+  }
+  for (int i = 0; i < num_clients; i++) {
+    if (clients[i].aead_nonce == 0 && _rng) {   // nothing in flash for this client
+      clients[i].aead_nonce = (uint16_t)_rng->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
+    }
+    nonce_ceiling[i] = clients[i].aead_nonce;
   }
 }
 
@@ -203,46 +213,11 @@ bool ClientACL::saveNonces() {
   for (int i = 0; success && i < num_clients; i++) {
     uint8_t rec[6];
     memcpy(rec, clients[i].id.pub_key, 4);
-    memcpy(&rec[4], &clients[i].aead_nonce, 2);
+    memcpy(&rec[4], &nonce_ceiling[i], 2);
     success = (file.write(rec, 6) == 6);
   }
   file.close();
-  if (!success || !replaceFile(_fs, "/s_nonces.tmp", "/s_nonces")) return false;
-
-  for (int i = 0; i < num_clients; i++) nonce_at_last_persist[i] = clients[i].aead_nonce;
-  nonce_dirty = false;
-  return true;
-}
-
-void ClientACL::finalizeNonceLoad(bool needs_bump) {
-  for (int i = 0; i < num_clients; i++) {
-    if (needs_bump) {
-      uint16_t old = clients[i].aead_nonce;
-      clients[i].aead_nonce += NONCE_BOOT_BUMP;
-      if (clients[i].aead_nonce == 0) clients[i].aead_nonce = 1;
-      if (clients[i].aead_nonce < old) {
-        MESH_DEBUG_PRINTLN("AEAD nonce wrapped after boot bump for client: %02x%02x%02x%02x",
-          clients[i].id.pub_key[0], clients[i].id.pub_key[1],
-          clients[i].id.pub_key[2], clients[i].id.pub_key[3]);
-      }
-    }
-    nonce_at_last_persist[i] = clients[i].aead_nonce;
-  }
-  nonce_dirty = false;
-
-  // Apply boot bump to session key nonces too
-  if (needs_bump) {
-    for (int i = 0; i < session_keys.getCount(); i++) {
-      auto entry = session_keys.getByIdx(i);
-      if (entry && (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE)) {
-        uint16_t old_nonce = entry->nonce;
-        entry->nonce += NONCE_BOOT_BUMP;
-        if (entry->nonce <= old_nonce) {
-          entry->nonce = 65535;  // wrapped — force exhaustion so renegotiation happens
-        }
-      }
-    }
-  }
+  return success && replaceFile(_fs, "/s_nonces.tmp", "/s_nonces");
 }
 
 bool ClientACL::applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms) {
@@ -258,7 +233,7 @@ bool ClientACL::applyPermissions(const mesh::LocalIdentity& self_id, const uint8
     int i = c - clients;
     while (i < num_clients) {
       clients[i] = clients[i + 1];
-      nonce_at_last_persist[i] = nonce_at_last_persist[i + 1];
+      nonce_ceiling[i] = nonce_ceiling[i + 1];
       i++;
     }
     memset(&clients[num_clients], 0, sizeof(ClientInfo));
@@ -336,26 +311,36 @@ const uint8_t* ClientACL::getPrevSessionKey(const uint8_t* pub_key) {
   return nullptr;
 }
 
-const uint8_t* ClientACL::getEncryptionKey(const ClientInfo& client) {
+// Returns the session key entry to encrypt with, or NULL if the static secret should be used.
+// With 'reserve', makes sure the next nonce is covered by flash first.
+SessionKeyEntry* ClientACL::usableSessionKey(const ClientInfo& client, bool reserve) {
   auto entry = findSessionKey(client.id.pub_key);
-  if (entry && (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE)
-      && entry->sends_since_last_recv < SESSION_KEY_STALE_THRESHOLD
-      && entry->nonce < 65535) {
-    return entry->session_key;
+  if (!entry || (entry->state != SESSION_STATE_ACTIVE && entry->state != SESSION_STATE_DUAL_DECODE)
+      || entry->sends_since_last_recv >= SESSION_KEY_STALE_THRESHOLD
+      || entry->nonce >= 65535) {
+    return nullptr;
   }
-  return client.shared_secret;
+  if (reserve) {
+    uint16_t prev = entry->nonce_ceiling;
+    if (entry->needsReserve() && !saveSessionKeys()) entry->nonce_ceiling = prev;
+  }
+  return entry->nonce < entry->nonce_ceiling ? entry : nullptr;
+}
+
+// NOTE: always call this BEFORE getEncryptionNonce(). This reserves the nonce, that one consumes it.
+const uint8_t* ClientACL::getEncryptionKey(const ClientInfo& client) {
+  auto entry = usableSessionKey(client, true);
+  return entry ? entry->session_key : client.shared_secret;
 }
 
 uint16_t ClientACL::getEncryptionNonce(const ClientInfo& client) {
-  auto entry = findSessionKey(client.id.pub_key);
-  if (entry && (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE)
-      && entry->sends_since_last_recv < SESSION_KEY_STALE_THRESHOLD
-      && entry->nonce < 65535) {
+  auto entry = usableSessionKey(client, false);
+  if (entry) {
     ++entry->nonce;
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
-    _session_keys_dirty = true;
     return entry->nonce;
   }
+  entry = findSessionKey(client.id.pub_key);
   // Progressive fallback: keep incrementing counter even when not using session key
   if (entry && entry->sends_since_last_recv < 255) {
     entry->sends_since_last_recv++;

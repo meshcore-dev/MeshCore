@@ -24,9 +24,9 @@
 #define CONTACT_FLAG_AEAD    0x80   // bit 7 of ContactInfo.flags (bit 0 = favourite, bits 1-3 = telemetry perms)
 #define FEAT1_AEAD_SUPPORT   0x0001 // bit 0 of feat1 uint16_t
 
-// AEAD nonce persistence
-#define NONCE_PERSIST_INTERVAL  50   // persist every N messages per peer
-#define NONCE_BOOT_BUMP         50   // add this on load after dirty boot (must be >= PERSIST_INTERVAL)
+// AEAD nonce persistence: flash holds a per-peer 'ceiling'. A nonce is only used if it's <= the ceiling in
+// flash, and every boot starts counting from that ceiling, so no reset (of any kind) can reuse a nonce.
+#define NONCE_RESERVE           64   // nonces reserved per flash write (and at most this many skipped per boot)
 
 // Session key negotiation (Phase 2)
 #define REQ_TYPE_SESSION_KEY_INIT   0x08

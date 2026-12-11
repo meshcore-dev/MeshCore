@@ -13,7 +13,8 @@ struct SessionKeyEntry {
   uint8_t peer_pub_prefix[4];       // first 4 bytes of peer's public key
   uint8_t session_key[SESSION_KEY_SIZE];
   uint8_t prev_session_key[SESSION_KEY_SIZE];
-  uint16_t nonce;                    // session key nonce counter (starts at 1)
+  uint16_t nonce;                    // last used session key nonce (starts at 1)
+  uint16_t nonce_ceiling;            // highest nonce covered by the record in flash (see NONCE_RESERVE)
   uint8_t state;                     // SESSION_STATE_*
   uint8_t sends_since_last_recv;     // RAM-only counter, threshold SESSION_KEY_STALE_THRESHOLD
   uint8_t retries_left;              // remaining INIT retries this round
@@ -23,6 +24,17 @@ struct SessionKeyEntry {
   uint32_t last_used;                // LRU counter (higher = more recent)
 
   bool hasKey() const { return nonce > 0; }   // nonce is 0 only until a key has been established
+
+  // new key: caller must persist the entry straight after
+  void resetNonce() { nonce = 1; nonce_ceiling = 1 + NONCE_RESERVE; }
+
+  // Makes sure the next nonce is covered by 'nonce_ceiling'. Returns true if the ceiling was raised, in which
+  // case the caller must persist the entry BEFORE using the nonce (and restore 'nonce_ceiling' if that fails)
+  bool needsReserve() {
+    if (nonce < nonce_ceiling) return false;
+    nonce_ceiling = (nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : nonce + NONCE_RESERVE;
+    return true;
+  }
 
   // Responder: install a freshly negotiated key.
   // The old key stays valid for decode (DUAL_DECODE) only if there IS a confirmed old key, otherwise
@@ -38,7 +50,7 @@ struct SessionKeyEntry {
     // else: already DUAL_DECODE (INIT retry), keep prev_session_key. It's the key the peer is still using,
     //       the current session_key was never confirmed.
     memcpy(session_key, new_key, SESSION_KEY_SIZE);
-    nonce = 1;
+    resetNonce();
     sends_since_last_recv = 0;
     retries_left = 0;
     timeout_at = 0;
@@ -159,7 +171,7 @@ public:
     auto& e = entries[idx];
     memcpy(rec, e.peer_pub_prefix, 4);
     rec[4] = (e.state == SESSION_STATE_DUAL_DECODE) ? SESSION_FLAG_PREV_VALID : 0;
-    memcpy(&rec[5], &e.nonce, 2);
+    memcpy(&rec[5], &e.nonce_ceiling, 2);   // NOT the nonce: next boot starts from the ceiling
     memcpy(&rec[7], e.session_key, SESSION_KEY_SIZE);
     if (rec[4] & SESSION_FLAG_PREV_VALID) memcpy(&rec[7 + SESSION_KEY_SIZE], e.prev_session_key, SESSION_KEY_SIZE);
     return recordLen(rec);
@@ -169,6 +181,7 @@ public:
     auto e = allocate(rec);
     if (!e) return false;
     memcpy(&e->nonce, &rec[5], 2);
+    e->nonce_ceiling = e->nonce;
     memcpy(e->session_key, &rec[7], SESSION_KEY_SIZE);
     memset(e->prev_session_key, 0, SESSION_KEY_SIZE);
     e->state = SESSION_STATE_ACTIVE;
