@@ -76,7 +76,7 @@ class BaseChatMesh : public mesh::Mesh {
   ConnectionInfo connections[MAX_CONNECTIONS];
 
   // Nonce persistence state (parallel to contacts[])
-  uint16_t nonce_at_last_persist[MAX_CONTACTS];
+  uint16_t nonce_at_last_persist[MAX_CONTACTS+MAX_ANON_CONTACTS];
   bool nonce_dirty;
 
   // Session key pool (Phase 2)
