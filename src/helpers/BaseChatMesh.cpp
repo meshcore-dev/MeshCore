@@ -1292,6 +1292,7 @@ bool BaseChatMesh::shouldInitiateSessionKey(const ContactInfo& contact) {
 
   // No session key (or state=NONE) — trigger based on static ECDH nonce vs interval
   if (contact.aead_nonce == 0) return false;  // no messages sent yet
+  if (contact.aead_nonce == 0xFFFF) return true;  // static nonces exhausted (now on ECB): a session key is the only way back
   return (contact.aead_nonce % static_interval) == 0;
 }
 
