@@ -174,7 +174,7 @@ void MyMesh::writeContactRespFrame(uint8_t code, const ContactInfo &contact) {
   memcpy(&out_frame[i], contact.id.pub_key, PUB_KEY_SIZE);
   i += PUB_KEY_SIZE;
   out_frame[i++] = contact.type;
-  out_frame[i++] = contact.flags;
+  out_frame[i++] = contact.flags & ~CONTACT_FLAG_AEAD;   // internal, learned from the peer's adverts
   out_frame[i++] = contact.out_path_len;
   memcpy(&out_frame[i], contact.out_path, MAX_PATH_SIZE);
   i += MAX_PATH_SIZE;
@@ -197,7 +197,7 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
   memcpy(contact.id.pub_key, &frame[i], PUB_KEY_SIZE);
   i += PUB_KEY_SIZE;
   contact.type = frame[i++];
-  contact.flags = frame[i++];
+  contact.flags = (frame[i++] & ~CONTACT_FLAG_AEAD) | (contact.flags & CONTACT_FLAG_AEAD);  // app can't set/clear AEAD capability
   contact.out_path_len = frame[i++];
   memcpy(contact.out_path, &frame[i], MAX_PATH_SIZE);
   i += MAX_PATH_SIZE;
@@ -1336,6 +1336,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeOKFrame();
     } else {
       ContactInfo contact;
+      contact.flags = 0;
       updateContactFromFrame(contact, last_mod, cmd_frame, len);
       contact.lastmod = last_mod;
       contact.sync_since = 0;
