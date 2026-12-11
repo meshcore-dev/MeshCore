@@ -35,8 +35,9 @@
 #define NONCE_MAX_ORPHANS       64   // nonce records kept for peers we've since forgotten (the secret is the same if they return)
 
 // Session key negotiation (Phase 2)
-#define REQ_TYPE_SESSION_KEY_INIT   0x08
-#define RESP_TYPE_SESSION_KEY_ACCEPT 0x08  // response type byte in PAYLOAD_TYPE_RESPONSE
+// NOTE: kept clear of the sequential REQ_TYPE_* values the firmwares define themselves (0x08 is REQ_TYPE_SUBSCRIBE)
+#define REQ_TYPE_SESSION_KEY_INIT   0x80
+#define RESP_TYPE_SESSION_KEY_ACCEPT 0x80  // response type byte in PAYLOAD_TYPE_RESPONSE
 
 #define NONCE_REKEY_THRESHOLD       60000  // start renegotiation when nonce exceeds this
 #define NONCE_INITIAL_MIN           1000   // min random nonce seed for new contacts
