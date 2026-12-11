@@ -16,9 +16,14 @@
 uint16_t BaseChatMesh::nextAeadNonceFor(const ContactInfo& contact) {
   int idx = &contact - contacts;
   if (idx < 0 || idx >= num_contacts) return 0;   // not one of ours (eg. a copy), can't track its nonce
-  if (!(contact.flags & CONTACT_FLAG_AEAD) || contact.aead_nonce == 0xFFFF) return 0;   // no AEAD, or exhausted
+  if (!(contact.flags & CONTACT_FLAG_AEAD)) return 0;
 
-  if (contact.aead_nonce >= nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
+  uint8_t step = aeadNonceStep(contact.aead_nonce, self_id.pub_key, contact.id.pub_key);
+  if (contact.aead_nonce > 0xFFFF - step) {   // exhausted
+    contact.aead_nonce = 0xFFFF;
+    return 0;
+  }
+  if ((uint32_t)contact.aead_nonce + step > nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
     uint16_t prev = nonce_ceiling[idx];
     nonce_ceiling[idx] = (contact.aead_nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : contact.aead_nonce + NONCE_RESERVE;
     if (!persistNonces()) {
@@ -26,7 +31,8 @@ uint16_t BaseChatMesh::nextAeadNonceFor(const ContactInfo& contact) {
       return 0;
     }
   }
-  return ++contact.aead_nonce;
+  contact.aead_nonce += step;
+  return contact.aead_nonce;
 }
 
 bool BaseChatMesh::applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonce) {
@@ -1218,12 +1224,15 @@ static bool canUseSessionKey(const SessionKeyEntry* entry) {
 // With 'reserve', makes sure the next nonce is covered by flash first.
 SessionKeyEntry* BaseChatMesh::usableSessionKey(const ContactInfo& contact, bool reserve) {
   auto entry = findSessionKey(contact.id.pub_key);
+  if (!entry) return nullptr;
+  uint8_t step = aeadNonceStep(entry->nonce, self_id.pub_key, contact.id.pub_key);
+  if (entry->nonce > 0xFFFF - step) entry->nonce = 0xFFFF;   // exhausted
   if (!canUseSessionKey(entry)) return nullptr;
   if (reserve) {
     uint16_t prev = entry->nonce_ceiling;
-    if (entry->needsReserve() && !mergeAndSaveSessionKeys()) entry->nonce_ceiling = prev;
+    if (entry->needsReserve(step) && !mergeAndSaveSessionKeys()) entry->nonce_ceiling = prev;
   }
-  return entry->nonce < entry->nonce_ceiling ? entry : nullptr;
+  return entry->hasReserved(step) ? entry : nullptr;
 }
 
 // NOTE: always call this BEFORE getEncryptionNonceFor(). This reserves the nonce, that one consumes it.
@@ -1236,7 +1245,7 @@ uint16_t BaseChatMesh::getEncryptionNonceFor(const ContactInfo& contact) {
   uint16_t nonce = 0;
   auto entry = usableSessionKey(contact, false);
   if (entry) {
-    ++entry->nonce;  // may reach 65535 → canUseSessionKey() fails next call → falls back to static ECDH
+    entry->nonce += aeadNonceStep(entry->nonce, self_id.pub_key, contact.id.pub_key);  // at the end of the range the key stops being usable → static ECDH
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
     nonce = entry->nonce;
   } else if ((entry = findSessionKey(contact.id.pub_key)) != nullptr && entry->hasKey() && entry->sends_since_last_recv < 255) {

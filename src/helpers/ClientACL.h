@@ -59,6 +59,7 @@ class ClientACL {
   uint16_t nonce_ceiling[MAX_CLIENTS];
   bool _session_keys_dirty;
   mesh::RNG* _rng;
+  const uint8_t* _self_pub;   // our own public key (set by load())
 
   // Session key pool (Phase 2)
   SessionKeyPool session_keys;
@@ -70,6 +71,7 @@ public:
     num_clients = 0;
     _session_keys_dirty = false;
     _rng = NULL;
+    _self_pub = NULL;
   }
   void load(FILESYSTEM* _fs, const mesh::LocalIdentity& self_id);
   void save(FILESYSTEM* _fs, bool (*filter)(ClientInfo*)=NULL);
