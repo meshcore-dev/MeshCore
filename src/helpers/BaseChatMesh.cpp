@@ -1215,10 +1215,9 @@ void BaseChatMesh::removeSessionKey(const uint8_t* pub_key) {
 static bool canUseSessionKey(const SessionKeyEntry* entry) {
   if (!entry) return false;
   // ACTIVE/DUAL_DECODE: normal session key use
-  // INIT_SENT with nonce > 1: renegotiation in progress, keep using old session key
-  //   (nonce == 0 means fresh allocation with no prior session key)
+  // INIT_SENT with a key: renegotiation in progress, keep using old session key
   bool valid_state = (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE)
-                     || (entry->state == SESSION_STATE_INIT_SENT && entry->nonce > 1);
+                     || (entry->state == SESSION_STATE_INIT_SENT && entry->hasKey());
   return valid_state
       && entry->sends_since_last_recv < SESSION_KEY_STALE_THRESHOLD
       && entry->nonce < 65535;  // nonce exhausted → fall back to static ECDH
@@ -1240,8 +1239,9 @@ uint16_t BaseChatMesh::getEncryptionNonceFor(const ContactInfo& contact) {
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
     session_keys_dirty = true;
     nonce = entry->nonce;
-  } else if (entry && entry->sends_since_last_recv < 255) {
+  } else if (entry && entry->hasKey() && entry->sends_since_last_recv < 255) {
     // Progressive fallback: keep incrementing counter even when not using session key
+    // (only for an established session; a pending first negotiation must not count towards ECB fallback)
     entry->sends_since_last_recv++;
     if (entry->sends_since_last_recv >= SESSION_KEY_ABANDON_THRESHOLD) {
       // Give up: clear AEAD capability and remove session key
@@ -1467,10 +1467,16 @@ void BaseChatMesh::checkSessionKeyTimeouts() {
       // All retries exhausted — clean up
       memset(entry->ephemeral_prv, 0, PRV_KEY_SIZE);
       memset(entry->ephemeral_pub, 0, PUB_KEY_SIZE);
-      memset(entry->session_key, 0, SESSION_KEY_SIZE);
-      memset(entry->prev_session_key, 0, SESSION_KEY_SIZE);
-      entry->state = SESSION_STATE_NONE;
       entry->timeout_at = 0;
+      if (entry->hasKey()) {
+        entry->state = SESSION_STATE_ACTIVE;   // re-key failed: the established key is still good
+      } else {
+        // first negotiation failed: drop the entry, so the contact just stays on static ECDH
+        uint8_t prefix[4];
+        memcpy(prefix, entry->peer_pub_prefix, 4);
+        removeSessionKey(prefix);
+        i--;   // entries shifted down
+      }
     }
   }
 }
@@ -1480,9 +1486,9 @@ const uint8_t* BaseChatMesh::getPeerSessionKey(int peer_idx) {
   int i = matching_peer_indexes[peer_idx];
   if (i >= 0 && i < num_contacts) {
     auto entry = findSessionKey(contacts[i].id.pub_key);
-    // Also try decode during INIT_SENT renegotiation (nonce > 1 means prior key exists)
+    // Also try decode during INIT_SENT renegotiation, if a prior key exists
     if (entry && (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE
-                  || (entry->state == SESSION_STATE_INIT_SENT && entry->nonce > 1)))
+                  || (entry->state == SESSION_STATE_INIT_SENT && entry->hasKey())))
       return entry->session_key;
   }
   return nullptr;
