@@ -450,10 +450,8 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     }
   } else if (type == PAYLOAD_TYPE_RESPONSE && len > 0) {
     // Intercept session key accept responses before passing to onContactResponse.
-    // Note: RESP_TYPE_SESSION_KEY_ACCEPT (0x08) could collide with a normal response whose
-    // 5th byte happens to be 0x08, but handleSessionKeyResponse has a secondary guard
-    // (requires INIT_SENT state for this peer) so false positives are extremely unlikely,
-    // and self-heal via session key invalidation if they ever occur.
+    // Note: data[4] can be RESP_TYPE_SESSION_KEY_ACCEPT in a normal response too, so
+    // handleSessionKeyResponse() also requires an INIT to be pending AND its tag to be echoed.
     if (len >= 5 && data[4] == RESP_TYPE_SESSION_KEY_ACCEPT && handleSessionKeyResponse(from, data, len)) {
       // Session key response handled — don't pass to onContactResponse
     } else {
@@ -1331,12 +1329,16 @@ bool BaseChatMesh::initiateSessionKeyNegotiation(const ContactInfo& contact) {
 
   uint32_t tag, est_timeout;
   int rc = sendRequest(contact, req_data, sizeof(req_data), tag, est_timeout);
+  // NOTE: sending can remove a (stale) entry, which shifts the pool, so 'entry' must be looked up again
+  entry = session_keys.findByPrefix(contact.id.pub_key);
+  if (!entry) return false;
   if (rc == MSG_SEND_FAILED) {
     memset(entry->ephemeral_prv, 0, PRV_KEY_SIZE);
     memset(entry->ephemeral_pub, 0, PUB_KEY_SIZE);
     return false;
   }
 
+  entry->init_tag = tag;
   entry->state = SESSION_STATE_INIT_SENT;
   entry->retries_left = SESSION_KEY_MAX_RETRIES - 1;
   entry->timeout_at = futureMillis(SESSION_KEY_TIMEOUT_MS);
@@ -1350,6 +1352,10 @@ bool BaseChatMesh::handleSessionKeyResponse(ContactInfo& contact, const uint8_t*
 
   auto entry = findSessionKey(contact.id.pub_key);
   if (!entry || entry->state != SESSION_STATE_INIT_SENT) return false;
+  // Responses carry no type, so data[4] alone could be any response that happens to have this byte there.
+  // The ACCEPT echoes the tag of the INIT, which also rejects a late ACCEPT for an earlier attempt
+  // (its ephemeral key has been replaced by then).
+  if (memcmp(data, &entry->init_tag, 4) != 0) return false;
 
   const uint8_t* ephemeral_pub_B = &data[5];
 
@@ -1462,6 +1468,9 @@ void BaseChatMesh::checkSessionKeyTimeouts() {
 
       uint32_t tag, est_timeout;
       sendRequest(*contact, req_data, sizeof(req_data), tag, est_timeout);
+      entry = session_keys.findByPrefix(contact->id.pub_key);   // pool may have shifted, see initiateSessionKeyNegotiation()
+      if (entry) entry->init_tag = tag;
+      break;   // at most one retry per loop
     } else {
       // All retries exhausted — clean up
       memset(entry->ephemeral_prv, 0, PRV_KEY_SIZE);
