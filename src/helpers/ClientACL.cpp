@@ -44,6 +44,7 @@ static File openReadOrTmp(FILESYSTEM* fs, const char* filename, const char* tmp_
 
 void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
   _fs = fs;
+  _self_pub = self_id.pub_key;
   num_clients = 0;
   if (_fs->exists("/s_contacts")) {
   #if defined(RP2040_PLATFORM)
@@ -167,9 +168,14 @@ ClientInfo* ClientACL::putClient(const mesh::Identity& id, uint8_t init_perms, b
 uint16_t ClientACL::nextAeadNonceFor(const ClientInfo& client) {
   int idx = &client - clients;
   if (idx < 0 || idx >= num_clients) return 0;
-  if (!(client.flags & CONTACT_FLAG_AEAD) || client.aead_nonce == 0xFFFF) return 0;   // no AEAD, or exhausted (use ECB)
+  if (!(client.flags & CONTACT_FLAG_AEAD)) return 0;   // use ECB
 
-  if (client.aead_nonce >= nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
+  uint8_t step = aeadNonceStep(client.aead_nonce, _self_pub, client.id.pub_key);
+  if (client.aead_nonce > 0xFFFF - step) {   // exhausted (use ECB)
+    client.aead_nonce = 0xFFFF;
+    return 0;
+  }
+  if ((uint32_t)client.aead_nonce + step > nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
     uint16_t prev = nonce_ceiling[idx];
     nonce_ceiling[idx] = (client.aead_nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : client.aead_nonce + NONCE_RESERVE;
     if (!saveNonces()) {
@@ -177,7 +183,8 @@ uint16_t ClientACL::nextAeadNonceFor(const ClientInfo& client) {
       return 0;
     }
   }
-  return ++client.aead_nonce;
+  client.aead_nonce += step;
+  return client.aead_nonce;
 }
 
 bool ClientACL::loadNonceFromFlash(const uint8_t* prefix, uint16_t* nonce) {
@@ -352,16 +359,19 @@ const uint8_t* ClientACL::getPrevSessionKey(const uint8_t* pub_key) {
 // With 'reserve', makes sure the next nonce is covered by flash first.
 SessionKeyEntry* ClientACL::usableSessionKey(const ClientInfo& client, bool reserve) {
   auto entry = findSessionKey(client.id.pub_key);
-  if (!entry || (entry->state != SESSION_STATE_ACTIVE && entry->state != SESSION_STATE_DUAL_DECODE)
+  if (!entry) return nullptr;
+  uint8_t step = aeadNonceStep(entry->nonce, _self_pub, client.id.pub_key);
+  if (entry->nonce > 0xFFFF - step) entry->nonce = 0xFFFF;   // exhausted
+  if ((entry->state != SESSION_STATE_ACTIVE && entry->state != SESSION_STATE_DUAL_DECODE)
       || entry->sends_since_last_recv >= SESSION_KEY_STALE_THRESHOLD
       || entry->nonce >= 65535) {
     return nullptr;
   }
   if (reserve) {
     uint16_t prev = entry->nonce_ceiling;
-    if (entry->needsReserve() && !saveSessionKeys()) entry->nonce_ceiling = prev;
+    if (entry->needsReserve(step) && !saveSessionKeys()) entry->nonce_ceiling = prev;
   }
-  return entry->nonce < entry->nonce_ceiling ? entry : nullptr;
+  return entry->hasReserved(step) ? entry : nullptr;
 }
 
 // NOTE: always call this BEFORE getEncryptionNonce(). This reserves the nonce, that one consumes it.
@@ -373,7 +383,7 @@ const uint8_t* ClientACL::getEncryptionKey(const ClientInfo& client) {
 uint16_t ClientACL::getEncryptionNonce(const ClientInfo& client) {
   auto entry = usableSessionKey(client, false);
   if (entry) {
-    ++entry->nonce;
+    entry->nonce += aeadNonceStep(entry->nonce, _self_pub, client.id.pub_key);
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
     return entry->nonce;
   }
