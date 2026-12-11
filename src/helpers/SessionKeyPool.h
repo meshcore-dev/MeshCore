@@ -89,7 +89,7 @@ public:
   SessionKeyEntry* allocate(const uint8_t* pub_key) {
     // Check if already exists
     auto existing = findByPrefix(pub_key);
-    if (existing) return existing;
+    if (existing) return existing;   // NOTE: returned as is, NOT cleared
 
     // Find free slot
     if (count < MAX_SESSION_KEYS_RAM) {
@@ -146,39 +146,54 @@ public:
   int getCount() const { return count; }
   SessionKeyEntry* getByIdx(int idx) { return (idx >= 0 && idx < count) ? &entries[idx] : nullptr; }
 
-  // Persistence helpers — variable-length records: [pub_prefix:4][flags:1][nonce:2][session_key:32][prev_session_key:32 if flags & PREV_VALID]
-  // Returns false when idx is past end or entry is not persistable
-  bool getEntryForSave(int idx, uint8_t* pub_key_prefix, uint8_t* flags, uint16_t* nonce,
-                       uint8_t* session_key, uint8_t* prev_session_key) {
-    if (idx >= count) return false;
-    auto& e = entries[idx];
-    if (e.state == SESSION_STATE_NONE || e.state == SESSION_STATE_INIT_SENT) return false; // don't persist pending negotiations
-    memcpy(pub_key_prefix, e.peer_pub_prefix, 4);
-    *flags = (e.state == SESSION_STATE_DUAL_DECODE) ? SESSION_FLAG_PREV_VALID : 0;
-    *nonce = e.nonce;
-    memcpy(session_key, e.session_key, SESSION_KEY_SIZE);
-    memcpy(prev_session_key, e.prev_session_key, SESSION_KEY_SIZE);
-    return true;
+  // Persistence — variable-length records:
+  //   [pub_prefix:4][flags:1][nonce:2][session_key:32][prev_session_key:32 if flags & PREV_VALID]
+  static int recordLen(const uint8_t* rec) {
+    return (rec[4] & SESSION_FLAG_PREV_VALID) ? SESSION_KEY_RECORD_SIZE : SESSION_KEY_RECORD_MIN_SIZE;
   }
 
-  bool applyLoaded(const uint8_t* pub_key_prefix, uint8_t flags, uint16_t nonce,
-                   const uint8_t* session_key, const uint8_t* prev_session_key) {
-    auto e = allocate(pub_key_prefix);
+  // Returns record length, or 0 if there is nothing to persist for this slot.
+  // NOTE: an entry in INIT_SENT that holds a key (re-key in progress) IS persisted, that key is still in use
+  int encodeRecord(int idx, uint8_t* rec) const {
+    if (idx < 0 || idx >= count || !entries[idx].hasKey()) return 0;
+    auto& e = entries[idx];
+    memcpy(rec, e.peer_pub_prefix, 4);
+    rec[4] = (e.state == SESSION_STATE_DUAL_DECODE) ? SESSION_FLAG_PREV_VALID : 0;
+    memcpy(&rec[5], &e.nonce, 2);
+    memcpy(&rec[7], e.session_key, SESSION_KEY_SIZE);
+    if (rec[4] & SESSION_FLAG_PREV_VALID) memcpy(&rec[7 + SESSION_KEY_SIZE], e.prev_session_key, SESSION_KEY_SIZE);
+    return recordLen(rec);
+  }
+
+  bool applyRecord(const uint8_t* rec) {
+    auto e = allocate(rec);
     if (!e) return false;
-    e->nonce = nonce;
+    memcpy(&e->nonce, &rec[5], 2);
+    memcpy(e->session_key, &rec[7], SESSION_KEY_SIZE);
+    memset(e->prev_session_key, 0, SESSION_KEY_SIZE);
     e->state = SESSION_STATE_ACTIVE;
-    if (flags & SESSION_FLAG_PREV_VALID) {
+    if (rec[4] & SESSION_FLAG_PREV_VALID) {
+      const uint8_t* prev = &rec[7 + SESSION_KEY_SIZE];
       for (int i = 0; i < SESSION_KEY_SIZE; i++) {   // never dual-decode with an all-zero prev key
-        if (prev_session_key[i]) { e->state = SESSION_STATE_DUAL_DECODE; break; }
+        if (prev[i]) { e->state = SESSION_STATE_DUAL_DECODE; break; }
       }
+      if (e->state == SESSION_STATE_DUAL_DECODE) memcpy(e->prev_session_key, prev, SESSION_KEY_SIZE);
     }
     e->sends_since_last_recv = 0;
     e->retries_left = 0;
     e->timeout_at = 0;
-    memcpy(e->session_key, session_key, SESSION_KEY_SIZE);
-    memcpy(e->prev_session_key, prev_session_key, SESSION_KEY_SIZE);
     memset(e->ephemeral_prv, 0, sizeof(e->ephemeral_prv));
     memset(e->ephemeral_pub, 0, sizeof(e->ephemeral_pub));
     return true;
   }
 };
+
+// Reads one variable-length record from an open file (rec must hold SESSION_KEY_RECORD_SIZE bytes).
+// Returns its length, or 0 on EOF or a truncated record.
+template <typename F> static int readSessionKeyRecord(F& f, uint8_t* rec) {
+  if (f.read(rec, SESSION_KEY_RECORD_MIN_SIZE) != SESSION_KEY_RECORD_MIN_SIZE) return 0;
+  if (rec[4] & SESSION_FLAG_PREV_VALID) {
+    if (f.read(&rec[SESSION_KEY_RECORD_MIN_SIZE], SESSION_KEY_SIZE) != SESSION_KEY_SIZE) return 0;
+  }
+  return SessionKeyPool::recordLen(rec);
+}

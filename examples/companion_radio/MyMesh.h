@@ -172,14 +172,8 @@ protected:
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
   bool onNonceLoaded(const uint8_t* pub_key_prefix, uint16_t nonce) override { return applyLoadedNonce(pub_key_prefix, nonce); }
   bool getNonceForSave(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) override { return getNonceEntry(idx, pub_key_prefix, nonce); }
-  bool onSessionKeyLoaded(const uint8_t* pub_key_prefix, uint8_t flags, uint16_t nonce,
-                           const uint8_t* session_key, const uint8_t* prev_session_key) override {
-    return applyLoadedSessionKey(pub_key_prefix, flags, nonce, session_key, prev_session_key);
-  }
-  bool getSessionKeyForSave(int idx, uint8_t* pub_key_prefix, uint8_t* flags, uint16_t* nonce,
-                              uint8_t* session_key, uint8_t* prev_session_key) override {
-    return getSessionKeyEntry(idx, pub_key_prefix, flags, nonce, session_key, prev_session_key);
-  }
+  bool onSessionKeyLoaded(const uint8_t* rec) override { return applyLoadedSessionKey(rec); }
+  int getSessionKeyForSave(int idx, uint8_t* rec) override { return getSessionKeyRecord(idx, rec); }
   bool isSessionKeyInRAM(const uint8_t* pub_key_prefix) override;
   bool isSessionKeyRemoved(const uint8_t* pub_key_prefix) override;
 
@@ -231,9 +225,8 @@ private:
   void onSessionKeysUpdated() override { saveSessionKeys(); }
 
   // Flash-backed session key overrides
-  bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix,
-      uint8_t* flags, uint16_t* nonce, uint8_t* session_key, uint8_t* prev_session_key) override {
-    return _store->loadSessionKeyByPrefix(pub_key_prefix, flags, nonce, session_key, prev_session_key);
+  bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix, uint8_t* rec) override {
+    return _store->loadSessionKeyByPrefix(pub_key_prefix, rec);
   }
   void mergeAndSaveSessionKeys() override { saveSessionKeys(); }
 
