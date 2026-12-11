@@ -14,60 +14,35 @@
 
 #define CLI_REPLY_DELAY_MILLIS      600
 uint16_t BaseChatMesh::nextAeadNonceFor(const ContactInfo& contact) {
-  uint16_t nonce = contact.nextAeadNonce();
-  if (nonce != 0) {
-    int idx = &contact - contacts;
-    if (idx >= 0 && idx < num_contacts &&
-        (uint16_t)(contact.aead_nonce - nonce_at_last_persist[idx]) >= NONCE_PERSIST_INTERVAL) {
-      nonce_dirty = true;
+  int idx = &contact - contacts;
+  if (idx < 0 || idx >= num_contacts) return 0;   // not one of ours (eg. a copy), can't track its nonce
+  if (!(contact.flags & CONTACT_FLAG_AEAD) || contact.aead_nonce == 0xFFFF) return 0;   // no AEAD, or exhausted
+
+  if (contact.aead_nonce >= nonce_ceiling[idx]) {   // next nonce is not covered by flash yet, reserve some more
+    uint16_t prev = nonce_ceiling[idx];
+    nonce_ceiling[idx] = (contact.aead_nonce > 0xFFFF - NONCE_RESERVE) ? 0xFFFF : contact.aead_nonce + NONCE_RESERVE;
+    if (!persistNonces()) {
+      nonce_ceiling[idx] = prev;
+      return 0;
     }
   }
-  return nonce;
+  return ++contact.aead_nonce;
 }
 
 bool BaseChatMesh::applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonce) {
   for (int i = 0; i < num_contacts; i++) {
     if (memcmp(contacts[i].id.pub_key, pub_key_prefix, 4) == 0) {
-      contacts[i].aead_nonce = nonce;
+      contacts[i].aead_nonce = nonce_ceiling[i] = nonce;   // continue from the ceiling, lower values may have been used
       return true;
     }
   }
   return false;
 }
 
-void BaseChatMesh::finalizeNonceLoad(bool needs_bump) {
-  for (int i = 0; i < num_contacts; i++) {
-    if (needs_bump) {
-      uint16_t old = contacts[i].aead_nonce;
-      contacts[i].aead_nonce += NONCE_BOOT_BUMP;
-      if (contacts[i].aead_nonce == 0) contacts[i].aead_nonce = 1;
-      if (contacts[i].aead_nonce < old) {
-        MESH_DEBUG_PRINTLN("AEAD nonce wrapped after boot bump for peer: %s", contacts[i].name);
-      }
-    }
-    nonce_at_last_persist[i] = contacts[i].aead_nonce;
-  }
-  nonce_dirty = false;
-
-  // Apply boot bump to session key nonces too
-  if (needs_bump) {
-    for (int i = 0; i < session_keys.getCount(); i++) {
-      auto entry = session_keys.getByIdx(i);
-      if (entry && (entry->state == SESSION_STATE_ACTIVE || entry->state == SESSION_STATE_DUAL_DECODE)) {
-        uint16_t old_nonce = entry->nonce;
-        entry->nonce += NONCE_BOOT_BUMP;
-        if (entry->nonce <= old_nonce) {
-          entry->nonce = 65535;  // wrapped — force exhaustion so renegotiation happens
-        }
-      }
-    }
-  }
-}
-
 bool BaseChatMesh::getNonceEntry(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) {
   if (idx >= num_contacts) return false;
   memcpy(pub_key_prefix, contacts[idx].id.pub_key, 4);
-  *nonce = contacts[idx].aead_nonce;
+  *nonce = nonce_ceiling[idx];
   return true;
 }
 
@@ -254,7 +229,7 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     }
     
     populateContactFromAdvert(*from, id, parser, timestamp);  // seeds aead_nonce from RNG
-    nonce_at_last_persist[from - contacts] = from->aead_nonce;
+    nonce_ceiling[from - contacts] = from->aead_nonce;
     from->sync_since = 0;
     from->shared_secret_valid = false;
   }
@@ -1041,7 +1016,7 @@ bool BaseChatMesh::addContact(const ContactInfo& contact) {
     *dest = contact;
     dest->shared_secret_valid = false; // mark shared_secret as needing calculation
     dest->aead_nonce = (uint16_t)getRNG()->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
-    nonce_at_last_persist[idx] = dest->aead_nonce;
+    nonce_ceiling[idx] = dest->aead_nonce;
     return true;  // success
   }
   return false;
@@ -1064,7 +1039,7 @@ bool BaseChatMesh::removeContact(ContactInfo& contact) {
   num_contacts--;
   while (idx < num_contacts) {
     contacts[idx] = contacts[idx + 1];
-    nonce_at_last_persist[idx] = nonce_at_last_persist[idx + 1];
+    nonce_ceiling[idx] = nonce_ceiling[idx + 1];
     idx++;
   }
   memset(&contacts[num_contacts], 0, sizeof(ContactInfo));
@@ -1222,23 +1197,32 @@ static bool canUseSessionKey(const SessionKeyEntry* entry) {
       && entry->nonce < 65535;  // nonce exhausted → fall back to static ECDH
 }
 
-const uint8_t* BaseChatMesh::getEncryptionKeyFor(const ContactInfo& contact) {
+// Returns the session key entry to encrypt with, or NULL if the static secret should be used.
+// With 'reserve', makes sure the next nonce is covered by flash first.
+SessionKeyEntry* BaseChatMesh::usableSessionKey(const ContactInfo& contact, bool reserve) {
   auto entry = findSessionKey(contact.id.pub_key);
-  if (canUseSessionKey(entry)) {
-    return entry->session_key;
+  if (!canUseSessionKey(entry)) return nullptr;
+  if (reserve) {
+    uint16_t prev = entry->nonce_ceiling;
+    if (entry->needsReserve() && !mergeAndSaveSessionKeys()) entry->nonce_ceiling = prev;
   }
-  return contact.getSharedSecret(self_id);
+  return entry->nonce < entry->nonce_ceiling ? entry : nullptr;
+}
+
+// NOTE: always call this BEFORE getEncryptionNonceFor(). This reserves the nonce, that one consumes it.
+const uint8_t* BaseChatMesh::getEncryptionKeyFor(const ContactInfo& contact) {
+  auto entry = usableSessionKey(contact, true);
+  return entry ? entry->session_key : contact.getSharedSecret(self_id);
 }
 
 uint16_t BaseChatMesh::getEncryptionNonceFor(const ContactInfo& contact) {
   uint16_t nonce = 0;
-  auto entry = findSessionKey(contact.id.pub_key);
-  if (canUseSessionKey(entry)) {
+  auto entry = usableSessionKey(contact, false);
+  if (entry) {
     ++entry->nonce;  // may reach 65535 → canUseSessionKey() fails next call → falls back to static ECDH
     if (entry->sends_since_last_recv < 255) entry->sends_since_last_recv++;
-    session_keys_dirty = true;
     nonce = entry->nonce;
-  } else if (entry && entry->hasKey() && entry->sends_since_last_recv < 255) {
+  } else if ((entry = findSessionKey(contact.id.pub_key)) != nullptr && entry->hasKey() && entry->sends_since_last_recv < 255) {
     // Progressive fallback: keep incrementing counter even when not using session key
     // (only for an established session; a pending first negotiation must not count towards ECB fallback)
     entry->sends_since_last_recv++;
@@ -1373,7 +1357,7 @@ bool BaseChatMesh::handleSessionKeyResponse(ContactInfo& contact, const uint8_t*
   // Activate session key
   memcpy(entry->session_key, new_session_key, SESSION_KEY_SIZE);
   memset(new_session_key, 0, SESSION_KEY_SIZE);
-  entry->nonce = 1;
+  entry->resetNonce();
   entry->state = SESSION_STATE_ACTIVE;
   entry->sends_since_last_recv = 0;
   entry->retries_left = 0;

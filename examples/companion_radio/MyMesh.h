@@ -220,15 +220,20 @@ private:
   // helpers, short-cuts
   void saveChannels() { _store->saveChannels(this); }
   void saveContacts();
-  void saveNonces() { if (_store->saveNonces(this)) clearNonceDirty(); }
-  void saveSessionKeys() { if (_store->saveSessionKeys(this)) { clearSessionKeysDirty(); clearSessionKeysRemoved(); } }
+  bool persistNonces() override { return _store->saveNonces(this); }
+  bool saveSessionKeys() {
+    if (!_store->saveSessionKeys(this)) return false;
+    clearSessionKeysDirty();
+    clearSessionKeysRemoved();
+    return true;
+  }
   void onSessionKeysUpdated() override { saveSessionKeys(); }
 
   // Flash-backed session key overrides
   bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix, uint8_t* rec) override {
     return _store->loadSessionKeyByPrefix(pub_key_prefix, rec);
   }
-  void mergeAndSaveSessionKeys() override { saveSessionKeys(); }
+  bool mergeAndSaveSessionKeys() override { return saveSessionKeys(); }
 
   DataStore* _store;
   NodePrefs _prefs;
@@ -252,7 +257,7 @@ private:
   uint8_t *sign_data;
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
-  unsigned long next_nonce_persist;
+  unsigned long next_sess_keys_persist;
 
   TransportKey send_scope;
 
