@@ -464,7 +464,9 @@ SessionKeyEntry* ClientACL::findSessionKey(const uint8_t* pub_key) {
   auto entry = session_keys.findByPrefix(pub_key);
   if (entry) return entry;
 
-  // Cache miss — try flash
+  // Cache miss — try flash, but only if there can be more in flash than in RAM. Most peers have no session
+  // key at all, and this is called for every packet sent to, and every candidate sender of, such a peer.
+  if (!session_keys.mayBeInFlash()) return nullptr;
   uint8_t rec[SESSION_KEY_RECORD_SIZE];
   if (!loadSessionKeyRecordFromFlash(pub_key, rec)) return nullptr;
 

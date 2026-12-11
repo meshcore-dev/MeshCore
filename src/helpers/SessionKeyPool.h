@@ -72,6 +72,7 @@ class SessionKeyPool {
   SessionKeyEntry entries[MAX_SESSION_KEYS_RAM];
   int count;
   uint32_t lru_counter;
+  bool evicted;   // an entry was evicted since boot, so flash may hold records that are not in RAM
 
   // Track prefixes removed since last save, so merge-save doesn't resurrect them
   uint8_t removed_prefixes[MAX_SESSION_KEYS_RAM][PEER_KEY_PREFIX_SIZE];
@@ -82,12 +83,15 @@ class SessionKeyPool {
   }
 
 public:
-  SessionKeyPool() : count(0), lru_counter(0), removed_count(0) {
+  SessionKeyPool() : count(0), lru_counter(0), evicted(false), removed_count(0) {
     memset(entries, 0, sizeof(entries));
     memset(removed_prefixes, 0, sizeof(removed_prefixes));
   }
 
   bool isFull() const { return count >= MAX_SESSION_KEYS_RAM; }
+
+  // false while every record in flash is also in RAM (the usual case), ie. a miss in RAM is final
+  bool mayBeInFlash() const { return evicted; }
 
   SessionKeyEntry* findByPrefix(const uint8_t* pub_key) {
     for (int i = 0; i < count; i++) {
@@ -131,6 +135,7 @@ public:
       }
     }
     if (evict_idx < 0) evict_idx = 0;  // all INIT_SENT — shouldn't happen, fall back to [0]
+    evicted = true;
     memset(&entries[evict_idx], 0, sizeof(entries[evict_idx]));
     memcpy(entries[evict_idx].peer_pub_prefix, pub_key, PEER_KEY_PREFIX_SIZE);
     touch(&entries[evict_idx]);
