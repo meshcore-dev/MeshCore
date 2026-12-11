@@ -155,7 +155,9 @@ ClientInfo* ClientACL::putClient(const mesh::Identity& id, uint8_t init_perms, b
   c->shared_login = shared_login;
   c->id = id;
   c->out_path_len = OUT_PATH_UNKNOWN;
-  if (_rng) {
+  // The shared secret with a client never changes, so if it was here before (evicted, or a guest from before
+  // a reboot) its nonces must continue from where they were. Only an unknown client gets a random start.
+  if (!loadNonceFromFlash(id.pub_key, &c->aead_nonce) && _rng) {
     c->aead_nonce = (uint16_t)_rng->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
   }
   nonce_ceiling[idx] = c->aead_nonce;
@@ -176,6 +178,20 @@ uint16_t ClientACL::nextAeadNonceFor(const ClientInfo& client) {
     }
   }
   return ++client.aead_nonce;
+}
+
+bool ClientACL::loadNonceFromFlash(const uint8_t* prefix, uint16_t* nonce) {
+  if (!_fs) return false;
+  File file = openReadOrTmp(_fs, "/s_nonces", "/s_nonces.tmp");
+  if (!file) return false;
+  bool found = false;
+  uint8_t rec[6];
+  while (!found && file.read(rec, 6) == 6) {
+    found = (memcmp(rec, prefix, 4) == 0);
+  }
+  file.close();
+  if (found) memcpy(nonce, &rec[4], 2);
+  return found;
 }
 
 void ClientACL::loadNonces() {
@@ -215,6 +231,18 @@ bool ClientACL::saveNonces() {
     memcpy(rec, clients[i].id.pub_key, 4);
     memcpy(&rec[4], &nonce_ceiling[i], 2);
     success = (file.write(rec, 6) == 6);
+  }
+  // keep the records of clients that are no longer in the table (most recently forgotten come first)
+  File old = openRead(_fs, "/s_nonces");
+  if (old) {
+    uint8_t rec[6];
+    int num_kept = 0;
+    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, 6) == 6) {
+      if (getClient(rec, 4)) continue;
+      success = (file.write(rec, 6) == 6);
+      num_kept++;
+    }
+    old.close();
   }
   file.close();
   return success && replaceFile(_fs, "/s_nonces.tmp", "/s_nonces");

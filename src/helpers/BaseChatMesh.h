@@ -149,6 +149,9 @@ protected:
   uint16_t nextAeadNonceFor(const ContactInfo& contact);  // returns 0 (ie. use ECB) if peer has no AEAD, or nonces are exhausted
   bool applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonce);
   bool getNonceEntry(int idx, uint8_t* pub_key_prefix, uint16_t* nonce);
+  bool hasNonceEntry(const uint8_t* pub_key_prefix) const;
+  void seedNonceFor(int idx);   // for a contact that was just added
+  virtual bool loadNonceFromFlash(const uint8_t* pub_key_prefix, uint16_t* nonce) { return false; }  // record of a contact we had before?
   virtual bool persistNonces() { return false; }   // write getNonceEntry() values to flash. Without it, AEAD is never used for sending
 
   // Session key support (Phase 2 — initiator)

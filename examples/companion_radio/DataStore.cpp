@@ -410,8 +410,32 @@ bool DataStore::saveNonces(DataStoreHost* host) {
     memcpy(&rec[4], &nonce, 2);
     success = (file.write(rec, 6) == 6);
   }
+  // keep the records of peers that are no longer contacts (most recently forgotten come first)
+  File old = openRead(fs, "/nonces");
+  if (old) {
+    int num_kept = 0;
+    while (success && num_kept < NONCE_MAX_ORPHANS && old.read(rec, 6) == 6) {
+      if (host->isNonceInRAM(rec)) continue;
+      success = (file.write(rec, 6) == 6);
+      num_kept++;
+    }
+    old.close();
+  }
   file.close();
   return success && replaceFile(fs, "/nonces.tmp", "/nonces");
+}
+
+bool DataStore::loadNonceByPrefix(const uint8_t* prefix, uint16_t* nonce) {
+  File file = openReadOrTmp("/nonces", "/nonces.tmp");
+  if (!file) return false;
+  bool found = false;
+  uint8_t rec[6];
+  while (!found && file.read(rec, 6) == 6) {
+    found = (memcmp(rec, prefix, 4) == 0);
+  }
+  file.close();
+  if (found) memcpy(nonce, &rec[4], 2);
+  return found;
 }
 
 void DataStore::loadSessionKeys(DataStoreHost* host) {

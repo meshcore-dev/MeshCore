@@ -39,6 +39,23 @@ bool BaseChatMesh::applyLoadedNonce(const uint8_t* pub_key_prefix, uint16_t nonc
   return false;
 }
 
+bool BaseChatMesh::hasNonceEntry(const uint8_t* pub_key_prefix) const {
+  for (int i = 0; i < num_contacts; i++) {
+    if (memcmp(contacts[i].id.pub_key, pub_key_prefix, 4) == 0) return true;
+  }
+  return false;
+}
+
+// The shared secret with a peer never changes, so if we knew this contact before (removed, overwritten, ...)
+// its nonces must continue from where they were. Only a peer we have no record of gets a random start.
+void BaseChatMesh::seedNonceFor(int idx) {
+  uint16_t nonce;
+  if (!loadNonceFromFlash(contacts[idx].id.pub_key, &nonce)) {
+    nonce = (uint16_t)getRNG()->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
+  }
+  contacts[idx].aead_nonce = nonce_ceiling[idx] = nonce;
+}
+
 bool BaseChatMesh::getNonceEntry(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) {
   if (idx >= num_contacts) return false;
   memcpy(pub_key_prefix, contacts[idx].id.pub_key, 4);
@@ -154,7 +171,6 @@ void BaseChatMesh::populateContactFromAdvert(ContactInfo& ci, const mesh::Identi
   }
   ci.last_advert_timestamp = timestamp;
   ci.lastmod = getRTCClock()->getCurrentTime();
-  ci.aead_nonce = (uint16_t)getRNG()->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
   if (parser.getFeat1() & FEAT1_AEAD_SUPPORT) {
     ci.flags |= CONTACT_FLAG_AEAD;
   }
@@ -228,8 +244,8 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
       return;
     }
     
-    populateContactFromAdvert(*from, id, parser, timestamp);  // seeds aead_nonce from RNG
-    nonce_ceiling[from - contacts] = from->aead_nonce;
+    populateContactFromAdvert(*from, id, parser, timestamp);
+    seedNonceFor(from - contacts);
     from->sync_since = 0;
     from->shared_secret_valid = false;
   }
@@ -1015,8 +1031,7 @@ bool BaseChatMesh::addContact(const ContactInfo& contact) {
     int idx = dest - contacts;
     *dest = contact;
     dest->shared_secret_valid = false; // mark shared_secret as needing calculation
-    dest->aead_nonce = (uint16_t)getRNG()->nextInt(NONCE_INITIAL_MIN, NONCE_INITIAL_MAX + 1);
-    nonce_ceiling[idx] = dest->aead_nonce;
+    seedNonceFor(idx);
     return true;  // success
   }
   return false;

@@ -897,6 +897,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   sign_data = NULL;
   dirty_contacts_expiry = 0;
   next_sess_keys_persist = 0;
+  _nonces_loaded = false;
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
@@ -992,6 +993,7 @@ void MyMesh::begin() {
 
   // Load persisted AEAD nonce ceilings and session keys
   _store->loadNonces(this);
+  _nonces_loaded = true;
   _store->loadSessionKeys(this);
   next_sess_keys_persist = futureMillis(60000);
 
