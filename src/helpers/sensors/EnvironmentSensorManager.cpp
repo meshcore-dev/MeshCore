@@ -341,8 +341,10 @@ static bool is_ti_id_device(TwoWire* wire, uint8_t addr) {
   wire->write(0xFE);
   if (wire->endTransmission() != 0) return false;
   if (wire->requestFrom(addr, (uint8_t)2) != 2) return false;
-  uint16_t id = ((uint16_t)wire->read() << 8) | wire->read();
-  return id == 0x5449;
+  // Separate statements: operand order of | is unspecified, the MSB comes first.
+  uint8_t hi = wire->read();
+  uint8_t lo = wire->read();
+  return (((uint16_t)hi << 8) | lo) == 0x5449;
 }
 
 static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
