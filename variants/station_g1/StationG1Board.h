@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include <helpers/ESP32Board.h>
-#include <driver/rtc_io.h>
 
 // Battery sense values from the Meshtastic station-g1 variant.h
 #ifndef BATTERY_PIN
