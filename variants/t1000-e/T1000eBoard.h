@@ -35,7 +35,10 @@ public:
     return "Seeed Tracker T1000-E";
   }
 
-  void powerOff() override {
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+
+    // must come last: stopping the GPS driver sets GPS_VRTC_EN high for its backup sleep
     #ifdef HAS_GPS
         digitalWrite(GPS_VRTC_EN, LOW);
         digitalWrite(GPS_RESET, LOW);
@@ -43,7 +46,9 @@ public:
         digitalWrite(GPS_RTC_INT, LOW);
         digitalWrite(GPS_EN, LOW);
     #endif
+  }
 
+  void powerOff() override {
     #ifdef BUZZER_EN
         digitalWrite(BUZZER_EN, LOW);
     #endif
