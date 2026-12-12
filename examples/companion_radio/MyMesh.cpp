@@ -174,7 +174,7 @@ void MyMesh::writeContactRespFrame(uint8_t code, const ContactInfo &contact) {
   memcpy(&out_frame[i], contact.id.pub_key, PUB_KEY_SIZE);
   i += PUB_KEY_SIZE;
   out_frame[i++] = contact.type;
-  out_frame[i++] = contact.flags;
+  out_frame[i++] = contact.flags & ~CONTACT_FLAG_AEAD;   // internal, learned from the peer's adverts
   out_frame[i++] = contact.out_path_len;
   memcpy(&out_frame[i], contact.out_path, MAX_PATH_SIZE);
   i += MAX_PATH_SIZE;
@@ -197,7 +197,7 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
   memcpy(contact.id.pub_key, &frame[i], PUB_KEY_SIZE);
   i += PUB_KEY_SIZE;
   contact.type = frame[i++];
-  contact.flags = frame[i++];
+  contact.flags = (frame[i++] & ~CONTACT_FLAG_AEAD) | (contact.flags & CONTACT_FLAG_AEAD);  // app can't set/clear AEAD capability
   contact.out_path_len = frame[i++];
   memcpy(contact.out_path, &frame[i], MAX_PATH_SIZE);
   i += MAX_PATH_SIZE;
@@ -896,6 +896,8 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   next_ack_idx = 0;
   sign_data = NULL;
   dirty_contacts_expiry = 0;
+  next_sess_keys_persist = 0;
+  _nonces_loaded = false;
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
@@ -988,6 +990,13 @@ void MyMesh::begin() {
   resetContacts();
   _store->loadContacts(this);
   bootstrapRTCfromContacts();
+
+  // Load persisted AEAD nonce ceilings and session keys
+  _store->loadNonces(this);
+  _nonces_loaded = true;
+  _store->loadSessionKeys(this);
+  next_sess_keys_persist = futureMillis(60000);
+
   addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure public channel
   _store->loadChannels(this);
 
@@ -1327,6 +1336,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeOKFrame();
     } else {
       ContactInfo contact;
+      contact.flags = 0;
       updateContactFromFrame(contact, last_mod, cmd_frame, len);
       contact.lastmod = last_mod;
       contact.sync_since = 0;
@@ -1504,6 +1514,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     if (dirty_contacts_expiry) { // is there are pending dirty contacts write needed?
       saveContacts();
     }
+    if (isSessionKeysDirty()) saveSessionKeys();
     board.reboot();
   } else if (cmd_frame[0] == CMD_GET_BATT_AND_STORAGE) {
     uint8_t reply[11];
@@ -2554,7 +2565,21 @@ void MyMesh::checkCLIRescueCmd() {
 
       }
 
+    } else if (memcmp(cli_command, "rekey ", 6) == 0) {
+      const char* name_prefix = &cli_command[6];
+      ContactInfo* c = searchContactsByPrefix(name_prefix);
+      if (c) {
+        if (initiateSessionKeyNegotiation(*c)) {
+          Serial.print("  Session key negotiation started with: ");
+          Serial.println(c->name);
+        } else {
+          Serial.println("  Error: failed to initiate (no AEAD or pool full)");
+        }
+      } else {
+        Serial.println("  Error: contact not found");
+      }
     } else if (strcmp(cli_command, "reboot") == 0) {
+      if (isSessionKeysDirty()) saveSessionKeys();
       board.reboot();  // doesn't return
     } else {
       Serial.println("  Error: unknown command");
@@ -2591,6 +2616,14 @@ void MyMesh::checkSerialInterface() {
   }
 }
 
+bool MyMesh::isSessionKeyInRAM(const uint8_t* pub_key_prefix) {
+  return isSessionKeyInRAMPool(pub_key_prefix);
+}
+
+bool MyMesh::isSessionKeyRemoved(const uint8_t* pub_key_prefix) {
+  return isSessionKeyRemovedFromPool(pub_key_prefix);
+}
+
 void MyMesh::loop() {
   BaseChatMesh::loop();
 
@@ -2609,6 +2642,14 @@ void MyMesh::loop() {
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
     saveContacts();
     dirty_contacts_expiry = 0;
+  }
+
+  // persist session key removals (nonces are written as they are reserved, see NONCE_RESERVE)
+  if (next_sess_keys_persist && millisHasNowPassed(next_sess_keys_persist)) {
+    if (isSessionKeysDirty()) {
+      saveSessionKeys();
+    }
+    next_sess_keys_persist = futureMillis(60000);
   }
 }
 
