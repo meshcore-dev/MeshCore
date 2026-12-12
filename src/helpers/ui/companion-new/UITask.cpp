@@ -1053,6 +1053,13 @@ void UITask::shutdown(bool restart){
 
   #endif // PIN_BUZZER
 
+  _backlight_latched = false;
+#if defined(DISP_BACKLIGHT)
+  digitalWrite(DISP_BACKLIGHT, LOW);
+#elif defined(EXP_PIN_BACKLIGHT)
+  expander.digitalWrite(EXP_PIN_BACKLIGHT, LOW);
+#endif
+
   if (restart) {
     _board->reboot();
   } else {
@@ -1162,8 +1169,11 @@ void UITask::loop() {
 #endif
 #if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
 #if defined(BACKLIGHT_BTN)
+  if (_backlight_hold_off && !backlight_btn.isPressed()) {
+    _backlight_hold_off = false;
+  }
   if (millis() > next_backlight_btn_check) {
-    if (backlight_btn.isPressed()) {
+    if (backlight_btn.isPressed() && !_backlight_hold_off) {
       if (!_display->isOn()) {
         _display->turnOn(_node_prefs->ui_max_partial);
         _next_refresh = 0;
@@ -1174,23 +1184,32 @@ void UITask::loop() {
     next_backlight_btn_check = millis() + 100;
   }
   int bev = backlight_btn.check();
-  if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
+  if (bev == BUTTON_EVENT_LONG_PRESS) {
+    _backlight_latched = !_backlight_latched;
+    if (!_backlight_latched) {
+      _backlight_off = 0;
+      _backlight_hold_off = true;
+    }
+    showAlert(_backlight_latched ? "Backlight: always on" : "Backlight: auto", 1200);
+    _next_refresh = 0;
+  } else if (bev == BUTTON_EVENT_DOUBLE_CLICK) {
     _display->forceFullRefresh();
   } else if (bev == BUTTON_EVENT_TRIPLE_CLICK) {
     _display->turnOff(true);
     _backlight_off = 0;
+    _backlight_latched = false;
   }
 #endif
 
   bool backlight_state;
-  if (_node_prefs->ui_backlight_delay == -1) {
+  if (_backlight_latched || _node_prefs->ui_backlight_delay == -1) {
     backlight_state = true;
   } else if (_node_prefs->ui_backlight_delay < -1) {
     backlight_state = false;
   } else if (_node_prefs->ui_backlight_delay == 0) {
     backlight_state = false;
     #ifdef BACKLIGHT_BTN
-      backlight_state = backlight_btn.isPressed();
+      backlight_state = backlight_btn.isPressed() && !_backlight_hold_off;
     #endif
   } else {
     backlight_state = (millis() < _backlight_off);
@@ -1248,6 +1267,7 @@ void UITask::loop() {
       }
 #endif
       if (millis() > _auto_off) {
+        _backlight_latched = false;
         if (_node_prefs->ui_auto_off_blank &&
               !(_node_prefs->ui_auto_off_keep_msgs 
                           && curr == msg_preview)) { 
