@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdio>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -47,6 +48,15 @@ public:
 
     //size_t println(void)  { return 0; }
     
+    template <typename... Args>
+    size_t printf(const char* format, Args... args) {
+        char buffer[128];
+        int length = std::snprintf(buffer, sizeof(buffer), format, args...);
+        return length > 0 && static_cast<size_t>(length) < sizeof(buffer)
+            ? write(buffer, static_cast<size_t>(length))
+            : 0;
+    }
+
     virtual void flush() { /* Empty implementation for backward compatibility */ }    
 };
 
