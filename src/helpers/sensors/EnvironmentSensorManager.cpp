@@ -1,4 +1,5 @@
 #include "EnvironmentSensorManager.h"
+#include <helpers/ArduinoHelpers.h>
 
 #include <Wire.h>
 
@@ -777,7 +778,7 @@ void EnvironmentSensorManager::loop() {
   #if ENV_INCLUDE_GPS
   static unsigned long next_gps_update = 0;
   _location->loop();
-  if ((long)(millis() - next_gps_update) > 0) {
+  if (millis_passed(next_gps_update)) {
 
     if (_location->isGpsOn() && _location->hasValidFix()) {
       node_lat = ((double)_location->getLatitude())/1000000.;
