@@ -26,6 +26,7 @@ KissModem::KissModem(Stream& serial, mesh::LocalIdentity& identity, mesh::RNG& r
   _pollRxCallback = nullptr;
   _config = {0, 0, 0, 0, 0};
   _signal_report_enabled = true;
+  _sensors_initialized = false;
   _agc_reset_interval_sec = KISS_AGC_RESET_DEFAULT_SEC;
   _next_agc_reset_ms = 0;
   _fem_op_head = 0;
@@ -731,6 +732,23 @@ void KissModem::handleGetSensors(const uint8_t* data, uint16_t len) {
   if (len < 1) {
     writeHardwareError(HW_ERR_INVALID_LENGTH);
     return;
+  }
+
+  if (!_sensors_initialized) {
+    // First-time sensor init can block for several seconds (e.g. GPS auto-detect),
+    // so wait until radio TX, FEM ops and host output are idle, and drain RX first.
+    if (_tx_state != TX_IDLE || _has_pending_tx || _fem_op_count > 0 || isHostOutputBackedUp()) {
+      writeHardwareError(HW_ERR_TX_BUSY);
+      return;
+    }
+    if (_pollRxCallback) _pollRxCallback();
+    tryFlushFrames();
+    if (isHostOutputBackedUp()) {
+      writeHardwareError(HW_ERR_TX_BUSY);
+      return;
+    }
+    _sensors.begin();
+    _sensors_initialized = true;
   }
 
   uint8_t permissions = data[0];

@@ -345,6 +345,8 @@ Sends an `OK` response, flushes serial, then reboots the device. The host should
 
 Use `0x07` for all permissions.
 
+On USB builds, sensors are initialized lazily on the first `GetSensors` request so boot is not delayed by hardware probing. That first call may block for several seconds (for example during GPS auto-detection) and replies `TxBusy` without initializing while a radio transmission, pending FEM change, or backed-up host output is active; retry once idle. Any completed received packet is delivered to the host before probing starts. Builds using `KISS_UART_RX`/`KISS_UART_TX` initialize sensors before claiming `Serial1` for KISS so probing cannot reconfigure the host UART.
+
 ### Sensor Data (Sensors response)
 
 Data returned in CayenneLPP format. See [CayenneLPP documentation](https://docs.mydevices.com/docs/lorawan/cayenne-lpp) for parsing.
