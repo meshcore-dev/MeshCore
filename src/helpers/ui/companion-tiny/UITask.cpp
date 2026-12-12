@@ -544,7 +544,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
 
   if (_display != NULL) {
-    if (!_display->isOn() && !hasConnection()) {
+    if (!_display->isOn() && !appHandlesAlerts()) {
       _display->turnOn();
     }
     if (_display->isOn()) {
@@ -552,14 +552,14 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
     _next_refresh = 100;  // trigger refresh
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::contactMessage);
   }
 }
 
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
   if (_display != NULL) {
-    if (!_display->isOn() && !hasConnection()) {
+    if (!_display->isOn() && !appHandlesAlerts()) {
       _display->turnOn();
     }
     if (_display->isOn()) {
@@ -567,7 +567,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
     _next_refresh = 100;  // trigger refresh
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::channelMessage);
   }
 }

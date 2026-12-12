@@ -162,7 +162,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   StrHelper::strncpy(_msg, text, sizeof(_msg));
 
   if (_display != NULL) {
-    if (!_display->isOn() && !hasConnection()) {
+    if (!_display->isOn() && !appHandlesAlerts()) {
       _display->turnOn();
     }
     if (_display->isOn()) {
@@ -170,7 +170,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
       _need_refresh = true;
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::contactMessage);
   }
 }
@@ -189,7 +189,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
   StrHelper::strncpy(_msg, text, sizeof(_msg));
 
   if (_display != NULL) {
-    if (!_display->isOn() && !hasConnection()) {
+    if (!_display->isOn() && !appHandlesAlerts()) {
       _display->turnOn();
     }
     if (_display->isOn()) {
@@ -197,7 +197,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
       _need_refresh = true;
     }
   }
-  if (!hasConnection()) {
+  if (!appHandlesAlerts()) {
     notify(UIEventType::channelMessage);
   }
 }
