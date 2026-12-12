@@ -2,6 +2,9 @@
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include "u8g2_icons.h"
+#if BATT_GAUGE
+  #include "BatteryService.h"
+#endif
 
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
@@ -129,7 +132,11 @@ class HomeScreen : public UIScreen {
     if (millis() > next_sensors_refresh) {
       sensors_lpp.reset();
       sensors_nb = 0;
+#if BATT_GAUGE
+      battery_service.addTelemetry(sensors_lpp);
+#else
       sensors_lpp.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+#endif
       sensors.querySensors(0xFF, sensors_lpp);
       LPPReader reader (sensors_lpp.getBuffer(), sensors_lpp.getSize());
       uint8_t channel, type;
@@ -783,20 +790,12 @@ void UITask::loop() {
   vibration.loop();
 #endif
 
-#ifdef AUTO_SHUTDOWN_MILLIVOLTS
+#if defined(AUTO_SHUTDOWN_MILLIVOLTS) && !BATT_GAUGE
   if (millis() > next_batt_chck) {
     _cached_batt_mv = getBattMilliVolts();
     if (_cached_batt_mv > 0 && _cached_batt_mv < AUTO_SHUTDOWN_MILLIVOLTS) {
       if(!board.isExternalPowered()) {
-        if (_display != NULL) {
-        _display->startFrame();
-        _display->setTextSize(2);
-        _display->drawTextCentered(_display->width() / 2, 6, "Low battery!");
-        _display->setTextSize(1);
-        _display->drawTextCentered(_display->width() / 2, 18, "Shutting down!");
-        _display->endFrame();
-        if (_display->isEink() == false) { delay(3000); }
-        }
+        showLowBattery();
         shutdown();
       }
     }
@@ -808,6 +807,18 @@ void UITask::loop() {
     next_batt_chck = millis() + 8000;
   }
 #endif
+}
+
+void UITask::showLowBattery() {
+  if (_display != NULL) {
+    _display->startFrame();
+    _display->setTextSize(2);
+    _display->drawTextCentered(_display->width() / 2, 6, "Low battery!");
+    _display->setTextSize(1);
+    _display->drawTextCentered(_display->width() / 2, 18, "Shutting down!");
+    _display->endFrame();
+    if (_display->isEink() == false) { delay(3000); }
+  }
 }
 
 char UITask::checkDisplayOn(char c) {

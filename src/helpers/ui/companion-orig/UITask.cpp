@@ -3,6 +3,10 @@
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 
+#if BATT_GAUGE
+  #error "BATT_GAUGE is not supported with ui-orig"
+#endif
+
 #define AUTO_OFF_MILLIS     15000   // 15 seconds
 #define BOOT_SCREEN_MILLIS   3000   // 3 seconds
 
