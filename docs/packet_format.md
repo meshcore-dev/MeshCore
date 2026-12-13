@@ -150,3 +150,58 @@ Examples:
 | `0x01` | 2       | Future version (e.g., 2-byte hashes, 4-byte MAC) |
 | `0x02` | 3       | Future version                                   |
 | `0x03` | 4       | Future version                                   |
+
+## Multi-region floods
+
+The first 16-bit word retains the primary region's exact transport code.
+The second is a Bloom filter for additional public regions, zero for none.
+This costs no extra bytes or transmissions per hop compared with a single
+scoped flood. Additional regions and false matches can increase total airtime.
+
+Use the existing HMAC-SHA256 of the payload type byte and transmitted payload
+under each region key. Bytes 0–1 give the legacy code with the usual reserved
+values remapped. Each relay already computes this digest. Reusing its next
+eight bytes avoids another hash and makes collisions specific to the message.
+The changing path is excluded.
+
+For each additional key, start a mask at zero. For i from 0 to 3, read a
+little-endian 16-bit sample at digest offset 2 + 2i. Insert a one at position
+floor(sample × (13 + i) / 65536), shifting bits at and above that position
+up by one. Bit 0 is least significant. This selects four distinct bits without
+retries. OR the finished masks together. For type `05` and payload `hello`,
+primary `#alpha` gives `0x071a`, and `#bravo` and `#charlie` give masks
+`0xa088` and `0x0ac0`. The wire bytes are `1a 07 c8 aa`.
+
+A simple repeater prefers an allowed exact match. Otherwise, it takes the
+first flood-enabled public region in map order with all four bits present
+and puts its exact code in word 0 for legacy relays downstream. A zero primary
+still follows wildcard policy. Private regions require an exact match.
+
+For A primary and B additional, old A relays can reach an upgraded B relay,
+which can reach old B relays. A relay allowing both keeps A. An all-legacy
+boundary cannot switch codes. Word 1 stays fixed, so A is lost after handoff
+unless also included in the filter. Replies select their own scopes.
+
+### False positives
+
+For b set bits an unrelated public key matches with probability approximately
+C(b,4) / C(16,4). The averages below account for overlapping masks and exclude
+legacy code collisions (about 1 in 65,536). Each allowed key adds a chance to
+match. All relays testing the same key and packet get the same answer.
+
+| Total regions | In filter | Mean set bits | False positive per unrelated key | Frequency |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 4 | 0.055% | 1 in 1,820 |
+| 3 | 2 | 7 | 2.16% | 1 in 46 |
+| 4 | 3 | 9.25 | 8.83% | 1 in 11 |
+| 5 | 4 | 10.94 | 19.36% | 1 in 5.2 |
+| 6 | 5 | 12.20 | 31.68% | 1 in 3.2 |
+| 7 | 6 | 13.15 | 43.99% | 1 in 2.3 |
+| 8 | 7 | 13.86 | 55.17% | 1 in 1.8 |
+| 9 | 8 | 14.40 | 64.75% | 1 in 1.5 |
+| 10 | 9 | 14.80 | 72.64% | 1 in 1.4 |
+
+Four extras can fill all 16 bits, though this happens only about once in
+174,000 messages with independent masks. An all-ones filter matches every
+allowed public region. Use [the bit limit](cli_commands.md#limit-the-number-of-set-bits-in-a-flood-filter)
+to reject dense filters.

@@ -562,6 +562,16 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     } else {
       strcpy(reply, "Error, max 64");
     }
+  } else if (memcmp(config, "flood.max.bits ", 15) == 0) {
+    char* end;
+    long limit = strtol(config + 15, &end, 10);
+    if (end == config + 15 || *end || limit < 0 || limit > 16) {
+      strcpy(reply, "Error, expected 0-16");
+    } else {
+      _prefs->flood_max_bits = limit;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
   } else if (memcmp(config, "flood.max ", 10) == 0) {
     uint8_t m = atoi(&config[10]);
     if (m <= 64) {
@@ -738,6 +748,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
   } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
+  } else if (strcmp(config, "flood.max.bits") == 0) {
+    sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_bits);
   } else if (memcmp(config, "flood.max", 9) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
   } else if (memcmp(config, "owner.info", 10) == 0) {

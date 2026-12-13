@@ -758,6 +758,16 @@ adverts running, set an explicit value in the 60-240 range.
 
 ---
 
+#### Limit the number of set bits in a flood filter
+
+Use `get flood.max.bits` or `set flood.max.bits N` (0–16, default 0 for unlimited).
+Repeaters, room servers and sensors skip forwarding [multi-region floods](packet_format.md#multi-region-floods)
+whose second word has more than N bits set, even on a primary match.
+A limit of 4 admits one extra region and 8 admits any two. Overlapping masks
+can fit more. Values 1–3 block all nonempty, correctly formed filters.
+
+---
+
 #### Limit the number of hops for an advert flood message
 **Usage:**
 - `get flood.max.advert`

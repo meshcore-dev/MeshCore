@@ -5,6 +5,7 @@
 #include "Stream.h"
 
 inline uint32_t g_mock_millis = 0;
+inline uint32_t micros() { return g_mock_millis * 1000; }
 
 using std::isnan;
 

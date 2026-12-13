@@ -1,14 +1,27 @@
 #include "TransportKeyStore.h"
 #include <SHA256.h>
 
-uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet) const {
-  uint16_t code;
+uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet, uint16_t* bloom) const {
+  uint8_t digest[10];
   SHA256 sha;
   sha.resetHMAC(key, sizeof(key));
   uint8_t type = packet->getPayloadType();
   sha.update(&type, 1);
   sha.update(packet->payload, packet->payload_len);
-  sha.finalizeHMAC(key, sizeof(key), &code, 2);
+  sha.finalizeHMAC(key, sizeof(key), digest, bloom ? sizeof(digest) : 2);
+  if (bloom) {
+    // Insert one set bit at a time into a growing bitmap (13, 14, 15, 16 slots).
+    // Independent HMAC samples give distinct positions without retries or division.
+    uint32_t bits = 0;
+    for (unsigned i = 0; i < 4; i++) {
+      uint32_t sample = digest[2 + 2*i] | (digest[3 + 2*i] << 8);
+      unsigned pos = (sample * (13 + i)) >> 16;
+      uint32_t low = (1u << pos) - 1;
+      bits = (bits & low) | (1u << pos) | ((bits & ~low) << 1);
+    }
+    *bloom = bits;
+  }
+  uint16_t code = digest[0] | (digest[1] << 8);
   if (code == 0) {     // reserve codes 0000 and FFFF
     code++;
   } else if (code == 0xFFFF) {

@@ -4,6 +4,11 @@
 
 namespace mesh {
 
+inline bool exceedsFloodBitLimit(const Packet* packet, uint8_t limit) {
+  return limit && packet->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD
+      && __builtin_popcount(packet->transport_codes[1]) > limit;
+}
+
 /**
  * \brief  Test a flood packet against the configured hop limits.
  * \param  packet  inbound flood packet (caller has already checked isRouteFlood())
