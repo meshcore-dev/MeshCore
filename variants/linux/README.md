@@ -12,7 +12,7 @@ are small:
 | Storage | A directory (`--data-dir`), with the same files as the flash filesystem of other boards. |
 | Clock | The clock of the operating system. |
 | Console | The terminal (stdin and stdout), for the CLI of the repeater (`linux_repeater_`) and the room server (`linux_room_server_`). |
-| Companion link | TCP (`linux_companion_radio_tcp`), with the framing of the Ethernet boards. |
+| Companion link | TCP (`linux_companion_radio_tcp`), with the framing of the Ethernet boards. `linux_companion_radio_ble_` adds Bluetooth LE through BlueZ. |
 
 ## Build
 
@@ -25,7 +25,8 @@ python3 -m venv ~/pio && ~/pio/bin/pip install platformio
 sudo install .pio/build/linux_companion_radio_tcp/program /usr/local/bin/meshcore-companion
 ```
 
-The environments are `linux_repeater_`, `linux_room_server_` and `linux_companion_radio_tcp`.
+The environments are `linux_repeater_`, `linux_room_server_`, `linux_companion_radio_tcp` and
+`linux_companion_radio_ble_` (see Bluetooth).
 The underscore at the end keeps an environment out of the automatic firmware builds of the
 project, as for other boards.
 
@@ -63,6 +64,9 @@ case, so a board definition can be copied from a `platformio.ini`:
 | `tcp_bind` | `127.0.0.1` | address that the companion protocol listens on |
 | `tcp_port` | `5000` | |
 | `data_dir` | see below | identity, settings, contacts |
+| `ble` | `true` | Bluetooth on (only in `linux_companion_radio_ble_`) |
+| `ble_adapter` | `hci0` | Bluetooth adapter |
+| `ble_pairing` | `justworks` | `justworks` or `passkey`, see Bluetooth |
 
 The settings from `lora_freq` to `room_password` give a new node its first values, as the
 build flags of the same names do on the other boards. Afterwards they are changed as on
@@ -102,3 +106,29 @@ change `ExecStart`.
 The TCP port speaks the companion protocol, the same as the WiFi and Ethernet firmware.
 It listens on the loopback address unless `tcp_bind` says otherwise, because the
 protocol has no password. One client is connected at a time; a new one takes over.
+
+## Bluetooth
+
+`linux_companion_radio_ble_` is the TCP companion plus Bluetooth LE, for the phone apps. It
+needs `libsystemd-dev` to build (`sudo apt install libsystemd-dev`), and BlueZ
+(`bluetoothd`) at run time. The program does not open the adapter itself: it registers
+the Nordic UART service, an advertisement (`MeshCore-<node name>`) and a pairing agent
+with BlueZ on the system D-Bus, so the adapter stays usable for other programs. The user
+of the service needs the permission to talk to BlueZ (on Debian: the group `bluetooth`),
+and must be a user that the system D-Bus knows: with `DynamicUser=` that needs
+`libnss-systemd`.
+
+Pairing is not the same as on the microcontroller boards. There the node has a fixed PIN.
+On Linux the kernel does the pairing and makes its own code, so the PIN of the node
+(`ble_pin`) is not used:
+
+- `ble_pairing = justworks` (default): the phone shows a Pair button, no code. The link
+  is encrypted. Every device in range can pair while the node advertises.
+- `ble_pairing = passkey`: BlueZ makes a new 6-digit code for each pairing. The program
+  prints it (`BLE: pairing code 123456`, in the journal of the service) and the phone
+  asks for it.
+
+While the program runs, its agent is the default pairing agent of the computer.
+
+A frame goes to all connected clients, Bluetooth and TCP, and each of them can send
+commands (`MultiSerialInterface`, as on the boards with more than one interface).

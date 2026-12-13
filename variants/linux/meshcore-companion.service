@@ -7,8 +7,9 @@ ExecStart=/usr/local/bin/meshcore-companion
 Restart=on-failure
 RestartSec=5
 
-# An own user, in the groups that own the SPI and GPIO devices:
-#   useradd --system --groups spi,gpio meshcore
+# An own user, in the groups that own the SPI and GPIO devices (and, for Bluetooth, the
+# group that may talk to BlueZ):
+#   useradd --system --groups spi,gpio,bluetooth meshcore
 User=meshcore
 # /etc/meshcore (meshcore.conf) and /var/lib/meshcore (identity, settings, contacts)
 ConfigurationDirectory=meshcore

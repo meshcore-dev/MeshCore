@@ -39,5 +39,11 @@ lora_nss = 21
 #tcp_bind = 127.0.0.1
 #tcp_port = 5000
 
+# --- Bluetooth (linux_companion_radio_ble_ only) ---
+#ble = true
+#ble_adapter = hci0
+# justworks: a Pair button, no code. passkey: a new code for each pairing, in the log.
+#ble_pairing = justworks
+
 # --- where the node keeps its identity, settings and contacts ---
 #data_dir = /var/lib/meshcore

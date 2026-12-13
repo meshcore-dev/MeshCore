@@ -35,6 +35,10 @@ MultiSerialInterface interface_manager;
     // include rp2040 (Pico W / CYW43) bluetooth interface
     #include <helpers/rp2040/SerialBLEInterface.h>
     SerialBLEInterface bluetooth_interface;
+  #elif defined(LINUX_PLATFORM)
+    // include linux (BlueZ) bluetooth interface
+    #include <helpers/linux/SerialBLEInterface.h>
+    SerialBLEInterface bluetooth_interface;
   #else
     #error "SerialBLEInterface is not defined for this platform"
   #endif
