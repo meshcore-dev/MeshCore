@@ -69,6 +69,15 @@ MultiSerialInterface interface_manager;
   #endif
 #endif
 
+// WIFI_BLE_EXCLUSIVE: for boards without the RAM to run both (e.g. ESP32 without PSRAM).
+// WiFi runs when it is enabled and an SSID is set, otherwise BLE. Switching needs a reboot.
+#ifdef WIFI_BLE_EXCLUSIVE
+  #if !defined(ESP32) || !defined(BLE_PIN_CODE) || !defined(ENABLE_WIFI_INTERFACE)
+    #error "WIFI_BLE_EXCLUSIVE needs ESP32 with BLE_PIN_CODE and ENABLE_WIFI_INTERFACE"
+  #endif
+  #include <esp_bt.h>
+#endif
+
 // include usb interface
 #if defined(ENABLE_USB_INTERFACE)
   #include <helpers/ArduinoSerialInterface.h>
@@ -208,19 +217,6 @@ void setup() {
   the_mesh.setBLEPin(0);
 #endif
 
-// add bluetooth interface
-#if defined(BLE_PIN_CODE)
-  char *prefix = BLE_NAME_PREFIX;
-  char *ble_name = the_mesh.getNodePrefs()->node_name;
-  if (the_mesh.getNodePrefs()->ble_name[0]) {
-    prefix = "";
-    ble_name = the_mesh.getNodePrefs()->ble_name;
-  }
-  bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
-  interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
-#endif
-
-// add wifi interface
 #ifdef ENABLE_WIFI_INTERFACE
   // use wifi ssid and password from prefs if ssid is not empty, otherwise use the build flag defaults
   if (the_mesh.getNodePrefs()->wifi_ssid[0]) {
@@ -228,8 +224,32 @@ void setup() {
     strcpy(wifi_pwd, the_mesh.getNodePrefs()->wifi_pwd);
   }
   // only start wifi if enabled and ssid is not empty
-  wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled;
-  if (wifi_enabled && wifi_ssid[0]) {
+  wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled && wifi_ssid[0];
+#endif
+
+// add bluetooth interface
+#if defined(BLE_PIN_CODE)
+#ifdef WIFI_BLE_EXCLUSIVE
+  if (wifi_enabled) {
+    the_mesh.setBLEPin(0);   // no BLE this session, so the UI shows WiFi details instead of a PIN
+    esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);   // hand the BT controller's RAM to WiFi
+  } else
+#endif
+  {
+    char *prefix = BLE_NAME_PREFIX;
+    char *ble_name = the_mesh.getNodePrefs()->node_name;
+    if (the_mesh.getNodePrefs()->ble_name[0]) {
+      prefix = "";
+      ble_name = the_mesh.getNodePrefs()->ble_name;
+    }
+    bluetooth_interface.begin((const char *) prefix, ble_name, the_mesh.getBLEPin());
+    interface_manager.addInterface(InterfaceType::Bluetooth, &bluetooth_interface);
+  }
+#endif
+
+// add wifi interface
+#ifdef ENABLE_WIFI_INTERFACE
+  if (wifi_enabled) {
 #if defined(ESP32)
     board.setInhibitSleep(true);   // prevent sleep when WiFi is active
     WiFi.setAutoReconnect(true);

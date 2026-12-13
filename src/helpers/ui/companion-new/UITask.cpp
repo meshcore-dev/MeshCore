@@ -116,6 +116,20 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 }
 #endif
 
+// "IP: a.b.c.d" when WiFi is the active interface; false when this build or session has no WiFi
+static bool getWifiIpText(char* buf, size_t size) {
+#ifdef ENABLE_WIFI_INTERFACE
+  #ifdef WIFI_BLE_EXCLUSIVE
+  if (WiFi.getMode() == WIFI_MODE_NULL) return false;   // running BLE this session
+  #endif
+  IPAddress ip = WiFi.localIP();
+  snprintf(buf, size, "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+  return true;
+#else
+  return false;
+#endif
+}
+
 struct AdvertPath {
   char    name[32];
   uint32_t recv_timestamp;
@@ -128,6 +142,9 @@ class HomeScreen : public UIScreen {
     RADIO,
 #ifdef BLE_PIN_CODE
     BLUETOOTH,
+#endif
+#ifdef WIFI_BLE_EXCLUSIVE
+    CONNECTION,
 #endif
     ADVERT,
 #if ENV_INCLUDE_GPS == 1
@@ -151,6 +168,9 @@ class HomeScreen : public UIScreen {
   NodePrefs* _node_prefs;
   uint8_t _page;
   bool _shutdown_init;
+#ifdef WIFI_BLE_EXCLUSIVE
+  unsigned long _switch_reboot_at = 0;   // reboot to apply a BLE <-> WiFi switch
+#endif
   int recent_next_idx;
   AdvertPath recent[UI_RECENT_LIST_SIZE];
 #if UI_DISCOVER_SCREEN
@@ -306,6 +326,11 @@ public:
     if (_shutdown_init && !_task->isButtonPressed()) {  // must wait for USR button to be released
       _task->shutdown();
     }
+#ifdef WIFI_BLE_EXCLUSIVE
+    if (_switch_reboot_at && millis() >= _switch_reboot_at && !_task->isButtonPressed()) {
+      _task->shutdown(true);
+    }
+#endif
   }
 
   int render(DisplayDriver& display) override {
@@ -371,16 +396,14 @@ public:
         display.drawTextRightAlign(display.width() - 1, 19, date_str);
 
         display.setColor(UIColor::primary_txt);
-        #ifdef ENABLE_WIFI_INTERFACE
-        display.setTextSize(1);
-        display.drawTextCentered(display.width() / 2, 29, time_str);
-        IPAddress ip = WiFi.localIP();
-        snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
-        display.drawTextCentered(display.width() / 2, 40, tmp);
-        #else
-        display.setTextSize(2);
-        display.drawTextCentered(display.width() / 2, 30, time_str);
-        #endif
+        if (getWifiIpText(tmp, sizeof(tmp))) {
+          display.setTextSize(1);
+          display.drawTextCentered(display.width() / 2, 29, time_str);
+          display.drawTextCentered(display.width() / 2, 40, tmp);
+        } else {
+          display.setTextSize(2);
+          display.drawTextCentered(display.width() / 2, 30, time_str);
+        }
 
         if (_task->hasConnection()) {
           display.setColor(UIColor::warning_txt);
@@ -394,29 +417,28 @@ public:
         }
       } else {
         display.setColor(UIColor::primary_txt);
-        #ifdef ENABLE_WIFI_INTERFACE
-        // smaller unread message ui for wifi variants
-        display.setTextSize(1);
-        sprintf(tmp, "Unread Msg: %d", _task->getMsgCount());
-        display.drawTextCentered(display.width() / 2, 22, tmp);
-        #else
-        // larger unread message ui for non wifi variants
-        display.setTextSize(2);
-        sprintf(tmp, "MSG: %d", _task->getMsgCount());
-        display.drawTextCentered(display.width() / 2, 22, tmp);
-        #endif
+        char ip_text[24];
+        bool show_ip = getWifiIpText(ip_text, sizeof(ip_text));
+        if (show_ip) {
+          // smaller unread message ui when the IP is shown
+          display.setTextSize(1);
+          sprintf(tmp, "Unread Msg: %d", _task->getMsgCount());
+          display.drawTextCentered(display.width() / 2, 22, tmp);
+        } else {
+          display.setTextSize(2);
+          sprintf(tmp, "MSG: %d", _task->getMsgCount());
+          display.drawTextCentered(display.width() / 2, 22, tmp);
+        }
         if (_node_prefs->ui_show_clock) {
           display.setTextSize(3);
           display.drawTextCentered(display.width() / 2, 60, time_str);
           display.setTextSize(1);
           display.drawTextCentered(display.width() / 2, 80, date_str);
         }
-        #ifdef ENABLE_WIFI_INTERFACE
-          IPAddress ip = WiFi.localIP();
-          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+        if (show_ip) {
           display.setTextSize(1);
-          display.drawTextCentered(display.width() / 2, 32, tmp);
-        #endif
+          display.drawTextCentered(display.width() / 2, 32, ip_text);
+        }
         if (_task->hasConnection()) {
           display.setColor(UIColor::warning_txt);
           display.setTextSize(1);
@@ -492,6 +514,30 @@ public:
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
       display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
+#endif
+#ifdef WIFI_BLE_EXCLUSIVE
+    } else if (_page == HomePage::CONNECTION) {
+      bool wifi_on = getWifiIpText(tmp, sizeof(tmp));
+      const char* ssid = _node_prefs->getWifiSSID();
+      display.setTextSize(1);
+      display.setColor(UIColor::primary_txt);
+      display.drawTextCentered(display.width() / 2, 18, wifi_on ? "Using Wi-Fi" : "Using Bluetooth");
+      display.setColor(UIColor::secondary_txt);
+      if (wifi_on) {
+        if (WiFi.status() != WL_CONNECTED) strcpy(tmp, "connecting...");
+        display.drawTextCentered(display.width() / 2, 40, tmp);
+      }
+      if (ssid[0]) {
+        char name[34];
+        display.translateUTF8ToBlocks(name, ssid, sizeof(name));
+        snprintf(tmp, sizeof(tmp), "Wi-Fi: %s", name);
+        display.drawTextEllipsized(0, 29, display.width(), tmp);
+        display.drawTextCentered(display.width() / 2, 64 - 11,
+            wifi_on ? "to BLE: " PRESS_LABEL : "to Wi-Fi: " PRESS_LABEL);
+      } else {
+        display.drawTextCentered(display.width() / 2, 29, "No Wi-Fi set");
+        display.drawTextCentered(display.width() / 2, 40, "(set it in the app)");
+      }
 #endif
     } else if (_page == HomePage::ADVERT) {
       display.setColor(UIColor::corp_blue);
@@ -714,6 +760,21 @@ public:
       } else {
         _task->enableBluetooth();
       }
+      return true;
+    }
+#endif
+#ifdef WIFI_BLE_EXCLUSIVE
+    if (c == KEY_ENTER && _page == HomePage::CONNECTION) {
+      if (_switch_reboot_at) return true;   // already switching
+      bool wifi_on = WiFi.getMode() != WIFI_MODE_NULL;
+      if (!wifi_on && !_node_prefs->getWifiSSID()[0]) {
+        _task->showAlert("Set Wi-Fi in app", 1500);
+        return true;
+      }
+      _node_prefs->wifi_enabled = wifi_on ? 0 : 1;
+      _task->getMesh()->savePrefs();
+      _task->showAlert(wifi_on ? "Restarting: BLE" : "Restarting: Wi-Fi", 3000);
+      _switch_reboot_at = millis() + 1500;
       return true;
     }
 #endif
