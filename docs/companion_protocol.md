@@ -160,6 +160,17 @@ The first byte indicates the packet type (see [Response Parsing](#response-parsi
 
 ## Commands
 
+### Set flood scope override (54, 0x36)
+
+Send `36 00` followed by 16-byte transport keys. The first is the primary.
+The rest select [additional public regions](packet_format.md#multi-region-floods).
+A 176-byte frame fits ten keys including the primary. Partial keys return an
+argument error. Older companions use only the first key.
+
+The override applies to contact and group floods until replaced or restarted.
+Send `36 00` alone or with a zero primary to restore the saved default, or
+`36 01` to force unscoped floods. Advertisements keep the saved default.
+
 ### 1. App Start
 
 **Purpose**: Initialize communication with the device. Must be sent first after connection.

@@ -150,3 +150,102 @@ Examples:
 | `0x01` | 2       | Future version (e.g., 2-byte hashes, 4-byte MAC) |
 | `0x02` | 3       | Future version                                   |
 | `0x03` | 4       | Future version                                   |
+
+## Multi-region floods
+
+Word 0 keeps the 16-bit legacy transport code of the primary region. Word 1
+selects additional public regions. Both are little-endian. A single scoped
+flood still has word 1 zero. There is no extra packet, header byte or loss of
+path capacity. More participating relays can still increase total airtime.
+
+Old repeaters ignore word 1. An upgraded simple repeater prefers an allowed
+exact match. Otherwise it takes the first allowed public match in map order
+and replaces word 0 with that region's exact code. Word 1 stays fixed.
+Thus old A relays can reach an upgraded B relay, which can reach old B relays.
+A relay allowing both keeps A. An all-legacy boundary cannot switch codes.
+Include A in the filter too if that branch must return to A after handoff.
+Replies select their own scopes. Private regions require exact matches.
+A zero primary still uses wildcard policy only.
+
+### Encoding
+
+Use HMAC-SHA256 with the region's 16-byte key over the payload type byte
+followed by the transmitted payload. Bytes 0–1 give the existing code with
+reserved values remapped. Read bytes 2–5 as an unsigned little-endian integer
+h. Each relay already computes this digest. A changed message reshuffles the
+points, while copies of the same message agree regardless of path.
+
+Try the following rows in order. The first successful row determines the
+format. No count, list of known regions or separate format bits are needed.
+
+| Word 1 (decimal) | Encoding | Max dimensions d | Match rate per unrelated key |
+| --- | --- | ---: | ---: |
+| 0 | No extras | | 0 |
+| 1–16384 | 1 + (h mod 16384) | | 1 in 16,384 |
+| 16385–33676 | q = 131 | 2 | 1 in 131 |
+| 33677–40915 | q = 19 | 3 | 1 in 19 |
+| 40916–57019 | q = 11 | 4 | 1 in 11 |
+| 57020–60924 | q = 5 | 5 | 1 in 5 |
+| 60925–64203 | q = 3 | 7 | 1 in 3 |
+| 64204–65225 | q = 2 | 9 | 1 in 2 |
+| 65226–65535 | Reserved, no secondary match | | 0 |
+
+Use the 14-bit fingerprint if all extra keys have the same low 14 bits.
+Otherwise, for each prime q, take the first d base-q digits of h, least
+significant first, as coordinates x1 through xd. Find the smallest k ≤ d
+where every intended point satisfies the same equation
+
+```
+a0 + a1*x1 + ... + a(k-1)*x(k-1) + xk = 0  (mod q)
+```
+
+The sender uses Gaussian elimination on rows [1, x1, ..., xd]. The first
+dependent column gives k. With n points, n+1 columns guarantee a solution,
+even for coincident points. Relays only evaluate the decoded equation.
+Exactly one value of xk works for each prefix, giving a match rate of 1/q
+up to the tiny bias from converting a 32-bit integer to base q.
+
+Start rank at 0. For j from k−1 down to 0, set rank = rank × q + aj + 1.
+Add rank to the previous row's last word. To decode, subtract that offset,
+then repeatedly decrement the positive rank and divide by q. The remainders
+are a0, a1, ... in order. Stop when the quotient reaches 0.
+
+For type `05` and payload `hello`, primary `#alpha` gives `0x071a`.
+The additional regions `#bravo` and `#charlie` map to (126,117) and (37,4)
+modulo 131. Both satisfy 68 + 37*x1 + x2 = 0. Rank 5047 gives word
+`0x53b7` and the four bytes on air are `1a 07 b7 53`.
+
+### Tradeoffs
+
+A row costs q + q² + ... + qᵈ words. For example, 17,292 words cover every
+pair at about 1 in 131. This is close to the best possible worst case for
+that budget. If each word accepts at most a fraction p of keys, N words
+cover at most N × p² of all pairs. Covering all pairs requires p ≥ 1/√N.
+Two packed 8-bit fingerprints give about 1 in 128 and need 32,896 unordered
+pairs including duplicates. A 15-bit singleton would leave too little room
+for the 1-in-11 row for four extras.
+
+Measured per unrelated key over one million messages per list size, excluding
+legacy primary collisions (about 1 in 65,536). The filter can fit more points
+than its dimension by chance. The comparison uses the expected rate for a
+16-bit Bloom filter with four distinct bits per extra region.
+
+| Total regions | Extras | Measured | Frequency | Bloom |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 0.0058% | 1 in 17,241 | 1 in 1,820 |
+| 3 | 2 | 0.7605% | 1 in 131 | 1 in 46 |
+| 4 | 3 | 5.2063% | 1 in 19.2 | 1 in 11.3 |
+| 5 | 4 | 8.8898% | 1 in 11.2 | 1 in 5.2 |
+| 6 | 5 | 18.8397% | 1 in 5.3 | 1 in 3.2 |
+| 7 | 6 | 29.8970% | 1 in 3.3 | 1 in 2.3 |
+| 8 | 7 | 32.6254% | 1 in 3.1 | 1 in 1.8 |
+| 9 | 8 | 42.4295% | 1 in 2.4 | 1 in 1.5 |
+| 10 | 9 | 47.3107% | 1 in 2.1 | 1 in 1.4 |
+
+The sample used type `05`, four-byte little-endian payloads 0 through 999999,
+the first n public regions starting at `#b` through `#j`, and query `#a`.
+Each extra allowed key gives a relay another chance to match. A false match
+can propagate through legacy relays after handoff. Use the
+[region limit](cli_commands.md#limit-multi-region-floods) to exclude broad
+filters. This encoding and a Bloom interpretation of word 1 cannot coexist
+on the same upgraded network without a version indicator.
