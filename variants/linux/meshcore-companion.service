@@ -1,0 +1,19 @@
+[Unit]
+Description=MeshCore companion radio
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/meshcore-companion
+Restart=on-failure
+RestartSec=5
+
+# An own user, in the groups that own the SPI and GPIO devices:
+#   useradd --system --groups spi,gpio meshcore
+User=meshcore
+# /etc/meshcore (meshcore.conf) and /var/lib/meshcore (identity, settings, contacts)
+ConfigurationDirectory=meshcore
+StateDirectory=meshcore
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

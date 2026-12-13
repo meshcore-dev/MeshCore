@@ -1,0 +1,43 @@
+# Settings of a MeshCore node on Linux. Copy to /etc/meshcore/meshcore.conf.
+# The radio settings have the names of the build flags of the other boards, in lower case.
+# A pin is the line number of the GPIO chip; -1 means "not connected".
+
+# --- the radio (SX1262 on the SPI bus) ---
+spi_dev = /dev/spidev0.0
+gpio_chip = /dev/gpiochip0
+lora_dio_1 = 16
+lora_busy = 20
+lora_reset = 18
+# The chip select. -1: the kernel drives it (the CS line of spi_dev).
+lora_nss = 21
+#sx126x_dio2_as_rf_switch = true
+#sx126x_dio3_tcxo_voltage = 1.8
+#sx126x_rxen = -1
+#sx126x_txen = -1
+#sx126x_rx_boosted_gain = true
+#sx126x_current_limit = 140
+
+# --- the first values of a new node ---
+# As the build flags of the same names on other boards. The node stores its own values
+# once they are changed, and then these are not used. A repeater and a room server send an
+# advert when they start: set the radio for your region before the first start.
+#lora_freq = 869.618
+#lora_bw = 62.5
+#lora_sf = 8
+#lora_cr = 5
+#lora_tx_power = 22
+# repeater and room server:
+#advert_name = Linux Repeater
+#advert_lat = 0.0
+#advert_lon = 0.0
+#admin_password = password
+# room server:
+#room_password = hello
+
+# --- the companion protocol on TCP (companion only) ---
+# 127.0.0.1: programs on this computer only. 0.0.0.0: every network. There is no password.
+#tcp_bind = 127.0.0.1
+#tcp_port = 5000
+
+# --- where the node keeps its identity, settings and contacts ---
+#data_dir = /var/lib/meshcore
