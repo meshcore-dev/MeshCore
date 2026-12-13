@@ -19,6 +19,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   uint32_t _pin_code;
   unsigned long _last_write;
   unsigned long adv_restart_time;
+  unsigned long no_conn_since;
 
   struct Frame {
     uint8_t len;
@@ -58,6 +59,7 @@ public:
     deviceConnected = false;
     oldDeviceConnected = false;
     adv_restart_time = 0;
+    no_conn_since = 0;
     _isEnabled = false;
     _last_write = 0;
     last_conn_id = 0;

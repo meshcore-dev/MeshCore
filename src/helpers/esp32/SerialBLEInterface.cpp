@@ -9,6 +9,7 @@
 #define CHARACTERISTIC_UUID_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
 
 #define ADVERT_RESTART_DELAY  1000   // millis
+#define STALE_CONN_TIMEOUT    3000   // millis
 
 void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code) {
   _pin_code = pin_code;
@@ -242,6 +243,20 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       pServer->getAdvertising()->start();  // re-Start advertising
     }
     adv_restart_time = 0;
+  }
+
+  // onAuthenticationComplete() can fire for a link that drops before the GATT server sees it, so
+  // neither onConnect() nor onDisconnect() runs and advertising is never restarted. Recover here.
+  if (deviceConnected && pServer->getConnectedCount() == 0) {
+    if (no_conn_since == 0) {
+      no_conn_since = millis();
+    } else if (millis() - no_conn_since >= STALE_CONN_TIMEOUT) {
+      BLE_DEBUG_PRINTLN("SerialBLEInterface -> connected flag set with no connection, resetting");
+      deviceConnected = false;
+      no_conn_since = 0;
+    }
+  } else {
+    no_conn_since = 0;
   }
   return 0;
 }
