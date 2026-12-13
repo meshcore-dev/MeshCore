@@ -113,6 +113,8 @@ uint32_t DataStore::getStorageUsedKb() const {
   int usedBlockCount = _getLfsUsedBlockCount(_getContactsChannelsFS());
   int usedBytes = config->block_size * usedBlockCount;
   return usedBytes / 1024;
+#elif defined(LINUX_PLATFORM)
+  return _fs->usedBytes() / 1024;
 #else
   return 0;
 #endif
@@ -130,6 +132,8 @@ uint32_t DataStore::getStorageTotalKb() const {
   const lfs_config* config = _getContactsChannelsFS()->_getFS()->cfg;
   int totalBytes = config->block_size * config->block_count;
   return totalBytes / 1024;
+#elif defined(LINUX_PLATFORM)
+  return _fs->totalBytes() / 1024;
 #else
   return 0;
 #endif
@@ -176,6 +180,8 @@ bool DataStore::formatFileSystem() {
   bool fs_success = ((fs::SPIFFSFS *)_fs)->format();
   esp_err_t nvs_err = nvs_flash_erase(); // no need to reinit, will be done by reboot
   return fs_success && (nvs_err == ESP_OK);
+#elif defined(LINUX_PLATFORM)
+  return _fs->format();
 #else
   #error "need to implement format()"
 #endif

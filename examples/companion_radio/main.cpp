@@ -109,6 +109,8 @@ MultiSerialInterface interface_manager;
 #elif defined(ESP32)
   #include <SPIFFS.h>
   DataStore store(SPIFFS, rtc_clock);
+#elif defined(LINUX_PLATFORM)
+  DataStore store(LinuxFS, rtc_clock);
 #endif
 
 /* GLOBAL OBJECTS */
@@ -183,6 +185,10 @@ void setup() {
   the_mesh.begin();
 #elif defined(ESP32)
   SPIFFS.begin(true);
+  store.begin();
+  the_mesh.begin();
+#elif defined(LINUX_PLATFORM)
+  LinuxFS.begin(linuxDataDir());
   store.begin();
   the_mesh.begin();
 #else
