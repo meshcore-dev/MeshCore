@@ -58,6 +58,11 @@ void setup() {
   SPIFFS.begin(true);
   fs = &SPIFFS;
   IdentityStore store(SPIFFS, "/identity");
+#elif defined(LINUX_PLATFORM)
+  LinuxFS.begin(linuxDataDir());
+  fs = &LinuxFS;
+  IdentityStore store(LinuxFS, "/identity");
+  store.begin();
 #else
   #error "need to define filesystem"
 #endif
