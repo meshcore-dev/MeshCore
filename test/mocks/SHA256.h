@@ -28,6 +28,10 @@ public:
     for (size_t i = 0; i < hashLen; i++) {
       hash[i] = _state[i % 32];
     }
+    // A short digest (4-byte checksum tags) must still depend on every byte.
+    for (size_t i = hashLen; i < 32 && hashLen > 0; i++) {
+      hash[i % hashLen] ^= _state[i];
+    }
   }
 
   void resetHMAC(const uint8_t* key, size_t keyLen) {}

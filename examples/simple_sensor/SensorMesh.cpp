@@ -477,6 +477,7 @@ uint8_t SensorMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* 
       client->permissions = perms;
       client->shared_login = true;
     }
+    acl.persistTimestamp(client, sender_timestamp, getRTCClock()->getCurrentTime());  // admin only, so after the role
     memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
   }
   client->last_activity = getRTCClock()->getCurrentTime();
@@ -704,6 +705,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
     memcpy(&timestamp, data, 4);
 
     if (timestamp > from->last_timestamp) {  // prevent replay attacks
+      acl.persistTimestamp(from, timestamp, getRTCClock()->getCurrentTime());  // before acting
       uint8_t reply_len = handleRequest(from, timestamp, data[4], &data[5], len - 5);
       if (reply_len == 0) return;  // invalid command
 
@@ -739,6 +741,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
     } else if (_reply_echo.matches(data, 5 + strnlen((const char *)&data[5], len - 5))) {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: text is our own CLI reply");
     } else if (sender_timestamp > from->last_timestamp) {  // prevent replay attacks
+      acl.persistTimestamp(from, sender_timestamp, getRTCClock()->getCurrentTime());  // before acting
       if (flags == TXT_TYPE_PLAIN) {
         bool handled = handleIncomingMsg(*from, sender_timestamp, &data[5], flags, len - 5);
         if (handled) { // if msg was handled then send an ack
