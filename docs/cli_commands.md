@@ -344,6 +344,20 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change extra side-detector spreading factors (LR2021 only)
+**Usage:**
+- `get extra.sf`
+- `set extra.sf <sf1> [<sf2> <sf3>]`
+
+**Parameters:**
+- `sf1`, `sf2`, `sf3`: Up to 3 space-separated spreading factors for LR2021 side detectors
+
+**Notes:**
+- Only available on builds with `USE_LR2021` defined.
+- `get extra.sf` prints the configured spreading factors as a comma-separated list, or `No extra SF configured` if none are set.
+
+---
+
 ### System
 
 #### View or change this node's name
