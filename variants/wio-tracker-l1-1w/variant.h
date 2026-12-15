@@ -75,7 +75,7 @@
 #define  P_LORA_RESET           (2)
 #define  P_LORA_BUSY            (3)
 #define  P_LORA_NSS             (4)
-#define  SX126X_RXEN            (5)
+#define  SX126X_RXEN            RADIOLIB_NC  // D5 is VDET, not an RF switch output
 #define  SX126X_TXEN            RADIOLIB_NC
 #define  SX126X_DIO2_AS_RF_SWITCH true
 #define  SX126X_DIO3_TCXO_VOLTAGE (1.8f)

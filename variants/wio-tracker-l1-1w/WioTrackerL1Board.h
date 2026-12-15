@@ -7,11 +7,8 @@
 class WioTrackerL1Board : public NRF52BoardDCDC {
 protected:
   uint8_t btn_prev_state;
-  bool _is_pa_enabled = false;
   KeyValueStore* _prefs = NULL;
 
-  bool setLoRaFemPaGainEnabled(bool enable);
-  bool isLoRaFemPaGainEnabled() const { return _is_pa_enabled; }
 
 public:
   WioTrackerL1Board() : NRF52Board("WioTrackerL1_OTA") {}
@@ -41,8 +38,8 @@ public:
     return "Seeed Wio Tracker L1";
   }
 
-  void powerOff() override {
-    setLoRaFemPaGainEnabled(false);   // turn Off PA
-    NRF52Board::powerOff();
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();  // finish radio SPI operations before removing power
+    digitalWrite(SX126X_POWER_EN, LOW);
   }
 };
