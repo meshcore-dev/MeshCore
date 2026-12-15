@@ -1,10 +1,12 @@
 #include <Arduino.h>
 #include "target.h"
 
-UnitC6LBoard board;
+static constexpr uint8_t board_power_pin = 21;
+
+S3SuperMiniDXLR30Board board;
 
 #if defined(P_LORA_SCLK)
-  static SPIClass spi(0);
+  static SPIClass spi;
   RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY, spi);
 #else
   RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY);
@@ -14,13 +16,21 @@ WRAPPER_CLASS radio_driver(radio, board);
 
 ESP32RTCClock fallback_clock;
 AutoDiscoverRTCClock rtc_clock(fallback_clock);
-SensorManager sensors;
+EnvironmentSensorManager sensors;
+
+#ifdef DISPLAY_CLASS
+  DISPLAY_CLASS display;
+  MomentaryButton user_btn(PIN_USER_BTN, 1000, true);
+  UITask ui_task(&board, &display);
+#endif
 
 bool radio_init() {
   fallback_clock.begin();
   rtc_clock.begin(Wire);
+  pinMode(board_power_pin, INPUT);
+  pinMode(PIN_STATUS_LED, OUTPUT);
 
-#if defined(P_LORA_SCLK)
+  #if defined(P_LORA_SCLK)
   spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI);
   return radio.std_init(&spi);
 #else
@@ -32,4 +42,3 @@ mesh::LocalIdentity radio_new_identity() {
   RadioNoiseListener rng(radio);
   return mesh::LocalIdentity(&rng);  // create new random identity
 }
-

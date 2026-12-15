@@ -17,7 +17,7 @@
     "flash_mode": "qio",
     "hwids": [["0x303A", "0x1001"]],
     "mcu": "esp32s3",
-    "variant": "ESP32-S3-WROOM-1-N4"
+    "variant": "esp32s3"
   },
   "connectivity": ["wifi", "bluetooth"],
   "debug": {
