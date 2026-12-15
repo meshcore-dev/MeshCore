@@ -31,6 +31,14 @@ namespace mesh {
 //...
 #define PAYLOAD_TYPE_RAW_CUSTOM   0x0F    // custom packet as raw bytes, for applications with custom encryption, payloads, etc
 
+// transport_codes[1] layout (ROUTE_TYPE_TRANSPORT_* only)
+//   bits 15..14  flood max hops (TTL), set by the sender: 0 = no limit, 1 = 2 hops, 2 = 4 hops, 3 = 8 hops
+//   bits 13..0   reserved, sender sets to zero
+#define TC1_MAX_HOPS_SHIFT    14
+#define TC1_MAX_HOPS_MASK     0x03
+#define TC1_RESERVED_MASK     0x3FFF
+#define FLOOD_MAX_HOPS_CODE_MAX  3   // largest hop limit code (8 hops)
+
 #define PAYLOAD_VER_1       0x00   // 1-byte src/dest hashes, 2-byte MAC
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
@@ -81,6 +89,33 @@ public:
   uint8_t getPathByteLen() const { return getPathHashCount() * getPathHashSize(); }
   void setPathHashCount(uint8_t n) { path_len &= ~63; path_len |= n; }
   void setPathHashSizeAndCount(uint8_t sz, uint8_t n) { path_len = ((sz - 1) << 6) | (n & 63); }
+
+  /**
+   * \returns  the sender's flood hop limit (TTL): 2, 4 or 8, or 0 for no limit.
+   *     Carried in the top 2 bits of transport_codes[1], so only TRANSPORT routes can have one.
+   */
+  uint8_t getFloodMaxHops() const {
+    if (!hasTransportCodes()) return 0;
+    uint8_t code = (transport_codes[1] >> TC1_MAX_HOPS_SHIFT) & TC1_MAX_HOPS_MASK;
+    return code ? 1 << code : 0;
+  }
+
+  /**
+   * \returns  true if this flood packet has already been relayed by as many repeaters as its sender allowed.
+   *     Same meaning as a repeater's 'flood.max': a TTL of 3 lets 3 repeaters relay it.
+   */
+  bool isFloodMaxHopsReached() const {
+    uint8_t m = getFloodMaxHops();
+    return m != 0 && getPathHashCount() >= m;
+  }
+
+  /**
+   * \brief  put a flood hop limit code into a transport_codes[1] value (keeping its reserved bits)
+   * \param  code  0 = no limit, 1 = 2 hops, 2 = 4 hops, 3 = 8 hops
+   */
+  static uint16_t encodeFloodMaxHops(uint16_t code1, uint8_t code) {
+    return (code1 & TC1_RESERVED_MASK) | ((uint16_t)(code & TC1_MAX_HOPS_MASK) << TC1_MAX_HOPS_SHIFT);
+  }
 
   static uint8_t copyPath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns path_len
   static size_t writePath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns byte length written

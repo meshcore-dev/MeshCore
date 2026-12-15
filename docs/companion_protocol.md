@@ -452,6 +452,32 @@ Byte 0: 0x14
 
 ---
 
+### 9. Set Flood Max Hops
+
+**Purpose**: Limit how far the floods this companion sends travel (TTL). Firmware v15+.
+
+Works like the flood scope override (`CMD_SET_FLOOD_SCOPE_KEY`): set it, then send. It applies to every flood sent after it (messages, channel messages, logins, requests, adverts) until changed, cleared, or the device reboots. It is not saved. Direct (routed) packets are not affected.
+
+**Command Format**:
+```
+Byte 0: 0x43
+Byte 1: 0x00 (reserved)
+Byte 2: Hop limit (optional): 0 = no limit, 1 = 2 hops, 2 = 4 hops, 3 = 8 hops
+```
+
+Leaving out byte 2 clears the limit.
+
+**Example** (hex), at most 4 repeaters relay what is sent next:
+```
+43 00 02
+```
+
+**Response**: `PACKET_OK` (0x00), or `PACKET_ERROR` (0x01) with `ERR_CODE_ILLEGAL_ARG` if the hop limit is above 3
+
+**Note**: The limit is carried in the packet, so repeaters running older firmware ignore it and relay as usual. A hop-limited un-scoped flood is 4 bytes longer. See [Flood Hop Limit](./packet_format.md#flood-hop-limit-ttl).
+
+---
+
 ## Channel Management
 
 ### Channel Types

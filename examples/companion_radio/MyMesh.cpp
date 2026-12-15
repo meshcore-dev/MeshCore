@@ -66,6 +66,7 @@
 #define CMD_GET_DEFAULT_FLOOD_SCOPE   64
 #define CMD_SEND_RAW_PACKET           65
 #define CMD_RUN_CLI_COMMAND           66  // v14+
+#define CMD_SET_FLOOD_MAX_HOPS        67  // v15+
 
 // Stats sub-types for CMD_GET_STATS
 #define STATS_TYPE_CORE               0
@@ -899,6 +900,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
+  send_max_hops = 0;
 
   // defaults
   _prefs.airtime_factor = 1.0;
@@ -1977,6 +1979,18 @@ void MyMesh::handleCmdFrame(size_t len) {
   } else if (cmd_frame[0] == CMD_SET_FLOOD_SCOPE_KEY && len >= 2 && cmd_frame[1] == 1) {  // ver 12+
     send_unscoped = true;
     writeOKFrame();
+  } else if (cmd_frame[0] == CMD_SET_FLOOD_MAX_HOPS && len >= 2 && cmd_frame[1] == 0) {  // ver 15+
+    if (len >= 3) {
+      if (cmd_frame[2] > FLOOD_MAX_HOPS_CODE_MAX) {
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+      } else {
+        send_max_hops = cmd_frame[2];   // hop limit code for outgoing floods: 0 = none, 1 = 2 hops, 2 = 4 hops, 3 = 8 hops
+        writeOKFrame();
+      }
+    } else {
+      send_max_hops = 0;   // reset: no hop limit
+      writeOKFrame();
+    }
   } else if (cmd_frame[0] == CMD_SET_DEFAULT_FLOOD_SCOPE && len >= 1) {
     if (len >= 1+31+16) {
       int n = strlen((char *) &cmd_frame[1]);
