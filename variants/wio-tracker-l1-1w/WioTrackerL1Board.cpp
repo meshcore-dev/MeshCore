@@ -2,7 +2,6 @@
 #include <Wire.h>
 
 #include "WioTrackerL1Board.h"
-#include "target.h"
 
 void WioTrackerL1Board::begin() {
   NRF52BoardDCDC::begin();
@@ -39,9 +38,29 @@ void WioTrackerL1Board::attachDynamicPrefs(KeyValueStore* prefs) {
   _prefs = prefs;
 }
 
+const char* WioTrackerL1Board::radioConfigError() const {
+  if (_configError) return _configError;
+  return _tunedMHz == _requestedMHz ? nullptr : "blocked: tune";
+}
+
+void WioTrackerL1Board::describeLastTx(char* reply) const {
+  char sample[16] = "n/a";
+  char drive[8] = "n/a";
+  if (_lastTx.sampled) snprintf(sample, sizeof(sample), "%u mV", (unsigned)_lastTx.mv);
+  if (_lastTx.drive != INT8_MIN) snprintf(drive, sizeof(drive), "%d", (int)_lastTx.drive);
+  const char* error = radioConfigError();
+  // Keep CLI formatting defined even for a rejected, malformed request.
+  const float khz = _requestedMHz * 1000.0f + 0.5f;
+  const uint32_t freqKHz = khz > 0 && khz < float(UINT32_MAX) ? uint32_t(khz) : 0;
+  // Board CLI callers reserve at least 160 bytes, including optional prefixes.
+  snprintf(reply, 128, "> %s; sample=%s; target raw=%s; guard=%s; cfg=%s; req=%lu kHz; cap=%d",
+           _lastTx.result, sample, drive, WIO_L1_1W_TX_GUARD ? "on" : "off",
+           error ? error : "ready", (unsigned long)freqKHz, (int)MAX_DRIVE);
+}
+
 bool WioTrackerL1Board::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   if (strcmp(command, "get radio.txguard") == 0) {
-    radio_driver.describeLastTx(reply);
+    describeLastTx(reply);
     return true;
   }
   if (strcmp(command, "get radio.fem.rxgain") == 0) {
