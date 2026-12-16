@@ -160,6 +160,17 @@ The first byte indicates the packet type (see [Response Parsing](#response-parsi
 
 ## Commands
 
+### Set flood scope override (54, 0x36)
+
+Send `36 00` followed by 16-byte transport keys. The first is the primary.
+The rest select [additional public regions](packet_format.md#multi-region-floods).
+A 176-byte frame fits ten keys including the primary. Partial keys return an
+argument error. Older companions use only the first key.
+
+The override applies to contact and group floods until replaced or restarted.
+Send `36 00` alone or with a zero primary to restore the saved default, or
+`36 01` to force unscoped floods. Advertisements keep the saved default.
+
 ### 1. App Start
 
 **Purpose**: Initialize communication with the device. Must be sent first after connection.
@@ -449,6 +460,32 @@ Byte 0: 0x14
 ```
 
 **Response**: `PACKET_BATTERY` (0x0C) with battery millivolts and storage information
+
+---
+
+### 9. Set Flood Max Hops
+
+**Purpose**: Limit how far the floods this companion sends travel (TTL). Firmware v15+.
+
+Works like the flood scope override (`CMD_SET_FLOOD_SCOPE_KEY`): set it, then send. It applies to locally originated floods after it (including adverts) until changed, cleared, or the device reboots. It is not saved. Direct (routed) packets are not affected.
+
+**Command Format**:
+```
+Byte 0: 0x43
+Byte 1: 0x00 (reserved)
+Byte 2: Max hops (optional): 0 = clear, 1-7 = maximum repeaters that may relay it
+```
+
+Leaving out byte 2 clears the limit.
+
+**Example** (hex), at most 3 repeaters relay what is sent next:
+```
+43 00 03
+```
+
+**Response**: `PACKET_OK` (0x00), or `PACKET_ERROR` (0x01) with `ERR_CODE_ILLEGAL_ARG` if max hops is above 7
+
+**Note**: The limit is carried in the packet, so repeaters running older firmware ignore it and relay as usual. A limited unscoped flood is 4 bytes longer. A limited scoped flood gains no bytes. See [combined multi-region and hop-limit encoding](./packet_format.md#multi-region-floods-and-sender-hop-limit).
 
 ---
 

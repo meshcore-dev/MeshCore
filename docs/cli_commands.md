@@ -772,6 +772,21 @@ adverts running, set an explicit value in the 60-240 range.
 
 ---
 
+#### Limit multi-region floods
+
+Use `get flood.max.regions` or `set flood.max.regions N` (0–10, default 0
+for unlimited). Repeaters, room servers and sensors skip forwarding packets
+above the limit even when the primary matches. A limit of 1 permits only a
+zero second word. A limit of 3 admits the primary plus two extras, keeping
+the secondary match rate at about 1 in 131 or lower per unrelated key.
+
+The limit checks [filter capacity](packet_format.md#multi-region-floods),
+including the primary. More keys may happen to fit a smaller equation.
+The maximum permitted word for limits 1 through 10 respectively is 0, 16384,
+33676, 40915, 57019, 60924, 62016, 64203, 64713 and 65225.
+
+---
+
 #### Limit the number of hops for an advert flood message
 **Usage:**
 - `get flood.max.advert`

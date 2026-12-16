@@ -31,6 +31,9 @@ namespace mesh {
 //...
 #define PAYLOAD_TYPE_RAW_CUSTOM   0x0F    // custom packet as raw bytes, for applications with custom encryption, payloads, etc
 
+#define FLOOD_MAX_HOPS_LIMIT 7
+#define FLOOD_TTL_BASE 8193
+#define FLOOD_TTL_END 16384
 #define PAYLOAD_VER_1       0x00   // 1-byte src/dest hashes, 2-byte MAC
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
@@ -81,6 +84,15 @@ public:
   uint8_t getPathByteLen() const { return getPathHashCount() * getPathHashSize(); }
   void setPathHashCount(uint8_t n) { path_len &= ~63; path_len |= n; }
   void setPathHashSizeAndCount(uint8_t sz, uint8_t n) { path_len = ((sz - 1) << 6) | (n & 63); }
+
+  bool hasFloodMaxHops() const { return getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD && transport_codes[1] >= FLOOD_TTL_BASE && transport_codes[1] <= FLOOD_TTL_END; }
+  uint8_t getFloodMaxHops() const { return hasFloodMaxHops() ? (transport_codes[1] - FLOOD_TTL_BASE) >> 10 : 0; }
+  bool isFloodMaxHopsReached() const { return hasFloodMaxHops() && getPathHashCount() >= getFloodMaxHops(); }
+  static uint16_t encodeFloodMaxHops(uint16_t code1, uint8_t max_hops) {
+    if (max_hops > FLOOD_MAX_HOPS_LIMIT) max_hops = FLOOD_MAX_HOPS_LIMIT;
+    if (code1 > 1023) code1 = 0;
+    return FLOOD_TTL_BASE + (uint16_t(max_hops) << 10) + code1;
+  }
 
   static uint8_t copyPath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns path_len
   static size_t writePath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns byte length written

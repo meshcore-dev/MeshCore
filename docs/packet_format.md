@@ -47,7 +47,9 @@ This is the protocol level packet structure used in MeshCore firmware v1.12.0
 - `transport_codes` - 4 bytes (optional)
     - Only present for `ROUTE_TYPE_TRANSPORT_FLOOD` and `ROUTE_TYPE_TRANSPORT_DIRECT`
     - `transport_code_1` - 2 bytes - `uint16_t` - calculated from region scope
-    - `transport_code_2` - 2 bytes - `uint16_t` - reserved
+    - `transport_code_2` - 2 bytes - `uint16_t`
+        - Bits 12-15 - flood hop limit (TTL) set by the sender, `1-15`; `0` = no limit. See [Flood Hop Limit](#flood-hop-limit-ttl)
+        - Bits 0-11 - reserved, set to zero
 - `path_length` - 1 byte - Encoded path metadata
     - Bits 0-5 store path hash count / hop count (`0-63`)
     - Bits 6-7 store path hash size minus 1
@@ -95,6 +97,22 @@ Bit 0 means the lowest bit (1s place)
 | `0x01` | `ROUTE_TYPE_FLOOD`            | Flood Routing                    |
 | `0x02` | `ROUTE_TYPE_DIRECT`           | Direct Routing                   |
 | `0x03` | `ROUTE_TYPE_TRANSPORT_DIRECT` | Direct Routing + Transport Codes |
+
+### Flood Hop Limit (TTL)
+
+A sender can cap how far its flood travels. The limit is the top 4 bits of `transport_code_2`:
+
+| Bits  | Mask     | Field          | Meaning                                       |
+|-------|----------|----------------|-----------------------------------------------|
+| 12-15 | `0xF000` | Max Hops       | `0` = no limit, `1-15` = most repeaters that may relay it |
+| 0-11  | `0x0FFF` | Reserved       | Set to zero                                   |
+
+- A repeater does not relay a flood whose hop count (bits 0-5 of `path_length`) has already reached Max Hops. This is the same rule as a repeater's own `flood.max`, so a limit of `3` lets three repeaters relay the packet, and it can be heard up to four radio hops from the sender.
+- The limit never changes in flight. The hop count in `path_length` is the counter.
+- Only `ROUTE_TYPE_TRANSPORT_*` packets carry transport codes. An un-scoped flood with a hop limit is sent as `ROUTE_TYPE_TRANSPORT_FLOOD` with `transport_code_1` = `0`, which repeaters already treat as un-scoped.
+- The limit is not part of the packet hash, so it does not affect de-duplication.
+- Firmware without this feature ignores the limit and relays the packet as usual. It also costs nothing on those nodes: `transport_code_2` was always sent as `0`.
+- The strictest limit wins. A repeater still applies its own `flood.max`, `flood.max.unscoped` and `flood.max.advert`.
 
 ### Path Length Encoding
 
@@ -150,3 +168,47 @@ Examples:
 | `0x01` | 2       | Future version (e.g., 2-byte hashes, 4-byte MAC) |
 | `0x02` | 3       | Future version                                   |
 | `0x03` | 4       | Future version                                   |
+
+## Multi-region floods and sender hop limit
+
+`transport_codes[0]` remains the exact primary region code. `transport_codes[1]`
+selects extra public regions and may carry an immutable sender hop limit.
+Words 0 means neither feature. Words 1–8192 encode an uncapped single-region
+fingerprint. Words 8193–16384 encode a 3-bit repeater limit and a 10-bit
+compact filter as `8193 + (H << 10) + F`, where H is 0–7 and F is 0–1023.
+Subtract 8193 before extracting H and F. Words 16385–65225 retain the existing
+uncapped finite-field encoding. Words 65226–65535 stay reserved.
+
+The filter uses the existing per-message HMAC-SHA256 under each region key.
+Its payload-type and payload inputs make false matches specific to messages.
+One extra region uses a 13-bit fingerprint when uncapped, or a 500-state
+fingerprint in the bounded profile. Larger selections use normalized finite
+field equations. The bounded profile supports five extras, six total keys.
+The uncapped profile supports nine extras, ten total keys.
+
+| Total regions | Without TTL | With TTL |
+|---:|---:|---:|
+| 2 | 0.0122% (1 in 8,192) | 0.2% (1 in 500) |
+| 3 | 0.763% (1 in 131) | 5.88% (1 in 17) |
+| 4 | 5.26% (1 in 19) | 20% (1 in 5) |
+| 5 | 13.79% (1 in 7.25) | 50% (1 in 2) |
+| 6 | 29.78% (1 in 3.36) | 50% (1 in 2) |
+| 7 | 32.65% (1 in 3.06) | — |
+| 8 | 42.42% (1 in 2.36) | — |
+| 9 | 47.29% (1 in 2.11) | — |
+| 10 | 47.29% (1 in 2.11) | — |
+
+False-match rates are approximate per unrelated region key. Primary exact-code
+collisions add about 1 in 65,536. A repeater checking several keys has more
+opportunities to match.
+
+A relay stops retransmitting a bounded flood after H recorded repeater hops.
+H=0 means no repeater may forward it. The value is not decremented in flight.
+The relay checks before appending its own path entry. Its local hop, loop and
+region policies still apply. The limit applies to transport floods only.
+
+Legacy repeaters continue checking the exact primary code and ignore the
+sender limit, so an all-legacy route may exceed H. Unscoped limited packets use
+the existing four-byte transport field and add four bytes over an unscoped
+flood. Already scoped packets gain no bytes. This wire format supersedes drafts
+#4096 and #4110. It is not wire-compatible with either draft encoding.

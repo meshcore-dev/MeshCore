@@ -1,8 +1,14 @@
 #pragma once
 
 #include <Packet.h>
+#include "RegionFilter.h"
 
 namespace mesh {
+
+inline bool exceedsFloodRegionLimit(const Packet* packet, uint8_t limit) {
+  return limit && packet->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD
+      && RegionFilter::exceedsLimit(packet->transport_codes[1] & (packet->transport_codes[1] >= 8193 && packet->transport_codes[1] <= 16384 ? 0x03ff : 0xffff), limit, packet->transport_codes[1] >= 8193 && packet->transport_codes[1] <= 16384);
+}
 
 /**
  * \brief  Test a flood packet against the configured hop limits.

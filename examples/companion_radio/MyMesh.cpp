@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include <helpers/RegionFilter.h>
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -66,6 +67,7 @@
 #define CMD_GET_DEFAULT_FLOOD_SCOPE   64
 #define CMD_SEND_RAW_PACKET           65
 #define CMD_RUN_CLI_COMMAND           66  // v14+
+#define CMD_SET_FLOOD_MAX_HOPS        67  // v15+
 
 // Stats sub-types for CMD_GET_STATS
 #define STATS_TYPE_CORE               0
@@ -475,13 +477,18 @@ bool MyMesh::allowPacketForward(const mesh::Packet* packet) {
   return _prefs.isRepeatEn();
 }
 
-void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis) {
+void MyMesh::sendFloodScoped(const TransportKey& default_scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t count) {
+  const TransportKey& scope = count ? send_scopes[0] : default_scope;
   if (scope.isNull()) {
     sendFlood(pkt, delay_millis, _prefs.path_hash_mode + 1);
   } else {
-    uint16_t codes[2];
-    codes[0] = scope.calcTransportCode(pkt);
-    codes[1] = 0;  // REVISIT: set to 'home' Region, for sender/return region?
+    uint16_t codes[2] = {scope.calcTransportCode(pkt), 0};
+    if (count > 1) {
+      static_assert(sizeof(send_scopes) / sizeof(TransportKey) <= RegionFilter::MAX_EXTRA + 1, "scope frame too large");
+      uint32_t hashes[RegionFilter::MAX_EXTRA];
+      for (unsigned i = 1; i < count; ++i) send_scopes[i].calcTransportCode(pkt, &hashes[i - 1]);
+      codes[1] = RegionFilter::encode(hashes, count - 1, send_max_hops != 0);
+    }
     sendFlood(pkt, codes, delay_millis, _prefs.path_hash_mode + 1);
   }
 }
@@ -494,8 +501,7 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
     TransportKey default_scope;
     memcpy(&default_scope.key, _prefs.default_scope_key, sizeof(default_scope.key));
 
-    auto scope = send_scope.isNull() ? &default_scope : &send_scope;
-    sendFloodScoped(*scope, pkt, delay_millis);
+    sendFloodScoped(default_scope, pkt, delay_millis, send_scope_count);
   }
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -506,8 +512,7 @@ void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pk
     TransportKey default_scope;
     memcpy(&default_scope.key, _prefs.default_scope_key, sizeof(default_scope.key));
 
-    auto scope = send_scope.isNull() ? &default_scope : &send_scope;
-    sendFloodScoped(*scope, pkt, delay_millis);
+    sendFloodScoped(default_scope, pkt, delay_millis, send_scope_count);
   }
 }
 
@@ -897,8 +902,8 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   sign_data = NULL;
   dirty_contacts_expiry = 0;
   memset(advert_paths, 0, sizeof(advert_paths));
-  memset(send_scope.key, 0, sizeof(send_scope.key));
   send_unscoped = false;
+  send_max_hops = 0;
 
   // defaults
   _prefs.airtime_factor = 1.0;
@@ -1967,16 +1972,33 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_FILE_IO_ERROR);
     }
   } else if (cmd_frame[0] == CMD_SET_FLOOD_SCOPE_KEY && len >= 2 && cmd_frame[1] == 0) {
-    if (len >= 2 + 16) {
-      memcpy(send_scope.key, &cmd_frame[2], sizeof(send_scope.key));  // set scope override TransportKey
-    } else {
-      memset(send_scope.key, 0, sizeof(send_scope.key));  // reset scope override
+    size_t bytes = len - 2;
+    uint8_t requested = bytes / sizeof(TransportKey);
+    if (bytes > sizeof(send_scopes) || bytes % sizeof(TransportKey) || (send_max_hops && requested > 6 && memcmp(&cmd_frame[2], "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16) != 0)) {
+      writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+      return;
     }
+    memcpy(send_scopes, &cmd_frame[2], bytes);
+    send_scope_count = bytes / sizeof(TransportKey);
+    if (send_scope_count && send_scopes[0].isNull()) send_scope_count = 0;
     send_unscoped = false;
     writeOKFrame();
   } else if (cmd_frame[0] == CMD_SET_FLOOD_SCOPE_KEY && len >= 2 && cmd_frame[1] == 1) {  // ver 12+
     send_unscoped = true;
     writeOKFrame();
+  } else if (cmd_frame[0] == CMD_SET_FLOOD_MAX_HOPS && len >= 2 && cmd_frame[1] == 0) {  // ver 15+
+    if (len >= 3) {
+      uint8_t effective = send_unscoped || !send_scope_count || send_scopes[0].isNull() ? 1 : send_scope_count;
+      if (cmd_frame[2] > FLOOD_MAX_HOPS_LIMIT || (cmd_frame[2] && effective > 6)) {
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+      } else {
+        send_max_hops = cmd_frame[2];   // set hop limit override for outgoing floods
+        writeOKFrame();
+      }
+    } else {
+      send_max_hops = 0;   // reset: no hop limit
+      writeOKFrame();
+    }
   } else if (cmd_frame[0] == CMD_SET_DEFAULT_FLOOD_SCOPE && len >= 1) {
     if (len >= 1+31+16) {
       int n = strlen((char *) &cmd_frame[1]);
