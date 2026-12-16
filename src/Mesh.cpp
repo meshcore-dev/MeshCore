@@ -22,6 +22,9 @@ uint32_t Mesh::getRetransmitDelay(const mesh::Packet* packet) {
 uint32_t Mesh::getDirectRetransmitDelay(const Packet* packet) {
   return 0;  // by default, no delay
 }
+uint8_t Mesh::getFloodSendMaxHops(const Packet* packet) {
+  return 0;  // by default, no hop limit on locally-originated floods
+}
 uint8_t Mesh::getExtraAckTransmitCount() const {
   return 0;
 }
@@ -344,6 +347,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
 DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
   uint8_t n = packet->getPathHashCount();
   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
+    && !packet->isFloodMaxHopsReached()    // sender's TTL (hop limit) has been used up
     && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE && allowPacketForward(packet)) {
     // append this node's hash to 'path'
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
@@ -635,30 +639,7 @@ Packet* Mesh::createControlData(const uint8_t* data, size_t len) {
 }
 
 void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_size) {
-  if (packet->getPayloadType() == PAYLOAD_TYPE_TRACE) {
-    MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): TRACE type not suspported", getLogDateTime());
-    return;
-  }
-  if (path_hash_size == 0 || path_hash_size > 3) {
-    MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
-    return;
-  }
-
-  packet->header &= ~PH_ROUTE_MASK;
-  packet->header |= ROUTE_TYPE_FLOOD;
-  packet->setPathHashSizeAndCount(path_hash_size, 0);
-
-  _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
-
-  uint8_t pri;
-  if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
-    pri = 2;
-  } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
-    pri = 3;   // de-prioritie these
-  } else {
-    pri = 1;
-  }
-  sendPacket(packet, pri, delay_millis);
+  sendFlood(packet, nullptr, delay_millis, path_hash_size);
 }
 
 void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_millis, uint8_t path_hash_size) {
@@ -671,10 +652,24 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
     return;
   }
 
+  uint8_t max_hops = getFloodSendMaxHops(packet);
   packet->header &= ~PH_ROUTE_MASK;
-  packet->header |= ROUTE_TYPE_TRANSPORT_FLOOD;
-  packet->transport_codes[0] = transport_codes[0];
-  packet->transport_codes[1] = transport_codes[1];
+  if (transport_codes || max_hops) {
+    packet->header |= ROUTE_TYPE_TRANSPORT_FLOOD;
+    packet->transport_codes[0] = transport_codes ? transport_codes[0] : 0;
+    uint16_t filter = transport_codes ? transport_codes[1] : 0;
+    if (max_hops) {
+      filter = Packet::encodeFloodMaxHops(filter, max_hops);
+      if (!filter) {
+        MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid bounded filter or hop limit", getLogDateTime());
+        releasePacket(packet);
+        return;
+      }
+    }
+    packet->transport_codes[1] = filter;
+  } else {
+    packet->header |= ROUTE_TYPE_FLOOD;
+  }
   packet->setPathHashSizeAndCount(path_hash_size, 0);
 
   _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us

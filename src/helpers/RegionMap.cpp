@@ -1,4 +1,5 @@
 #include "RegionMap.h"
+#include "RegionFilter.h"
 #include <helpers/TxtDataHelpers.h>
 #include <SHA256.h>
 
@@ -187,22 +188,47 @@ int RegionMap::getTransportKeysFor(const RegionEntry& src, TransportKey dest[], 
   return num;
 }
 
-RegionEntry* RegionMap::findMatch(mesh::Packet* packet, uint8_t mask) {
-  if (packet->transport_codes[0] == 0) return (wildcard.flags & mask) == 0 ? &wildcard : NULL;
+RegionEntry* RegionMap::findMatch(mesh::Packet* packet, uint8_t mask, bool promote, bool* blocked) {
+  if (packet->getRouteType() == ROUTE_TYPE_FLOOD || packet->transport_codes[0] == 0) {
+    bool denied = wildcard.flags & mask;
+    if (blocked) *blocked = denied;
+    return denied ? nullptr : &wildcard;
+  }
+  if (blocked) *blocked = false;
+  uint16_t word = packet->getFloodRegionFilter();
+  RegionFilter filter(word, packet->hasFloodMaxHops());
+  RegionEntry* primary = nullptr;
+  RegionEntry* secondary = nullptr;
+  uint16_t secondary_code = 0;
   for (int i = 0; i < num_regions; i++) {
     auto region = &regions[i];
-    if ((region->flags & mask) == 0) {   // does region allow this? (per 'mask' param)
-      TransportKey keys[4];
-      int num = getTransportKeysFor(*region, keys, 4);
-      for (int j = 0; j < num; j++) {
-        uint16_t code = keys[j].calcTransportCode(packet);
-        if (packet->transport_codes[0] == code) {   // a match!!
-          return region;
-        }
+    bool denied = region->flags & mask;
+    if (primary && !denied) continue;  // A later denied match can still veto the flood.
+    TransportKey keys[4];
+    int num = getTransportKeysFor(*region, keys, 4);
+    for (int j = 0; j < num; j++) {
+      bool probe = word && (denied || !secondary) && region->name[0] != '$';
+      uint32_t hash;
+      uint16_t code = keys[j].calcTransportCode(packet, probe ? &hash : nullptr);
+      bool exact = packet->transport_codes[0] == code;
+      if (!exact && (!probe || !filter.matches(hash))) continue;
+      if (denied) {
+        if (blocked) *blocked = true;
+        return nullptr;
       }
+      if (exact) {
+        primary = region;
+      } else {
+        secondary = region;
+        secondary_code = code;
+      }
+      break;
     }
   }
-  return NULL;  // no matches
+  if (primary) return primary;
+  // At a region boundary let legacy downstream repeaters verify the local code.
+  if (secondary && promote) packet->transport_codes[0] = secondary_code;
+  return secondary;
 }
 
 RegionEntry* RegionMap::findByName(const char* name) {
