@@ -57,7 +57,7 @@ public:
   virtual void sleep(uint32_t secs) override;
   virtual void loop() override;
   bool isExternalPowered() override;
-  void initWatchdogTimer(uint32_t timeout_ms);
+  void initWatchdogTimer(uint32_t timeout_seconds);
   void feedWatchdogTimer();
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op

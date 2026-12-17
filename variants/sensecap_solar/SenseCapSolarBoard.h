@@ -29,7 +29,7 @@ public:
 
 #ifdef SENSECAP_SOLAR_WHITE_LED
   // Runs the white-LED heartbeat; invoked by the example main loops via the
-  // existing board.loop() call (mesh::MainBoard::loop() is a no-op by default).
+  // existing board.loop() call (must chain to NRF52BoardDCDC::loop() to feed the watchdog).
   void loop() override;
   bool startOTAUpdate(const char *id, char reply[]) override;
 #endif
