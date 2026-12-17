@@ -103,9 +103,9 @@ void setup() {
   rng.begin(radio_driver.getRngSeed());
   loadOrCreateIdentity();
 
-  sensors.begin();
-
 #if defined(KISS_UART_RX) && defined(KISS_UART_TX)
+  // Sensors that probe GPS use Serial1, so initialize them before claiming Serial1 for KISS.
+  sensors.begin();
 #if defined(ESP32)
   Serial1.setPins(KISS_UART_RX, KISS_UART_TX);
   Serial1.begin(115200);
@@ -124,6 +124,7 @@ void setup() {
   #error "KISS UART not supported on this platform"
 #endif
   modem = new KissModem(Serial1, identity, rng, radio_driver, board, sensors);
+  modem->setSensorsInitialized();
 #else
   Serial.begin(115200);
   uint32_t start = millis();
