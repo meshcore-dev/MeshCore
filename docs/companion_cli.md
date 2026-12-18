@@ -9,6 +9,7 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
   - [Radio](#radio)
   - [GPS](#gps)
   - [BLE](#ble)
+  - [Network time](#network-time)
   - [Wifi](#wifi)
   - [UI](#ui)
 
@@ -438,6 +439,11 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 **Note:** By default the BLE name is `Meshcore-` followed by the node name. If `<name>` is empty the BLE name will be reset to the aforementioned default. These commands require a reboot to take effect.
 
 ---
+
+### Network time
+
+Wi-Fi and Ethernet builds support `ntp status`, `ntp sync`, `ntp host [hostname|reset]`, `ntp on`, and `ntp off`.
+See [Network time](cli_commands.md#network-time) for server selection and polling.
 
 ### Wifi
 
