@@ -139,6 +139,9 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
+#if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
+    BACKLIGHT,
+#endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
 #endif
@@ -673,6 +676,27 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
+#if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
+    } else if (_page == HomePage::BACKLIGHT) {
+      char mode[24];
+      int32_t delay = _node_prefs->ui_backlight_delay;
+      if (delay == -1) {
+        strcpy(mode, "always on");
+      } else if (delay < -1) {
+        strcpy(mode, "off");
+      } else if (delay == 0) {
+        strcpy(mode, "while held");
+      } else {
+        sprintf(mode, "auto (%ds)", (int)delay);
+      }
+      display.setTextSize(1);
+      display.setColor(UIColor::corp_blue);
+      display.drawTextCentered(display.width() / 2, 20, "Backlight");
+      display.setColor(UIColor::primary_txt);
+      display.drawTextCentered(display.width() / 2, 34, mode);
+      display.setColor(UIColor::secondary_txt);
+      display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
+#endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::corp_blue);
@@ -756,6 +780,12 @@ public:
     }
     if (c == KEY_SELECT && _page == HomePage::DISCOVERY) {
       _node_prefs->ui_nd_name = !_node_prefs->ui_nd_name;
+      return true;
+    }
+#endif
+#if defined(DISP_BACKLIGHT) || defined(EXP_PIN_BACKLIGHT)
+    if (c == KEY_ENTER && _page == HomePage::BACKLIGHT) {
+      _task->toggleBacklightAlwaysOn();
       return true;
     }
 #endif
@@ -1388,6 +1418,22 @@ void UITask::triggerGPS() {
       && location->startOnce()) {
     notify(UIEventType::ack);
   }
+  _next_refresh = 0;
+}
+
+void UITask::toggleBacklightAlwaysOn() {
+  if (_node_prefs->ui_backlight_delay == -1) {
+    _node_prefs->ui_backlight_delay = _backlight_delay_restore;
+  } else {
+    _backlight_delay_restore = _node_prefs->ui_backlight_delay;
+    _node_prefs->ui_backlight_delay = -1;
+  }
+  if (_node_prefs->ui_backlight_delay > 0) {
+    _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
+  }
+  the_mesh->savePrefs();
+  notify(UIEventType::ack);
+  showAlert(_node_prefs->ui_backlight_delay == -1 ? "Backlight: always on" : "Backlight: auto", 800);
   _next_refresh = 0;
 }
 
