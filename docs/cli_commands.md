@@ -72,6 +72,20 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+### Set the clock from Wi-Fi beacons (ESP32 repeaters)
+
+Enable 802.11v UTC advertisements on the access point. For **hostapd**, set `time_advertisement=2` in `hostapd.conf`.
+
+Listening is off by default. Selecting a source starts a passive listen immediately, then on startup and every 24 hours. The repeater never joins the network and leaves Wi-Fi alone if another service is using it.
+
+- `set wifi.time 02:11:22:33:44:55` selects one BSSID. Use `any` for any source or `off` to disable.
+- `set wifi.time.interval 6` sets the interval in hours (1–168).
+- `get wifi.time` and `get wifi.time.interval` show the source, status and interval.
+
+Beacons are unauthenticated. Check UTC with `clock`. For a miscalibrated AP, use `set wifi.time <BSSID> [offset_seconds [rate_ppm]]`. Recheck the corrections after an AP restart.
+
+---
+
 ### Send a flood advert
 **Usage:** 
 - `advert`
