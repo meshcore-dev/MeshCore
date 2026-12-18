@@ -5,10 +5,16 @@ namespace mesh {
 
 void Mesh::begin() {
   Dispatcher::begin();
+#if defined(ENABLE_OTA)
+  otaBegin();
+#endif
 }
 
 void Mesh::loop() {
   Dispatcher::loop();
+#if defined(ENABLE_OTA)
+  otaLoop();
+#endif
 }
 
 bool Mesh::allowPacketForward(const mesh::Packet* packet) { 
@@ -323,6 +329,9 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       }
       break;
 
+#if defined(ENABLE_OTA)
+    case PAYLOAD_TYPE_OTA: action = otaRecv(pkt); break;
+#endif
     default:
       MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): unknown payload type, header: %d", getLogDateTime(), (int) pkt->header);
       // Don't flood route unknown packet types!   action = routeRecvPacket(pkt);
