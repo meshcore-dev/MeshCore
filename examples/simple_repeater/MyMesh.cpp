@@ -473,7 +473,7 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
     uint8_t  reserved = payload[6];
     uint8_t  min_deltas_len = payload[7];
     RegionEntry* r;
-    if (recv_pkt_region && !recv_pkt_region->isWildcard()) {   // use request scope
+    if (recv_pkt_region && !recv_pkt_region->isWildcard() && recv_pkt_region->id != ANY_REGION_ID) {
       r = recv_pkt_region;
     } else {   // use default scope
       r = region_map.getDefaultRegion();
@@ -1288,6 +1288,7 @@ void MyMesh::removeNeighbor(const uint8_t *pubkey, int key_len) {
 
 void MyMesh::startRegionsLoad() {
   temp_map.resetFrom(region_map);   // rebuild regions in a temp instance
+  temp_map.findById(ANY_REGION_ID)->flags = region_map.findById(ANY_REGION_ID)->flags;
   memset(load_stack, 0, sizeof(load_stack));
   load_stack[0] = &temp_map.getWildcard();
   region_load_active = true;
@@ -1355,7 +1356,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 
       while (*ep && *ep != 'F') ep++;  // look for (optional) flags
 
-      if (indent > 0 && indent < 8 && strlen(np) > 0) {
+      auto fallback = temp_map.findById(ANY_REGION_ID);
+      if (indent == 0 && strcmp(np, fallback->name) == 0) {
+        fallback->flags = (*ep == 'F') ? 0 : REGION_DENY_FLOOD;
+      } else if (indent > 0 && indent < 8 && strlen(np) > 0) {
         auto parent = load_stack[indent - 1];
         if (parent) {
           auto old = region_map.findByName(np);
