@@ -10,7 +10,7 @@ RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BU
 
 WRAPPER_CLASS radio_driver(radio, board);
 
-VolatileRTCClock rtc_clock;
+NRF52RTCClock rtc_clock;
 AirohaGpsDriver gps_driver(Serial1);
 MicroNMEALocationProvider nmea(gps_driver, &rtc_clock);
 T1000SensorManager sensors(nmea, gps_driver);
