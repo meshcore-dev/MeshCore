@@ -452,6 +452,41 @@ Byte 0: 0x14
 
 ---
 
+### 9. Set Flood Scope Override (0x36)
+
+For contact and group floods, send `36 00` followed by 16-byte transport keys.
+The first key sets the primary region. Protocol v15 adds
+[public secondary regions](packet_format.md#multi-region-floods-and-sender-hop-limit).
+Check byte 1 of `PACKET_DEVICE_INFO` for protocol v15 or later before
+sending multiple keys. A v14 companion returns success but uses only
+the first key.
+
+Send `36 00` alone or with a zero primary to restore the saved default.
+Send `36 01` to force unscoped floods. Advertisements keep the saved default.
+
+### 10. Set Flood Max Hops (0x43, protocol v15)
+
+Send `43 00 H` to limit locally originated floods, including advertisements.
+The limit counts repeater hops on each path. Direct packets are unaffected.
+
+| Command (hex) | Maximum hops | Maximum region keys including the primary |
+|---|---:|---:|
+| `43 00` or `43 00 00` | No sender limit | 10 |
+| `43 00 01` through `43 00 07` | 1–7 | 6 |
+| `43 00 08` through `43 00 3F` | 8–63 | 1 |
+
+For example, `43 00 0C` allows up to 12 repeater hops on an unscoped
+or single-region flood. The [path size](packet_format.md#path-length-encoding)
+and local forwarding rules can stop it earlier. The command cannot request
+the on-wire zero-repeat value.
+
+Both overrides last until changed, cleared or rebooted. Both commands
+return `PACKET_OK` on success. A partial key, an excessive key count, a hop
+limit above 63 or an incompatible combination in either order returns
+`PACKET_ERROR` with `ERR_CODE_ILLEGAL_ARG` and leaves both overrides unchanged.
+
+---
+
 ## Channel Management
 
 ### Channel Types

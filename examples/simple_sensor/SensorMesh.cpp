@@ -386,6 +386,8 @@ float SensorMesh::getAirtimeBudgetFactor() const {
 
 bool SensorMesh::allowPacketForward(const mesh::Packet* packet) {
   if (_prefs.disable_fwd) return false;
+  if (packet->isRouteFlood() && recv_flood_denied) return false;
+  if (mesh::exceedsFloodRegionLimit(packet, _prefs.flood_max_regions)) return false;
   if (packet->isRouteFlood() && packet->getPathHashCount() >= _prefs.flood_max) return false;
   return true;
 }
@@ -610,17 +612,7 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
 }
 
 mesh::DispatcherAction SensorMesh::onRecvPacket(mesh::Packet* pkt) {
-  if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
-    recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
-  } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
-    if (region_map.getWildcard().flags & REGION_DENY_FLOOD) {
-      recv_pkt_region = NULL;
-    } else {
-      recv_pkt_region =  &region_map.getWildcard();
-    }
-  } else {
-    recv_pkt_region = NULL;
-  }
+  recv_pkt_region = pkt->isRouteFlood() ? region_map.findMatch(pkt, REGION_DENY_FLOOD, false, &recv_flood_denied) : nullptr;
   return Mesh::onRecvPacket(pkt);
 }
 

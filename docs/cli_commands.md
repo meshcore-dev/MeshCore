@@ -772,6 +772,15 @@ adverts running, set an explicit value in the 60-240 range.
 
 ---
 
+#### Limit multi-region floods
+
+Use `get flood.max.regions` or `set flood.max.regions N` on repeaters, room
+servers and sensors. The default `0` allows any filter. Values 1–10 limit
+the [encoded capacity](packet_format.md#multi-region-floods-and-sender-hop-limit)
+including the primary, even when it matches exactly.
+
+---
+
 #### Limit the number of hops for an advert flood message
 **Usage:**
 - `get flood.max.advert`
@@ -853,7 +862,7 @@ adverts running, set an explicit value in the 60-240 range.
 **Parameters:** 
 - `name`: Region name (or `*` for wildcard)
 
-**Note:** Setting on wildcard `*` allows packets without region transport codes
+`region allowf *` allows unscoped floods, including those with a sender hop limit.
 
 ---
 
@@ -864,7 +873,12 @@ adverts running, set an explicit value in the 60-240 range.
 **Parameters:** 
 - `name`: Region name (or `*` for wildcard)
 
-**Note:** Setting on wildcard `*` drops packets without region transport codes
+`region denyf *` blocks unscoped floods, including those with a sender hop limit.
+
+For a scoped flood, **any denied match blocks forwarding**. For example,
+if you allow `north` and deny `south`, the repeater drops a flood matching
+both, whichever region is primary. A [false match](packet_format.md#filter-capacity-and-false-matches)
+on a denied public region also blocks the flood.
 
 ---
 

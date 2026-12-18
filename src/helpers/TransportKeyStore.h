@@ -7,7 +7,7 @@
 struct TransportKey {
   uint8_t key[16];
 
-  uint16_t calcTransportCode(const mesh::Packet* packet) const;
+  uint16_t calcTransportCode(const mesh::Packet* packet, uint32_t* region_hash = nullptr) const;
   bool isNull() const;
 };
 

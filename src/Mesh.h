@@ -67,6 +67,13 @@ protected:
   virtual uint32_t getDirectRetransmitDelay(const Packet* packet);
 
   /**
+   * \returns  hop limit (TTL) to put on a locally-originated flood packet, 1..63 (1..7 with extra regions), or 0 for no limit.
+   *     Repeaters stop relaying the packet once that many of them have relayed it.
+   *     A non-zero value makes sendFlood() use ROUTE_TYPE_TRANSPORT_FLOOD (scope 0 if un-scoped).
+   */
+  virtual uint8_t getFloodSendMaxHops(const Packet* packet);
+
+  /**
    * \returns  number of extra (Direct) ACK transmissions wanted.
    */
   virtual uint8_t getExtraAckTransmitCount() const;
@@ -203,7 +210,7 @@ public:
 
   /**
    * \brief  send a locally-generated Packet with flood routing
-   * \param transport_codes   array of 2 codes to attach to packet
+   * \param transport_codes   primary code and region filter (compact when a sender hop limit is active)
   */
   void sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_millis=0, uint8_t path_hash_size=1);
 
