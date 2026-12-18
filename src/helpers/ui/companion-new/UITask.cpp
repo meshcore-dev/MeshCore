@@ -1,6 +1,9 @@
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
+#if BATT_GAUGE
+  #include "BatteryService.h"
+#endif
 #include <time.h>
 #include <RTClib.h>
 #ifdef ENABLE_WIFI_INTERFACE
@@ -139,6 +142,9 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
+#if BATT_GAUGE
+    BATTERY,
+#endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
 #endif
@@ -160,7 +166,13 @@ class HomeScreen : public UIScreen {
   uint32_t discovery_req_time = 0;
 #endif
 
-  void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
+  void renderBatteryIndicator(DisplayDriver& display) {
+#if BATT_GAUGE
+    int batteryPercentage = battery_service.percent();
+    if (batteryPercentage < 0) batteryPercentage = 0;
+    bool charging = battery_service.gauge().isExternallyPowered();
+    bool full = battery_service.gauge().isFull();
+#else
     // Convert millivolts to percentage
 #ifndef BATT_MIN_MILLIVOLTS
   #define BATT_MIN_MILLIVOLTS 3000
@@ -170,9 +182,15 @@ class HomeScreen : public UIScreen {
 #endif
     const int minMilliVolts = BATT_MIN_MILLIVOLTS;
     const int maxMilliVolts = BATT_MAX_MILLIVOLTS;
-    int batteryPercentage = ((batteryMilliVolts - minMilliVolts) * 100) / (maxMilliVolts - minMilliVolts);
+    int batteryPercentage = ((_task->getBattMilliVolts() - minMilliVolts) * 100) / (maxMilliVolts - minMilliVolts);
     if (batteryPercentage < 0) batteryPercentage = 0; // Clamp to 0%
     if (batteryPercentage > 100) batteryPercentage = 100; // Clamp to 100%
+    bool charging = board.isExternalPowered();
+    // There's no charge-complete signal on most boards, so "full" is a high
+    // voltage band rather than an exact 100% (a real pack rarely reads 4.2V).
+    const int BATT_FULL_PCT = 95;
+    bool full = batteryPercentage >= BATT_FULL_PCT;
+#endif
 
     // battery icon
     int iconWidth = 24;
@@ -193,12 +211,8 @@ class HomeScreen : public UIScreen {
 
     // while charging, show a bolt (or a plug once full) just left of the battery,
     // keeping the fill bar itself clean and uninterrupted
-    bool charging = board.isExternalPowered();
     if (charging) {
-      // There's no charge-complete signal on most boards, so "full" is a high
-      // voltage band rather than an exact 100% (a real pack rarely reads 4.2V).
-      const int BATT_FULL_PCT = 95;
-      const uint8_t* symbol = (batteryPercentage >= BATT_FULL_PCT) ? plug_icon : charging_icon;
+      const uint8_t* symbol = full ? plug_icon : charging_icon;
       display.setColor(UIColor::title_txt);
       display.drawXbm(iconX - 9, iconY + 1, symbol, 8, 8);
     }
@@ -225,6 +239,69 @@ class HomeScreen : public UIScreen {
 #endif
   }
 
+#if BATT_GAUGE
+  // a counted charge has no upper bound; cap it so a row stays within 21 columns
+  static const char* mahText(uint32_t mah, char* buf, size_t len) {
+    if (mah > 99999) {
+      snprintf(buf, len, "99999+");
+    } else {
+      snprintf(buf, len, "%lumAh", (unsigned long)mah);
+    }
+    return buf;
+  }
+
+  void renderBatteryPage(DisplayDriver& display) {
+    const BatteryGauge& gauge = battery_service.gauge();
+    char buf[24];
+    display.setTextSize(1);
+
+    int y = 18;
+    display.setColor(UIColor::primary_txt);
+    if (gauge.hasEstimate()) {
+      snprintf(buf, sizeof(buf), "%d%% %lumAh", battery_service.percent(), (unsigned long)gauge.remainingMah());
+    } else {
+      strcpy(buf, "--%");
+    }
+    display.drawTextLeftAlign(0, y, buf);
+    uint16_t mv = battery_service.milliVolts();
+    snprintf(buf, sizeof(buf), "%u.%02uV", mv / 1000, (mv % 1000) / 10);
+    display.drawTextRightAlign(display.width() - 1, y, buf);
+
+    y += 9;
+    display.setColor(UIColor::secondary_txt);
+    const char* charger;
+    switch (battery_service.chargerStatus()) {
+      case CHARGER_CHARGING: charger = "charging"; break;
+      case CHARGER_DONE: charger = gauge.isFull() ? "full" : "charged"; break;
+      case CHARGER_INVALID: charger = "charger ?"; break;
+      default: charger = gauge.isExternallyPowered() ? "external" : "battery"; break;
+    }
+    display.drawTextLeftAlign(0, y, charger);
+    uint32_t cycles = gauge.cyclesX100();
+    snprintf(buf, sizeof(buf), "cyc %lu.%lu", (unsigned long)(cycles / 100), (unsigned long)(cycles % 100 / 10));
+    display.drawTextRightAlign(display.width() - 1, y, buf);
+
+    y += 9;
+    if (gauge.calibratedMah() > 0) {
+      snprintf(buf, sizeof(buf), "cap %lumAh %lu%% est", (unsigned long)gauge.calibratedMah(),
+        (unsigned long)(gauge.calibratedMah() * 100 / BATT_CAPACITY_MAH));
+      display.drawTextLeftAlign(0, y, buf);
+    } else {
+      display.drawTextLeftAlign(0, y, "not calibrated");
+    }
+
+    y += 9;
+    if (gauge.saveFailed()) {
+      display.setColor(UIColor::warning_txt);
+      display.drawTextLeftAlign(0, y, "save failed");
+    } else if (gauge.calState() == CAL_DISCHARGING) {
+      char mah[12];
+      snprintf(buf, sizeof(buf), "measuring %s", mahText(gauge.calibrationQMah(), mah, sizeof(mah)));
+      display.drawTextLeftAlign(0, y, buf);
+    }
+  }
+#endif
+
   CayenneLPP sensors_lpp;
   int sensors_nb = 0;
   bool sensors_scroll = false;
@@ -235,7 +312,11 @@ class HomeScreen : public UIScreen {
     if (millis() > next_sensors_refresh) {
       sensors_lpp.reset();
       sensors_nb = 0;
+#if BATT_GAUGE
+      battery_service.addTelemetry(sensors_lpp);
+#else
       sensors_lpp.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+#endif
       sensors.querySensors(0xFF, sensors_lpp);
       LPPReader reader (sensors_lpp.getBuffer(), sensors_lpp.getSize());
       uint8_t channel, type;
@@ -321,7 +402,7 @@ public:
     display.print(filtered_name);
 
     // battery voltage
-    renderBatteryIndicator(display, _task->getBattMilliVolts());
+    renderBatteryIndicator(display);
 
     // curr page indicator
     if (UIColor::title_bkg == UIColor::window_bkg) {
@@ -672,6 +753,10 @@ public:
         y = 10 + 11 * DISCOVERED_NODES_TABLE_SIZE;
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
+#endif
+#if BATT_GAUGE
+    } else if (_page == HomePage::BATTERY) {
+      renderBatteryPage(display);
 #endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
@@ -1056,7 +1141,7 @@ void UITask::shutdown(bool restart){
   if (restart) {
     _board->reboot();
   } else {
-    if (_display->isEink()) {
+    if (_display != NULL && _display->isEink()) {
       _display->turnOff(true);
     }
     // Power off board including radio, display, GPS and components
@@ -1264,26 +1349,30 @@ void UITask::loop() {
   vibration.loop();
 #endif
 
-#ifdef AUTO_SHUTDOWN_MILLIVOLTS
+#if defined(AUTO_SHUTDOWN_MILLIVOLTS) && !BATT_GAUGE
   if (millis() > next_batt_chck) {
     uint16_t milliVolts = getBattMilliVolts();
     if (milliVolts > 0 && milliVolts < AUTO_SHUTDOWN_MILLIVOLTS) {
       if(!board.isExternalPowered()) {
-        if (_display != NULL) {
-          _display->startFrame();
-          _display->setTextSize(2);
-          _display->setColor(UIColor::warning_txt);
-          _display->drawTextCentered(_display->width() / 2, 20, "Low Battery.");
-          _display->drawTextCentered(_display->width() / 2, 40, "Shutting Down!");
-          _display->endFrame();
-          if (_display->isEink() == false) { delay(3000); }
-        }
+        showLowBattery();
         shutdown();
       }
     }
     next_batt_chck = millis() + 8000;
   }
 #endif
+}
+
+void UITask::showLowBattery() {
+  if (_display != NULL) {
+    _display->startFrame();
+    _display->setTextSize(2);
+    _display->setColor(UIColor::warning_txt);
+    _display->drawTextCentered(_display->width() / 2, 20, "Low Battery.");
+    _display->drawTextCentered(_display->width() / 2, 40, "Shutting Down!");
+    _display->endFrame();
+    if (_display->isEink() == false) { delay(3000); }
+  }
 }
 
 char UITask::checkDisplayOn(char c) {

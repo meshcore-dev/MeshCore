@@ -112,6 +112,11 @@ MultiSerialInterface interface_manager;
 #endif
 
 /* GLOBAL OBJECTS */
+#if BATT_GAUGE
+  #include "BatteryService.h"
+  BatteryService battery_service;
+#endif
+
 StdRNG fast_rng;
 SimpleMeshTables tables;
 MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
@@ -316,6 +321,9 @@ void setup() {
 
   the_mesh.startInterface(interface_manager);
   sensors.begin();
+#if BATT_GAUGE
+  battery_service.begin(store, the_mesh);
+#endif
 
 #if ENV_INCLUDE_GPS == 1
   the_mesh.applyGpsPrefs();
@@ -356,6 +364,17 @@ void loop() {
   loopCore();
 #ifdef DISPLAY_CLASS
   ui_task.loop();
+#endif
+#if BATT_GAUGE
+  battery_service.loop();
+  if (battery_service.shutdownNow()) {
+  #ifdef DISPLAY_CLASS
+    ui_task.showLowBattery();
+    ui_task.shutdown();
+  #else
+    board.powerOff();
+  #endif
+  }
 #endif
   rtc_clock.tick();
   board.loop();

@@ -116,5 +116,6 @@ public:
   void notify(UIEventType t = UIEventType::none) override;
   void loop() override;
 
+  void showLowBattery();
   void shutdown(bool restart = false);
 };
