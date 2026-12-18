@@ -374,7 +374,7 @@ void SerialBLEInterface::onBleUartRX(uint16_t conn_handle) {
   }
   
   while (instance->bleuart.available() > 0) {
-    if (instance->recv_queue_len >= FRAME_QUEUE_SIZE) {
+    if (instance->recv_queue_len >= BLE_RECV_QUEUE_SIZE) {
       while (instance->bleuart.available() > 0) {
         instance->bleuart.read();
       }
