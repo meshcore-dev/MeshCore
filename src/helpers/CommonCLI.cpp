@@ -3,7 +3,12 @@
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
 #include "TxtDataHelpers.h"
+#include "Utils.h"
 #include <RTClib.h>
+#if defined(ESP32_PLATFORM)
+#include <errno.h>
+static char* takeToken(char** cursor);
+#endif
 
 #ifndef BRIDGE_MAX_BAUD
 #define BRIDGE_MAX_BAUD 115200
@@ -26,6 +31,29 @@ static bool isValidName(const char *n) {
   }
   return true;
 }
+
+#if defined(ESP32_PLATFORM)
+static bool parseWifiBssid(const char* text, uint8_t bytes[6]) {
+  if (strlen(text) != 17) return false;
+  char hex[13];
+  for (int i = 0; i < 6; ++i) {
+    int pos = i * 3;
+    if (i < 5 && text[pos + 2] != ':') return false;
+    if (!mesh::Utils::isHexChar(text[pos]) || !mesh::Utils::isHexChar(text[pos + 1])) return false;
+    hex[i * 2] = text[pos];
+    hex[i * 2 + 1] = text[pos + 1];
+  }
+  hex[12] = 0;
+  return mesh::Utils::fromHex(bytes, 6, hex) && !(bytes[0] & 1) && !mesh::Utils::isZeroes(bytes, 6);
+}
+
+static bool parseSigned32(const char* text, int32_t& value) {
+  char* end;
+  errno = 0;
+  value = strtol(text, &end, 10);  // long is 32 bits on ESP32
+  return end != text && !*end && errno != ERANGE;
+}
+#endif
 
 void CommonCLI::loadPrefs(FILESYSTEM* fs) {
   if (fs->exists("/prefs.json")) {
@@ -167,6 +195,40 @@ void CommonCLI::savePrefs() {
   _prefs->clearDirty();
 }
 
+#if defined(ESP32_PLATFORM)
+void CommonCLI::stopWifiTime() {
+  if (wifiTimeRunning()) {
+    wifiTimeStop();
+    _wifi_time_status = "busy";
+  }
+}
+
+void CommonCLI::loop() {
+  const char* source = _prefs->wifi_time_source;
+  if (strcmp(source, "off") == 0) return;
+  if (wifiTimeRunning()) {
+    uint32_t time = wifiTimePoll();
+    if (time) {
+      _rtc->setCurrentTime(time);
+      _wifi_time_status = "synced";
+    } else if (!wifiTimeRunning()) _wifi_time_status = "no-time";
+    return;
+  }
+
+  const uint32_t now = millis();
+  if ((int32_t)(now - _wifi_time_due_ms) < 0) return;
+
+  _wifi_time_due_ms = now + constrain(_prefs->wifi_time_hours, 1, 168) * 3600000UL;
+  uint8_t filter[6];
+  bool any = strcmp(source, "any") == 0;
+  if (!any && !parseWifiBssid(source, filter)) {
+    _wifi_time_status = "invalid-config";
+    return;
+  }
+  _wifi_time_status = wifiTimeStart(any ? nullptr : filter, _prefs->wifi_time_offset_seconds, _prefs->wifi_time_ppm);
+}
+#endif
+
 uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
   if (_prefs->advert_loc_policy == ADVERT_LOC_NONE) {
     AdvertDataBuilder builder(node_type, _prefs->node_name);
@@ -219,6 +281,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "ERR: clock cannot go backwards");
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
+      stopWifiTime();
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
       }
@@ -448,6 +511,52 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
 
 void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* reply) {
   const char* config = &command[4];
+
+#if defined(ESP32_PLATFORM)
+  if (strncmp(config, "wifi.time.interval ", 19) == 0 && !strcmp(_callbacks->getRole(), "repeater")) {
+    int32_t hours;
+    if (!parseSigned32(config + 19, hours) || hours < 1 || hours > 168) {
+      strcpy(reply, "Error: interval range is 1-168 hours");
+      return;
+    }
+    _prefs->wifi_time_hours = hours;
+    _wifi_time_due_ms = millis() + hours * 3600000UL;
+    savePrefs();
+    strcpy(reply, "OK");
+    return;
+  }
+  if (strncmp(config, "wifi.time ", 10) == 0 && !strcmp(_callbacks->getRole(), "repeater")) {
+    char* cursor = command + 14;
+    char* source = takeToken(&cursor);
+    char* offset = takeToken(&cursor);
+    char* ppm = takeToken(&cursor);
+    uint8_t bssid[6];
+    const bool any = source && !strcmp(source, "any");
+    const bool off = source && !strcmp(source, "off");
+    if (source == nullptr || (!any && !off && !parseWifiBssid(source, bssid)) ||
+        ((any || off) && offset != nullptr) || takeToken(&cursor) != nullptr) {
+      strcpy(reply, "Error: use off, any, or BSSID [offset] [ppm]");
+      return;
+    }
+    int32_t parsed_offset = 0, parsed_ppm = 0;
+    if ((offset && !parseSigned32(offset, parsed_offset)) ||
+        (ppm && (!parseSigned32(ppm, parsed_ppm) || parsed_ppm < -1000 || parsed_ppm > 1000))) {
+      strcpy(reply, "Error: offset or ppm out of range");
+      return;
+    }
+    if (offset || strcasecmp(source, _prefs->wifi_time_source) != 0) {
+      _prefs->wifi_time_offset_seconds = parsed_offset;
+      _prefs->wifi_time_ppm = parsed_ppm;
+    }
+    StrHelper::strncpy(_prefs->wifi_time_source, source, sizeof(_prefs->wifi_time_source));
+    stopWifiTime();
+    _wifi_time_due_ms = millis(); // a repeated setting also requests an immediate sync
+    _wifi_time_status = off ? "disabled" : "waiting";
+    savePrefs();
+    strcpy(reply, off ? "OK - disabled" : "OK - scan scheduled");
+    return;
+  }
+#endif
 
   if (memcmp(config, "allow.read.only ", 16) == 0) {
     _prefs->allow_read_only = memcmp(&config[16], "on", 2) == 0;
@@ -697,6 +806,17 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
 
 void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* reply) {
   const char* config = &command[4];
+#if defined(ESP32_PLATFORM)
+  if (!strcmp(config, "wifi.time") && !strcmp(_callbacks->getRole(), "repeater")) {
+    snprintf(reply, 160, "> %s status=%s offset=%ld s ppm=%d", _prefs->wifi_time_source,
+             _wifi_time_status, (long)_prefs->wifi_time_offset_seconds, _prefs->wifi_time_ppm);
+    return;
+  }
+  if (!strcmp(config, "wifi.time.interval") && !strcmp(_callbacks->getRole(), "repeater")) {
+    sprintf(reply, "> %u hours", _prefs->wifi_time_hours);
+    return;
+  }
+#endif
   if (memcmp(config, "allow.read.only", 15) == 0) {
     sprintf(reply, "> %s", _prefs->allow_read_only ? "on" : "off");
   } else if (memcmp(config, "flood.advert.interval", 21) == 0) {
