@@ -35,6 +35,10 @@ MultiSerialInterface interface_manager;
     // include rp2040 (Pico W / CYW43) bluetooth interface
     #include <helpers/rp2040/SerialBLEInterface.h>
     SerialBLEInterface bluetooth_interface;
+  #elif defined(LINUX_PLATFORM)
+    // include linux (BlueZ) bluetooth interface
+    #include <helpers/linux/SerialBLEInterface.h>
+    SerialBLEInterface bluetooth_interface;
   #else
     #error "SerialBLEInterface is not defined for this platform"
   #endif
@@ -109,6 +113,8 @@ MultiSerialInterface interface_manager;
 #elif defined(ESP32)
   #include <SPIFFS.h>
   DataStore store(SPIFFS, rtc_clock);
+#elif defined(LINUX_PLATFORM)
+  DataStore store(LinuxFS, rtc_clock);
 #endif
 
 /* GLOBAL OBJECTS */
@@ -183,6 +189,10 @@ void setup() {
   the_mesh.begin();
 #elif defined(ESP32)
   SPIFFS.begin(true);
+  store.begin();
+  the_mesh.begin();
+#elif defined(LINUX_PLATFORM)
+  LinuxFS.begin(linuxDataDir());
   store.begin();
   the_mesh.begin();
 #else
