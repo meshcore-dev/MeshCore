@@ -58,7 +58,13 @@ class CustomLR1110 : public LR1110 {
       bool hdrErr   = irq & RADIOLIB_LR11X0_IRQ_HEADER_ERR;             // bit 6
       uint32_t now  = millis();
       if (hdrErr) {
+        // A header error can leave the Rx buffer offset shifted, so the next packets are read from
+        // the wrong place (see getPacketLength). Clearing the flag here hides it from that check,
+        // so reset the radio now instead: standby() and restart Rx.
+        MESH_DEBUG_PRINTLN("LR1110: header err while polling, restarting rx");
         clearIrqState(RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED | RADIOLIB_LR11X0_IRQ_SYNC_WORD_HEADER_VALID | RADIOLIB_LR11X0_IRQ_HEADER_ERR);
+        standby();
+        startReceive();
         _activityAt = 0;
         _headerSeen = false;
         return false;
