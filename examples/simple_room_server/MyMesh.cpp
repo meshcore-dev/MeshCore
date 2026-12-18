@@ -90,6 +90,15 @@ void MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
   mesh::Utils::sha256((uint8_t *)&client->extra.room.pending_ack, 4, reply_data, len, client->id.pub_key, PUB_KEY_SIZE);
   client->extra.room.push_post_timestamp = post.post_timestamp;
 
+  // the 2 attempt bits alone often repeat an earlier try byte for byte, and repeaters drop that
+  // as already seen. Hide one extended attempt byte after a null terminator, as composeMsgPacket()
+  // does, so every re-try is a unique packet. Receivers read the text (and calc the ACK) only up
+  // to the null, and accept a single byte of 4..254 there (isValidUtf8TextAndPadding()).
+  uint8_t extra;
+  getRNG()->random(&extra, 1);
+  reply_data[len++] = 0;  // null terminator
+  reply_data[len++] = 4 + (extra % 251);   // 4..254; at most 9 + MAX_POST_TEXT_LEN + 2 = 162 bytes
+
   auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, client->shared_secret, reply_data, len);
   if (reply) {
     if (client->out_path_len == OUT_PATH_UNKNOWN) {
