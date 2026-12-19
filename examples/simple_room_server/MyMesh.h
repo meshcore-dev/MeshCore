@@ -79,6 +79,7 @@
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"
+#define POSTS_FILE       "/posts"
 
 #define MAX_POST_TEXT_LEN    (160-9)
 
@@ -101,7 +102,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   ClientACL acl;
   ReplyEchoGuard _reply_echo;
   CommonCLI _cli;
-  unsigned long dirty_contacts_expiry;
+  unsigned long dirty_contacts_expiry, dirty_posts_expiry;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   unsigned long next_push;
   uint16_t _num_posted, _num_post_pushes;
@@ -122,10 +123,13 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   void addPost(ClientInfo* client, const char* postData);
   void storePost(const mesh::Identity& author, const char* postData);
   void pushPostToClient(ClientInfo* client, PostInfo& post);
+  void loadPosts();
+  void savePosts();
   uint8_t getUnsyncedCount(ClientInfo* client);
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
   File openAppend(const char* fname);
+  File openWrite(const char* fname);
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
 
 protected:
