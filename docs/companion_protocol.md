@@ -452,6 +452,26 @@ Byte 0: 0x14
 
 ---
 
+### 9. Set Flood Scope
+
+**Purpose**: Set the region (scope) the floods this companion sends are limited to, optionally with a second region. The second region needs firmware v15+.
+
+Kept in RAM until changed, cleared, or the device reboots. Not saved. With no scope set, floods use the saved default scope.
+
+**Command Format**:
+```
+Byte 0: 0x36
+Byte 1: 0x00
+Bytes 2-17: Region key (16 bytes, optional)
+Bytes 18-33: Extra region key (16 bytes, optional, v15+)
+```
+
+Leaving out the keys clears the scope. The extra region is only sent when a main region key is set. See [Two Regions](./packet_format.md#two-regions) for how repeaters treat it.
+
+**Response**: `PACKET_OK` (0x00)
+
+---
+
 ## Channel Management
 
 ### Channel Types

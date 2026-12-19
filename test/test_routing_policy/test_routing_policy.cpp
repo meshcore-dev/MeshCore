@@ -107,6 +107,24 @@ TEST(ReplyScope, SendsUnscopedOnlyWhenNoScopeIsAvailableAtAll) {
     EXPECT_EQ(REPLY_SCOPE_NONE, chooseReplyScope(false, true, false));
 }
 
+TEST(ExtraRegion, OnlyLow14BitsOfScopedFloods) {
+    auto pkt = makeFlood(ROUTE_TYPE_TRANSPORT_FLOOD, PAYLOAD_TYPE_GRP_TXT, 1);
+    pkt.transport_codes[1] = 0xC123;   // top 2 bits are not part of it
+    EXPECT_EQ(0x0123, pkt.getExtraRegionCode());
+    pkt.transport_codes[1] = 0;
+    EXPECT_EQ(0, pkt.getExtraRegionCode());
+}
+
+TEST(ExtraRegion, IgnoredWhenUnscopedOrDirect) {
+    auto unscoped = makeFlood(ROUTE_TYPE_TRANSPORT_FLOOD, PAYLOAD_TYPE_GRP_TXT, 1);
+    unscoped.transport_codes[0] = 0;
+    unscoped.transport_codes[1] = 0x0123;
+    EXPECT_EQ(0, unscoped.getExtraRegionCode());
+    auto direct = makeFlood(ROUTE_TYPE_TRANSPORT_DIRECT, PAYLOAD_TYPE_GRP_TXT, 1);
+    direct.transport_codes[1] = 0x0123;
+    EXPECT_EQ(0, direct.getExtraRegionCode());
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
