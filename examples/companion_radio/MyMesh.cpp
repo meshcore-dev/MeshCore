@@ -475,13 +475,13 @@ bool MyMesh::allowPacketForward(const mesh::Packet* packet) {
   return _prefs.isRepeatEn();
 }
 
-void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis) {
+void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, const TransportKey* extra) {
   if (scope.isNull()) {
     sendFlood(pkt, delay_millis, _prefs.path_hash_mode + 1);
   } else {
     uint16_t codes[2];
     codes[0] = scope.calcTransportCode(pkt);
-    codes[1] = 0;  // REVISIT: set to 'home' Region, for sender/return region?
+    codes[1] = (extra && !extra->isNull()) ? TransportKey::toExtraCode(extra->calcTransportCode(pkt)) : 0;
     sendFlood(pkt, codes, delay_millis, _prefs.path_hash_mode + 1);
   }
 }
@@ -494,8 +494,11 @@ void MyMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, ui
     TransportKey default_scope;
     memcpy(&default_scope.key, _prefs.default_scope_key, sizeof(default_scope.key));
 
-    auto scope = send_scope.isNull() ? &default_scope : &send_scope;
-    sendFloodScoped(*scope, pkt, delay_millis);
+    if (send_scope.isNull()) {
+      sendFloodScoped(default_scope, pkt, delay_millis);
+    } else {
+      sendFloodScoped(send_scope, pkt, delay_millis, &send_scope_extra);
+    }
   }
 }
 void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -506,8 +509,11 @@ void MyMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pk
     TransportKey default_scope;
     memcpy(&default_scope.key, _prefs.default_scope_key, sizeof(default_scope.key));
 
-    auto scope = send_scope.isNull() ? &default_scope : &send_scope;
-    sendFloodScoped(*scope, pkt, delay_millis);
+    if (send_scope.isNull()) {
+      sendFloodScoped(default_scope, pkt, delay_millis);
+    } else {
+      sendFloodScoped(send_scope, pkt, delay_millis, &send_scope_extra);
+    }
   }
 }
 
@@ -898,6 +904,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   dirty_contacts_expiry = 0;
   memset(advert_paths, 0, sizeof(advert_paths));
   memset(send_scope.key, 0, sizeof(send_scope.key));
+  memset(send_scope_extra.key, 0, sizeof(send_scope_extra.key));
   send_unscoped = false;
 
   // defaults
@@ -1971,6 +1978,11 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(send_scope.key, &cmd_frame[2], sizeof(send_scope.key));  // set scope override TransportKey
     } else {
       memset(send_scope.key, 0, sizeof(send_scope.key));  // reset scope override
+    }
+    if (len >= 2 + 32) {   // ver 15+
+      memcpy(send_scope_extra.key, &cmd_frame[2 + 16], sizeof(send_scope_extra.key));  // also send to this region
+    } else {
+      memset(send_scope_extra.key, 0, sizeof(send_scope_extra.key));
     }
     send_unscoped = false;
     writeOKFrame();
