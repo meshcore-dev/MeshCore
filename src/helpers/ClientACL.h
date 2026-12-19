@@ -62,7 +62,10 @@ public:
   bool clear();
 
   ClientInfo* getClient(const uint8_t* pubkey, int key_len);
-  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_login=false);  // returns NULL if table is full and all entries are admins (or saved, if shared_login)
+  // When the table is full, evicts the least active unsaved entry (guest or shared login), else the least
+  // active saved non-admin (never for a shared login). If neither exists, evicts the least active admin
+  // only when can_evict_admin is set (an admin login); otherwise returns NULL.
+  ClientInfo* putClient(const mesh::Identity& id, uint8_t init_perms, bool shared_login=false, bool can_evict_admin=false);
   bool applyPermissions(const mesh::LocalIdentity& self_id, const uint8_t* pubkey, int key_len, uint8_t perms);
 
   int getNumClients() const { return num_clients; }
