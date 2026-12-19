@@ -2,6 +2,10 @@
 #include <Wire.h>
 #include "nrf_gpio.h"
 
+#ifdef BLE_PIN_CODE
+#include <bluefruit.h>
+#endif
+
 #include "RAK4631Board.h"
 
 #ifdef ETHERNET_ENABLED
@@ -64,4 +68,14 @@ void RAK4631Board::begin() {
 #endif
   digitalWrite(SX126X_POWER_EN, HIGH);
   delay(10);   // give sx1262 some time to power up
+}
+
+void RAK4631Board::shutdownPeripherals() {
+#ifdef BLE_PIN_CODE
+  // Stop Bluefruit from controlling the connection LED during shutdown.
+  Bluefruit.autoConnLed(false);
+#endif
+  NRF52Board::shutdownPeripherals();
+  digitalWrite(LED_BLUE, LOW);
+  digitalWrite(LED_GREEN, LOW);
 }
