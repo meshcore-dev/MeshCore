@@ -26,8 +26,6 @@ KissModem::KissModem(Stream& serial, mesh::LocalIdentity& identity, mesh::RNG& r
   _pollRxCallback = nullptr;
   _config = {0, 0, 0, 0, 0};
   _signal_report_enabled = true;
-  _agc_reset_interval_sec = KISS_AGC_RESET_DEFAULT_SEC;
-  _next_agc_reset_ms = 0;
   _fem_op_head = 0;
   _fem_op_count = 0;
   resetOutputQueue();
@@ -41,7 +39,6 @@ void KissModem::begin() {
   _tx_state = TX_IDLE;
   _fem_op_head = 0;
   _fem_op_count = 0;
-  _next_agc_reset_ms = millis() + (uint32_t)_agc_reset_interval_sec * 1000;
   resetOutputQueue();
 }
 
@@ -252,21 +249,8 @@ void KissModem::loop() {
 
   processTx();
   processFemOps();
-  maybeResetAgc();
   tryFlushFrames();
   queuePendingBusyError();
-}
-
-void KissModem::maybeResetAgc() {
-  if (_agc_reset_interval_sec == 0) return;
-  // same guard as the RX path in main.cpp, so receive is restarted right after the reset
-  if (_tx_state != TX_IDLE || isHostOutputBackedUp()) return;
-
-  uint32_t now = millis();
-  if ((int32_t)(now - _next_agc_reset_ms) >= 0) {
-    _radio.resetAGC();
-    _next_agc_reset_ms = now + (uint32_t)_agc_reset_interval_sec * 1000;
-  }
 }
 
 void KissModem::processFrame() {
@@ -408,12 +392,6 @@ void KissModem::handleHardwareCommand(uint8_t sub_cmd, const uint8_t* data, uint
       break;
     case HW_CMD_GET_CAPABILITIES:
       handleGetCapabilities();
-      break;
-    case HW_CMD_SET_AGC_RESET_INTERVAL:
-      handleSetAgcResetInterval(data, len);
-      break;
-    case HW_CMD_GET_AGC_RESET_INTERVAL:
-      handleGetAgcResetInterval();
       break;
     case HW_CMD_SET_FEM_STATE:
       handleSetFemState(data, len);
@@ -780,7 +758,7 @@ void KissModem::handleGetSignalReport() {
 }
 
 void KissModem::handleGetCapabilities() {
-  uint32_t caps = HW_CAP_AGC_RESET;
+  uint32_t caps = 0;
   uint8_t fem_caps, fem_values;
   readFemState(&fem_caps, &fem_values);
   if (fem_caps & HW_FEM_RX_GAIN) caps |= HW_CAP_FEM_RX_GAIN;
@@ -788,26 +766,6 @@ void KissModem::handleGetCapabilities() {
   if (_setRxBoostedGainCallback && _getRxBoostedGainCallback) caps |= HW_CAP_RX_BOOSTED_GAIN;
   uint8_t buf[4] = { (uint8_t)caps, (uint8_t)(caps >> 8), (uint8_t)(caps >> 16), (uint8_t)(caps >> 24) };
   writeHardwareFrame(HW_RESP(HW_CMD_GET_CAPABILITIES), buf, 4);
-}
-
-void KissModem::handleSetAgcResetInterval(const uint8_t* data, uint16_t len) {
-  if (len < 2) {
-    writeHardwareError(HW_ERR_INVALID_LENGTH);
-    return;
-  }
-  uint16_t secs = (uint16_t)(data[0] | (data[1] << 8));
-  if (secs > KISS_AGC_RESET_MAX_SEC) {
-    writeHardwareError(HW_ERR_INVALID_PARAM);
-    return;
-  }
-  _agc_reset_interval_sec = secs - (secs % KISS_AGC_RESET_STEP_SEC);
-  _next_agc_reset_ms = millis() + (uint32_t)_agc_reset_interval_sec * 1000;
-  handleGetAgcResetInterval();
-}
-
-void KissModem::handleGetAgcResetInterval() {
-  uint8_t buf[2] = { (uint8_t)_agc_reset_interval_sec, (uint8_t)(_agc_reset_interval_sec >> 8) };
-  writeHardwareFrame(HW_RESP(HW_CMD_GET_AGC_RESET_INTERVAL), buf, 2);
 }
 
 // FEM gain is reached through the board's own "radio.fem.*" CLI commands, the same ones users run.

@@ -119,8 +119,6 @@ MeshCore-specific functionality uses the standard KISS SetHardware command. The 
 | SetSignalReport | `0x19` | Enable (1): 0x00=disable, nonzero=enable |
 | GetSignalReport | `0x1A` | -                                        |
 | GetCapabilities | `0x1B` | -                                        |
-| SetAgcResetInterval | `0x1C` | Seconds (2): 0=disable, 0-1020       |
-| GetAgcResetInterval | `0x1D` | -                                    |
 | SetFemState     | `0x1E` | Apply mask (1) + Value mask (1)          |
 | GetFemState     | `0x1F` | -                                        |
 | SetRxBoostedGain | `0x20` | Enable (1): 0x00=disable, nonzero=enable |
@@ -128,7 +126,9 @@ MeshCore-specific functionality uses the standard KISS SetHardware command. The 
 
 ### Response Sub-commands (TNC to Host)
 
-Response codes use the high-bit convention: `response = command | 0x80`. Generic and unsolicited responses use the `0xF0`+ range. Set commands that report state (SetSignalReport, SetAgcResetInterval, SetFemState, SetRxBoostedGain) reply with the matching Get response, so `0x9C`, `0x9E` and `0xA0` are never sent.
+Response codes use the high-bit convention: `response = command | 0x80`. Generic and unsolicited responses use the `0xF0`+ range. Set commands that report state (SetSignalReport, SetFemState, SetRxBoostedGain) reply with the matching Get response, so `0x9E` and `0xA0` are never sent.
+
+Codes `0x1C` and `0x1D` (formerly SetAgcResetInterval and GetAgcResetInterval) are reserved. The modem no longer resets the radio's AGC periodically: SX1262 boards apply the AGC lockup fix (register `0x8B5`) at init instead, and other radios don't need it. Current firmware answers both codes with `UnknownCmd`.
 
 | Sub-command  | Value  | Data                                    |
 |--------------|--------|-----------------------------------------|
@@ -155,7 +155,6 @@ Response codes use the high-bit convention: `response = command | 0x80`. Generic
 | Pong         | `0x97` | -                                       |
 | SignalReport | `0x9A` | Status (1): 0x00=disabled, 0x01=enabled |
 | Capabilities | `0x9B` | Feature bits (4)                        |
-| AgcResetInterval | `0x9D` | Effective seconds (2)               |
 | FemState     | `0x9F` | Capability mask (1) + Value mask (1)    |
 | RxBoostedGain | `0xA1` | Status (1): 0x00=disabled, 0x01=enabled |
 | OK           | `0xF0` | -                                       |
@@ -227,7 +226,7 @@ All values little-endian.
 |-------------|---------|-----------------------|
 | Noise floor | 2 bytes | int16_t, dBm (signed) |
 
-The modem recalibrates the noise floor every 2 seconds. AGC resets follow the configured AGC reset interval (default 32 seconds).
+The modem recalibrates the noise floor every 2 seconds.
 
 ### Capabilities (Capabilities response)
 
@@ -239,24 +238,12 @@ All values little-endian. Hosts should probe capabilities rather than infer them
 
 | Bit | Value  | Description                               |
 |-----|--------|-------------------------------------------|
-| 0   | `0x01` | AGC reset interval control (always set)   |
+| 0   | `0x01` | Reserved (formerly AGC reset interval control), sent as 0 |
 | 1   | `0x02` | External FEM RX (LNA) gain control        |
 | 2   | `0x04` | External FEM TX (PA) gain control         |
 | 3   | `0x08` | Radio chip boosted RX gain control        |
 
 Remaining bits are reserved and sent as 0.
-
-### AGC Reset Interval (SetAgcResetInterval / AgcResetInterval response)
-
-All values little-endian.
-
-| Field   | Size    | Description                               |
-|---------|---------|-------------------------------------------|
-| Seconds | 2 bytes | uint16_t, 0 = disabled, maximum 1020      |
-
-The modem periodically resets the radio's AGC while idle (no transmission in progress and host output not backed up). The interval has 4-second resolution, matching the MeshCore `agc.reset.interval` setting: requested values are rounded down to a multiple of 4, so 1-3 disable the reset. Values above 1020 return `InvalidParam`. SetAgcResetInterval replies with the AgcResetInterval response carrying the effective value, and restarts the countdown from the time of the request.
-
-The default is 32 seconds (previously a fixed 30; changed so the default is a settable 4-second multiple). The setting is not persisted; hosts should re-send it after reconnecting or rebooting the modem.
 
 ### FEM State (SetFemState / FemState response)
 
@@ -295,7 +282,7 @@ Controls the radio chip's own boosted RX gain mode (SX1262, SX1268, LLCC68, LR11
 |--------|--------|------------------------------------|
 | Status | 1 byte | 0x00 = power-saving, 0x01 = boosted |
 
-SetRxBoostedGain always replies with the RxBoostedGain response carrying the effective state read back from the radio; if it differs from the requested value, the change did not take effect. Some radios must drop to standby to apply it, so the modem replies `TxBusy` and changes nothing while a packet is on air or host output is backed up; retry later. Before applying, any completed received packet is delivered to the host first. A packet still being received at that moment can be lost. Radios whose driver has no boosted RX gain control (for example SX127x and STM32WLx) do not set capability bit 3 and reply `Unsupported` to both commands. The power-on default is the build's `SX126X_RX_BOOSTED_GAIN` setting; the value is not persisted, and periodic AGC resets preserve it.
+SetRxBoostedGain always replies with the RxBoostedGain response carrying the effective state read back from the radio; if it differs from the requested value, the change did not take effect. Some radios must drop to standby to apply it, so the modem replies `TxBusy` and changes nothing while a packet is on air or host output is backed up; retry later. Before applying, any completed received packet is delivered to the host first. A packet still being received at that moment can be lost. Radios whose driver has no boosted RX gain control (for example SX127x and STM32WLx) do not set capability bit 3 and reply `Unsupported` to both commands. The power-on default is the build's `SX126X_RX_BOOSTED_GAIN` setting; the value is not persisted.
 
 ### Stats (Stats response)
 

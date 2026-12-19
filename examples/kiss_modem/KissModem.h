@@ -63,8 +63,7 @@
 #define HW_CMD_SET_SIGNAL_REPORT 0x19
 #define HW_CMD_GET_SIGNAL_REPORT 0x1A
 #define HW_CMD_GET_CAPABILITIES  0x1B
-#define HW_CMD_SET_AGC_RESET_INTERVAL 0x1C
-#define HW_CMD_GET_AGC_RESET_INTERVAL 0x1D
+/* 0x1C, 0x1D: formerly Set/GetAgcResetInterval, removed (reserved) */
 #define HW_CMD_SET_FEM_STATE     0x1E
 #define HW_CMD_GET_FEM_STATE     0x1F
 #define HW_CMD_SET_RX_BOOSTED_GAIN 0x20
@@ -91,7 +90,7 @@
 #define HW_ERR_UNSUPPORTED       0x08
 
 /* GetCapabilities feature bits */
-#define HW_CAP_AGC_RESET         (1UL << 0)
+/* bit 0: formerly AGC reset interval control, removed (reserved, never set) */
 #define HW_CAP_FEM_RX_GAIN       (1UL << 1)
 #define HW_CAP_FEM_TX_GAIN       (1UL << 2)
 #define HW_CAP_RX_BOOSTED_GAIN   (1UL << 3)
@@ -105,10 +104,6 @@
 
 /* FEM requests are answered strictly in arrival order; this many may wait (e.g. during a TX) */
 #define KISS_FEM_OP_QUEUE_DEPTH  4
-
-#define KISS_AGC_RESET_DEFAULT_SEC 32  // a multiple of the 4 s step, so hosts can set it back
-#define KISS_AGC_RESET_MAX_SEC     1020
-#define KISS_AGC_RESET_STEP_SEC    4
 
 #define KISS_FIRMWARE_VERSION 2
 
@@ -186,8 +181,6 @@ class KissModem {
 
   RadioConfig _config;
   bool _signal_report_enabled;
-  uint16_t _agc_reset_interval_sec;
-  uint32_t _next_agc_reset_ms;
   FemOp _fem_ops[KISS_FEM_OP_QUEUE_DEPTH];
   uint8_t _fem_op_head;
   uint8_t _fem_op_count;
@@ -217,7 +210,6 @@ class KissModem {
   void processFrame();
   void handleHardwareCommand(uint8_t sub_cmd, const uint8_t* data, uint16_t len);
   void processTx();
-  void maybeResetAgc();
   bool queryFemGain(uint8_t bit, bool* enabled);
   bool setFemGain(uint8_t bit, bool enable);
   void readFemState(uint8_t* caps, uint8_t* values);
@@ -253,8 +245,6 @@ class KissModem {
   void handleSetSignalReport(const uint8_t* data, uint16_t len);
   void handleGetSignalReport();
   void handleGetCapabilities();
-  void handleSetAgcResetInterval(const uint8_t* data, uint16_t len);
-  void handleGetAgcResetInterval();
   void handleSetFemState(const uint8_t* data, uint16_t len);
   void handleGetFemState();
   void handleSetRxBoostedGain(const uint8_t* data, uint16_t len);
