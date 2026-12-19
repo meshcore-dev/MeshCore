@@ -107,6 +107,34 @@ TEST(ReplyScope, SendsUnscopedOnlyWhenNoScopeIsAvailableAtAll) {
     EXPECT_EQ(REPLY_SCOPE_NONE, chooseReplyScope(false, true, false));
 }
 
+TEST(FloodTTL, SenderLimitHasSameMeaningAsFloodMax) {
+    auto pkt = makeFlood(ROUTE_TYPE_TRANSPORT_FLOOD, PAYLOAD_TYPE_RESPONSE, 2);
+    pkt.transport_codes[1] = Packet::encodeFloodMaxHops(0, 2);   // 4 hops
+    pkt.setPathHashCount(3);
+    EXPECT_FALSE(pkt.isFloodMaxHopsReached());
+    pkt.setPathHashCount(4);
+    EXPECT_TRUE(pkt.isFloodMaxHopsReached());
+}
+
+TEST(FloodTTL, NoLimitUnlessSet) {
+    auto scoped = makeFlood(ROUTE_TYPE_TRANSPORT_FLOOD, PAYLOAD_TYPE_RESPONSE, 40);
+    scoped.transport_codes[1] = 0;   // as every sender sends it today
+    EXPECT_FALSE(scoped.isFloodMaxHopsReached());
+    auto unscoped = makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_RESPONSE, 40);
+    unscoped.transport_codes[1] = 0x4000;   // no transport codes on the wire, so ignored
+    EXPECT_FALSE(unscoped.isFloodMaxHopsReached());
+}
+
+TEST(FloodTTL, CodesAndReservedBits) {
+    Packet pkt = makeFlood(ROUTE_TYPE_TRANSPORT_FLOOD, PAYLOAD_TYPE_RESPONSE, 0);
+    const uint8_t hops[] = {0, 2, 4, 8};
+    for (uint8_t code = 0; code <= 3; code++) {
+        pkt.transport_codes[1] = Packet::encodeFloodMaxHops(0x2ABC, code);
+        EXPECT_EQ(pkt.transport_codes[1] & 0x3FFF, 0x2ABC);   // low 14 bits kept
+        EXPECT_EQ(pkt.getFloodMaxHops(), hops[code]);
+    }
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

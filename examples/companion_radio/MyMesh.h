@@ -4,7 +4,7 @@
 #include <Mesh.h>
 
 /*------------ Frame Protocol --------------*/
-#define FIRMWARE_VER_CODE 14
+#define FIRMWARE_VER_CODE 15
 
 #ifndef FIRMWARE_BUILD_DATE
 #define FIRMWARE_BUILD_DATE "3 Dec 2026"
@@ -121,6 +121,7 @@ protected:
   uint8_t getExtraAckTransmitCount() const override;
   bool filterRecvFloodPacket(mesh::Packet* packet) override;
   bool allowPacketForward(const mesh::Packet* packet) override;
+  uint8_t getFloodSendMaxHops(const mesh::Packet* packet) override { return send_max_hops; }
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis);
   void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0) override;
@@ -231,6 +232,7 @@ private:
   bool _iter_started;
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
+  uint8_t send_max_hops;   // hop limit code (TTL) for outgoing floods, 0 = no limit. Like send_scope, not persisted
   char cli_command[80];
   char reply_buf[166];
   uint8_t app_target_ver;
