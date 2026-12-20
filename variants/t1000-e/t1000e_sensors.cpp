@@ -33,10 +33,12 @@ static int8_t ntc_temp2[136] = {
 
 static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt) {
   int i = 0;
-  float Vout = 0, Rt = 0, temp = 0;
-  Vout = ntc_volt;
+  float Vout = ntc_volt, Rt = 0, temp = 0;
+  if (ntc_volt == 0) {
+    return ntc_temp2[135];
+  }
 
-  Rt = (HEATER_NTC_RP * vcc_volt) / Vout - HEATER_NTC_RP;
+  Rt = (HEATER_NTC_RP * (float)vcc_volt) / Vout - HEATER_NTC_RP;
 
   for (i = 0; i < 136; i++) {
     if (Rt >= ntc_res2[i]) {
@@ -44,10 +46,16 @@ static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt
     }
   }
 
+  if (i == 0) {
+    return ntc_temp2[0];
+  }
+  if (i >= 136) {
+    return ntc_temp2[135];
+  }
+
   temp = ntc_temp2[i - 1] + 1 * (ntc_res2[i - 1] - Rt) / (float)(ntc_res2[i - 1] - ntc_res2[i]);
 
-  temp = (temp * 100 + 5) / 100;
-  return temp;
+  return ((int)(temp * 100.0f + (temp >= 0 ? 0.5f : -0.5f))) / 100.0f;
 }
 
 static int get_light_lv(unsigned int light_volt) {
@@ -72,13 +80,32 @@ float t1000e_get_temperature(void) {
   unsigned int ntc_v, vcc_v;
 
   digitalWrite(PIN_3V3_EN, HIGH);
+  analogSampleTime(40);
   analogReference(AR_INTERNAL_3_0);
   analogReadResolution(12);
   delay(10);
-  unsigned int rail_v = (1000.0 * (analogRead(BATTERY_PIN) * ADC_MULTIPLIER * AREF_VOLTAGE)) / 4096;
+
+  (void)analogRead(BATTERY_PIN);
+  uint32_t batt_sum = 0;
+  for (uint8_t i = 0; i < 4; i++) {
+    batt_sum += analogRead(BATTERY_PIN);
+    delayMicroseconds(100);
+  }
+  (void)analogRead(TEMP_SENSOR);
+  uint32_t ntc_sum = 0;
+  for (uint8_t i = 0; i < 4; i++) {
+    ntc_sum += analogRead(TEMP_SENSOR);
+    delayMicroseconds(100);
+  }
+
+  unsigned int rail_v = (unsigned int)((1000.0 * ((batt_sum / 4.0) * ADC_MULTIPLIER * AREF_VOLTAGE)) / 4096.0);
   vcc_v = (rail_v > NTC_REF_VCC) ? NTC_REF_VCC : rail_v;
-  ntc_v = (1000.0 * AREF_VOLTAGE * analogRead(TEMP_SENSOR)) / 4096;
+  ntc_v = (unsigned int)((1000.0 * AREF_VOLTAGE * (ntc_sum / 4.0)) / 4096.0);
   digitalWrite(PIN_3V3_EN, LOW);
+
+  analogSampleTime(3);
+  analogReference(AR_DEFAULT);
+  analogReadResolution(10);
 
   return get_heater_temperature(vcc_v, ntc_v);
 }
@@ -88,12 +115,25 @@ uint32_t t1000e_get_light(void) {
   unsigned int lux_v = 0;
 
   digitalWrite(PIN_3V3_EN, HIGH);
+  analogSampleTime(40);
   analogReference(AR_INTERNAL_3_0);
   analogReadResolution(12);
   delay(10);
-  lux_v = 1000 * analogRead(LUX_SENSOR) * AREF_VOLTAGE / 4096;
+
+  (void)analogRead(LUX_SENSOR);
+  uint32_t lux_sum = 0;
+  for (uint8_t i = 0; i < 4; i++) {
+    lux_sum += analogRead(LUX_SENSOR);
+    delayMicroseconds(100);
+  }
+
+  lux_v = (unsigned int)((1000.0 * (lux_sum / 4.0) * AREF_VOLTAGE) / 4096.0);
   lux = get_light_lv(lux_v);
   digitalWrite(PIN_3V3_EN, LOW);
+
+  analogSampleTime(3);
+  analogReference(AR_DEFAULT);
+  analogReadResolution(10);
 
   return lux;
 }
