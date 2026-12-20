@@ -429,11 +429,11 @@ void UITask::userLedHandler() {
   }
 #elif defined(PIN_STATUS_LED)
   static int state = 0;
-  static int next_change = 0;
-  static int last_increment = 0;
+  static unsigned long next_change = 0;
+  static unsigned long last_increment = 0;
 
-  int cur_time = millis();
-  if (cur_time > next_change) {
+  unsigned long cur_time = millis();
+  if ((long)(cur_time - next_change) >= 0) {
     if (state == 0) {
       state = 1;
       if (_msgcount > 0) {
@@ -464,7 +464,7 @@ void UITask::shutdown(bool restart){
   */
   buzzer.shutdown();
   uint32_t buzzer_timer = millis(); // fail-safe shutdown
-  while (buzzer.isPlaying() && (millis() - 2500) < buzzer_timer)
+  while (buzzer.isPlaying() && (millis() - buzzer_timer) < 2500)
     buzzer.loop();
 
   #endif // PIN_BUZZER
