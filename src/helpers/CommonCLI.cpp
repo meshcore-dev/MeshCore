@@ -198,12 +198,21 @@ void CommonCLI::savePrefs() {
 #if defined(ESP32_PLATFORM)
 void CommonCLI::stopWifiTime() {
   if (wifiTimeRunning()) {
+    if (!wifiScanRunning()) _wifi_time_status = "busy";
     wifiTimeStop();
-    _wifi_time_status = "busy";
   }
 }
 
 void CommonCLI::loop() {
+  // Diagnostic scans share the Wi-Fi scanner with time sync, but never
+  // produce a clock value or alter wifi.time status.
+  if (wifiScanRunning()) {
+    bool remote = wifiScanRemote();
+    wifiTimePoll();
+    if (!wifiScanRunning() && !remote) Serial.println("Wi-Fi scan complete.");
+    return;
+  }
+
   const char* source = _prefs->wifi_time_source;
   if (strcmp(source, "off") == 0) return;
   if (wifiTimeRunning()) {
@@ -807,6 +816,11 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
 void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* reply) {
   const char* config = &command[4];
 #if defined(ESP32_PLATFORM)
+  if (!strcmp(config, "wifi.scan") && !strcmp(_callbacks->getRole(), "repeater")) {
+    if (sender_timestamp == 0) strcpy(reply, wifiScanStart());
+    else strcpy(reply, wifiScanStart(true));
+    return;
+  }
   if (!strcmp(config, "wifi.time") && !strcmp(_callbacks->getRole(), "repeater")) {
     snprintf(reply, 160, "> %s status=%s offset=%ld s ppm=%d", _prefs->wifi_time_source,
              _wifi_time_status, (long)_prefs->wifi_time_offset_seconds, _prefs->wifi_time_ppm);

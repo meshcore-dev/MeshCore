@@ -78,6 +78,9 @@ Enable 802.11v UTC advertisements on the access point. For **hostapd**, set `tim
 
 Listening is off by default. Selecting a source starts a passive listen immediately, then on startup and every 24 hours. The repeater never joins the network and leaves Wi-Fi alone if another service is using it.
 
+- `get wifi.scan` runs one passive scan without setting the clock. Each row gives the BSSID, SSID and advertised UTC before corrections, separated by tabs. `N/A` means no usable time was advertised.
+  - Remote admin receives time sources first, then the remaining rows in additional replies automatically. SSIDs are shortened to 10 bytes and timestamps use `YY-MM-DD HH:MM:SS`.
+  - The serial console shows full SSIDs and four-digit years. Both modes list up to 128 access points.
 - `set wifi.time 02:11:22:33:44:55` selects one BSSID. Use `any` for any source or `off` to disable.
 - `set wifi.time.interval 6` sets the interval in hours (1–168).
 - `get wifi.time` and `get wifi.time.interval` show the source, status and interval.
