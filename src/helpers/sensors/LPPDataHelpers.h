@@ -144,8 +144,8 @@ public:
     bool sign = value < 0;
     if (sign) value = -value;
 
-    // get value to store
-    uint32_t v = value * multiplier;
+    // get value to store, rounded to the nearest step
+    uint32_t v = value * multiplier + 0.5f;
 
     // format an uint32_t as if it was an int32_t
     if (is_signed & sign) {

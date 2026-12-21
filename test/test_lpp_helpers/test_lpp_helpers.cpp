@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <math.h>
 
 #include <helpers/sensors/LPPDataHelpers.h>
 
@@ -27,6 +28,14 @@ TEST(LPPDataHelpers, WriterEncodesHumidityLikeCayenneLPP) {
   ASSERT_TRUE(w.writeData(2, LPP_RELATIVE_HUMIDITY, 55.5f));
   EXPECT_EQ(3, w.length());
   EXPECT_EQ(111, buf[2]);
+}
+
+TEST(LPPDataHelpers, RoundsToNearestStep) {
+  uint8_t buf[4];
+  LPPData::putFloat(buf, nextafterf(12.31f, 0), 4, 1000, false);   // * 1000 is 12309.99..
+  EXPECT_FLOAT_EQ(12.31f, LPPData::getFloat(buf, 4, 1000, false));
+  LPPData::putFloat(buf, nextafterf(-0.29f, 0), 2, 100, true);
+  EXPECT_FLOAT_EQ(-0.29f, LPPData::getFloat(buf, 2, 100, true));
 }
 
 TEST(LPPDataHelpers, VoltageAndCurrentAreSignedLikeCayenneLPP) {
