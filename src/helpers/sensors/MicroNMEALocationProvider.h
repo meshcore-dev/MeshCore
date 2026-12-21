@@ -439,7 +439,9 @@ public:
         if (_acquiringPeriodically) {
             const uint32_t limit = _lastFix.valid ? GPS_PERIODIC_ACQUISITION_TIMEOUT_MS
                                                   : _firstFixTimeoutSeconds * 1000UL;
-            if (limit > 0 && (uint32_t)(millis() - _acquisitionStarted) >= limit) {
+            // count from the first fix: the clock is set a few seconds after it
+            const unsigned long since = _firstFixInWindow != 0 ? _firstFixInWindow : _acquisitionStarted;
+            if (limit > 0 && (uint32_t)(millis() - since) >= limit) {
                 finishPeriodicAcquisition();
             }
         }
