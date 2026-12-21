@@ -252,6 +252,7 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
 
     for (int i = 0; i < n; i++) {
       auto d = &data[i];
+      if (isnan(d->_avg)) continue;   // no data in this time range
       reply_data[ofs++] = d->_channel;
       reply_data[ofs++] = d->_lpp_type;
       uint8_t sz = LPPData::getDataSize(d->_lpp_type);
