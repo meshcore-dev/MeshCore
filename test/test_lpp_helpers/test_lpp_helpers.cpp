@@ -29,6 +29,14 @@ TEST(LPPDataHelpers, WriterEncodesHumidityLikeCayenneLPP) {
   EXPECT_EQ(111, buf[2]);
 }
 
+TEST(LPPDataHelpers, VoltageAndCurrentAreSignedLikeCayenneLPP) {
+  uint8_t buf[2];
+  EXPECT_TRUE(LPPData::isSigned(LPP_CURRENT));
+  EXPECT_TRUE(LPPData::isSigned(LPP_VOLTAGE));
+  LPPData::putFloat(buf, -1.5f, 2, LPPData::getMultiplier(LPP_CURRENT), LPPData::isSigned(LPP_CURRENT));
+  EXPECT_FLOAT_EQ(-1.5f, LPPData::getFloat(buf, 2, LPPData::getMultiplier(LPP_CURRENT), LPPData::isSigned(LPP_CURRENT)));
+}
+
 int main(int argc, char **argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
