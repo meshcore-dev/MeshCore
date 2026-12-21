@@ -24,7 +24,9 @@ class UITask : public BaseUITask {
 
   void handleButton(bool btnDown);
   void renderMainPage();
+#if defined(HAS_PACKET_FILTER) || defined(ROLE_REPEATER)
   void renderFilterPage();
+#endif
 
 protected:
   long renderCurrScreen() override;

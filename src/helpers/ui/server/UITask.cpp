@@ -5,6 +5,12 @@
 #include "MyMesh.h"
 extern MyMesh the_mesh;
 
+#if defined(HAS_PACKET_FILTER) || defined(ROLE_REPEATER)
+#define UI_SHOW_FILTER_PAGE 1
+#else
+#define UI_SHOW_FILTER_PAGE 0
+#endif
+
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
 #endif
@@ -32,6 +38,7 @@ static const uint8_t meshcore_logo [] PROGMEM = {
     0xe3, 0xe3, 0x8f, 0xff, 0x1f, 0xfc, 0x3c, 0x0e, 0x1f, 0xf8, 0xff, 0xf8, 0x70, 0x3c, 0x7f, 0xf8, 
 };
 
+#if UI_SHOW_FILTER_PAGE
 static uint32_t filterTotalDrops(const Counters& c) {
   uint32_t total = c.channel + c.hash + c.malformed + c.advert + c.path + c.sender + c.text + c.age;
   for (uint8_t i = 0; i < PAYLOAD_TYPE_COUNT; i++) {
@@ -39,6 +46,7 @@ static uint32_t filterTotalDrops(const Counters& c) {
   }
   return total;
 }
+#endif
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
   _prevBtnState = HIGH;
@@ -109,9 +117,11 @@ long UITask::renderCurrScreen() {
     const char* poweroff_string = "Turning OFF";
     _display->drawTextCentered(_display->width()/2, 48, poweroff_string);
     return 500;
+#if UI_SHOW_FILTER_PAGE
   } else if (_cur_page == 1) {
     renderFilterPage();
     return 1000;
+#endif
   } else {
     renderMainPage();
     return 1000;
@@ -148,6 +158,7 @@ void UITask::renderMainPage() {
   _display->drawTextCentered(w / 2, 40, tmp);
 }
 
+#if UI_SHOW_FILTER_PAGE
 void UITask::renderFilterPage() {
   char tmp[48];
   int w = _display->width();
@@ -219,6 +230,7 @@ void UITask::renderFilterPage() {
   }
   return 1000;   // 1 sec interval
 }
+#endif
 
 void UITask::handleButton(bool btnDown) {
   if (btnDown && !_prevBtnState) {
