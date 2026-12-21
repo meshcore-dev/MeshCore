@@ -14,11 +14,13 @@ protected:
   TimeSeriesData  battery_data;
 
   void onSensorDataRead() override {
-    float batt_voltage = getVoltage(TELEM_CHANNEL_SELF);
+    float batt_voltage = getVoltage(TELEM_CHANNEL_SELF);   // 0 when the board can't measure its battery
 
-    battery_data.recordData(getRTCClock(), batt_voltage);   // record battery
-    alertIf(batt_voltage < 3.4f, critical_batt, HIGH_PRI_ALERT, "Battery is critical!");
-    alertIf(batt_voltage < 3.6f, low_batt, LOW_PRI_ALERT, "Battery is low");
+    if (batt_voltage > 0) {
+      battery_data.recordData(getRTCClock(), batt_voltage);   // record battery
+      alertIf(batt_voltage < 3.4f, critical_batt, HIGH_PRI_ALERT, "Battery is critical!");
+      alertIf(batt_voltage < 3.6f, low_batt, LOW_PRI_ALERT, "Battery is low");
+    }
   }
 
   int querySeriesData(uint32_t start_secs_ago, uint32_t end_secs_ago, MinMaxAvg dest[], int max_num) override {

@@ -211,7 +211,10 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     uint8_t perm_mask = ~(payload[0]);    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
 
     telemetry.reset();
-    telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+    uint16_t batt_mv = board.getBattMilliVolts();
+    if (batt_mv > 0) {   // 0 when the board can't measure its battery
+      telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)batt_mv / 1000.0f);
+    }
     // query other sensors -- target specific
     if ((perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST) {
       perm_mask = 0x00;  // just base telemetry allowed
@@ -1127,7 +1130,10 @@ void SensorMesh::loop() {
   uint32_t curr = getRTCClock()->getCurrentTime();
   if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
     telemetry.reset();
-    telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+    uint16_t batt_mv = board.getBattMilliVolts();
+    if (batt_mv > 0) {   // 0 when the board can't measure its battery
+      telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)batt_mv / 1000.0f);
+    }
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);  // allow all telemetry permissions
   	// This MCU temperature will be overridden by external sensors (if any)
