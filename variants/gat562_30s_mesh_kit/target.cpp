@@ -27,9 +27,23 @@ VolatileRTCClock fallback_clock;
 AutoDiscoverRTCClock rtc_clock(fallback_clock);
 
 #if ENV_INCLUDE_GPS
-  #include <helpers/sensors/RakLocationProvider.h>
-  RakI2cGpsDriver gps_driver;
-  RakLocationProvider location(gps_driver, &rtc_clock);
+  #include <helpers/sensors/MicroNMEALocationProvider.h>
+
+  // The onboard L76K uses Serial1. Probing for a RAK12500 would also toggle
+  // the GPS supply (WB_IO2) and two buttons on this board.
+  class GAT56230SGpsDriver : public NmeaGpsDriver {
+  public:
+    GAT56230SGpsDriver() : NmeaGpsDriver(Serial1) {}
+
+    void stop() override {
+      if (!isActive()) return;
+      NmeaGpsDriver::stop();
+      Serial1.end();  // Release the UART until the next GPS acquisition.
+    }
+  };
+
+  GAT56230SGpsDriver gps_driver;
+  MicroNMEALocationProvider location(gps_driver, &rtc_clock);
   EnvironmentSensorManager sensors(location);
 #else
   EnvironmentSensorManager sensors;

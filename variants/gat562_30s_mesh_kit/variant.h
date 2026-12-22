@@ -216,7 +216,7 @@ extern "C"
 #define GPS_THREAD_INTERVAL     50
 #define PIN_GPS_TX              PIN_SERIAL1_RX
 #define PIN_GPS_RX              PIN_SERIAL1_TX
-#define PIN_GPS_EN              (33)
+#define PIN_GPS_EN              (34)  // P1.02 (IO2) switches 3V3_GPS via Q5 and Q3
 #define PIN_GPS_PPS             (17)
 
 #ifdef __cplusplus
