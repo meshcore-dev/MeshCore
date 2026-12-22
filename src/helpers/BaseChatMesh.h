@@ -113,12 +113,6 @@ protected:
   virtual void onContactPathUpdated(const ContactInfo& contact) = 0;
   virtual bool onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_t in_path_len, uint8_t* out_path, uint8_t out_path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len);
   virtual void onMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char *text) = 0;
-  /**
-   * \brief  A TXT_TYPE_BINARY message was received.
-   * \param  data  data_type(uint16, little-endian), data_len, blob   (already validated)
-   * \param  len   total length of 'data', ie. BINARY_MSG_HEADER_SIZE + data_len
-   * \returns  true if handled, and an ACK should be sent.
-   */
   virtual bool onBinaryMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const uint8_t* data, size_t len) { return false; }
   virtual void onCommandDataRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char *text) = 0;
   virtual void onCLICommandRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char *text, char* reply) = 0;
@@ -163,14 +157,8 @@ protected:
 public:
   mesh::Packet* createSelfAdvert(const char* name);
   mesh::Packet* createSelfAdvert(const char* name, double lat, double lon);
-  /**
-   * \brief  Validates the content of a TXT_TYPE_BINARY message: data_type(uint16), data_len, blob
-   * \param  max_len  number of bytes available in 'data' (can include trailing padding)
-   * \returns  length of the content, ie. BINARY_MSG_HEADER_SIZE + data_len, or 0 if invalid.
-   */
   static int getBinaryMsgLen(const uint8_t* data, int max_len);
 
-  // NOTE: for TXT_TYPE_BINARY, 'text' is: data_type(uint16), data_len, blob   and text_len must be given (-1 means use strlen)
   int  sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout,
                    uint8_t txt_type=TXT_TYPE_PLAIN, int text_len=-1);
   int  sendCommandData(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, uint8_t txt_type, const char* text, uint32_t& est_timeout);
