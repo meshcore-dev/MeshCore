@@ -151,6 +151,7 @@ private:
   TransportKeyStore key_store;
   RegionMap region_map, temp_map;
   RegionEntry* recv_pkt_region;
+  bool recv_flood_denied = false;
   RegionEntry* load_stack[8];
   TransportKey default_scope;
   uint32_t last_read_time;

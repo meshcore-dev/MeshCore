@@ -111,6 +111,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   CayenneLPP telemetry;
   RegionEntry* load_stack[8];
   RegionEntry* recv_pkt_region;
+  bool recv_flood_denied = false;
   TransportKey default_scope;
   unsigned long set_radio_at, revert_radio_at;
   float pending_freq;

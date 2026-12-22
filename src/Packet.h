@@ -31,6 +31,11 @@ namespace mesh {
 //...
 #define PAYLOAD_TYPE_RAW_CUSTOM   0x0F    // custom packet as raw bytes, for applications with custom encryption, payloads, etc
 
+#define FLOOD_MAX_HOPS_LIMIT 63
+#define FLOOD_MULTI_MAX_HOPS 7
+#define FLOOD_TTL_BASE 8193
+#define FLOOD_TTL_END 16384
+#define FLOOD_TTL_ONLY_BASE 0xFF00
 #define PAYLOAD_VER_1       0x00   // 1-byte src/dest hashes, 2-byte MAC
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
@@ -81,6 +86,30 @@ public:
   uint8_t getPathByteLen() const { return getPathHashCount() * getPathHashSize(); }
   void setPathHashCount(uint8_t n) { path_len &= ~63; path_len |= n; }
   void setPathHashSizeAndCount(uint8_t sz, uint8_t n) { path_len = ((sz - 1) << 6) | (n & 63); }
+
+  bool hasFloodMaxHops() const {
+    if (getRouteType() != ROUTE_TYPE_TRANSPORT_FLOOD) return false;
+    uint16_t word = transport_codes[1];
+    return (word >= FLOOD_TTL_BASE && word <= FLOOD_TTL_END)
+        || (word > FLOOD_TTL_ONLY_BASE + FLOOD_MULTI_MAX_HOPS && word <= FLOOD_TTL_ONLY_BASE + FLOOD_MAX_HOPS_LIMIT);
+  }
+  uint16_t getFloodRegionFilter() const {
+    if (getRouteType() != ROUTE_TYPE_TRANSPORT_FLOOD) return 0;
+    uint16_t word = transport_codes[1];
+    if (!hasFloodMaxHops()) return word;
+    return word > FLOOD_TTL_END ? 0 : (word - FLOOD_TTL_BASE) & 0x03ff;
+  }
+  uint8_t getFloodMaxHops() const {
+    if (!hasFloodMaxHops()) return 0;
+    uint16_t word = transport_codes[1];
+    return word > FLOOD_TTL_END ? word - FLOOD_TTL_ONLY_BASE : (word - FLOOD_TTL_BASE) >> 10;
+  }
+  bool isFloodMaxHopsReached() const { return hasFloodMaxHops() && getPathHashCount() >= getFloodMaxHops(); }
+  static uint16_t encodeFloodMaxHops(uint16_t filter, uint8_t max_hops) {
+    if (max_hops > FLOOD_MAX_HOPS_LIMIT || filter > 1023) return 0;
+    if (max_hops > FLOOD_MULTI_MAX_HOPS) return filter ? 0 : FLOOD_TTL_ONLY_BASE + max_hops;
+    return FLOOD_TTL_BASE + (uint16_t(max_hops) << 10) + filter;
+  }
 
   static uint8_t copyPath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns path_len
   static size_t writePath(uint8_t* dest, const uint8_t* src, uint8_t path_len);  // returns byte length written

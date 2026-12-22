@@ -4,7 +4,7 @@
 #include <Mesh.h>
 
 /*------------ Frame Protocol --------------*/
-#define FIRMWARE_VER_CODE 14
+#define FIRMWARE_VER_CODE 15
 
 #ifndef FIRMWARE_BUILD_DATE
 #define FIRMWARE_BUILD_DATE "3 Dec 2026"
@@ -121,8 +121,9 @@ protected:
   uint8_t getExtraAckTransmitCount() const override;
   bool filterRecvFloodPacket(mesh::Packet* packet) override;
   bool allowPacketForward(const mesh::Packet* packet) override;
+  uint8_t getFloodSendMaxHops(const mesh::Packet* packet) override { return send_max_hops; }
 
-  void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis);
+  void sendFloodScoped(const TransportKey& default_scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t count=0);
   void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0) override;
   void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0) override;
 
@@ -230,7 +231,8 @@ private:
   uint32_t _active_ble_pin;
   bool _iter_started;
   bool _cli_rescue;
-  bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
+  bool send_unscoped;
+  uint8_t send_max_hops;
   char cli_command[80];
   char reply_buf[166];
   uint8_t app_target_ver;
@@ -238,7 +240,8 @@ private:
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
 
-  TransportKey send_scope;
+  TransportKey send_scopes[(MAX_FRAME_SIZE - 2) / sizeof(TransportKey)];
+  uint8_t send_scope_count = 0;
 
   uint8_t cmd_frame[MAX_FRAME_SIZE + 1];
   uint8_t out_frame[MAX_FRAME_SIZE + 1];
