@@ -22,6 +22,9 @@ uint32_t Mesh::getRetransmitDelay(const mesh::Packet* packet) {
 uint32_t Mesh::getDirectRetransmitDelay(const Packet* packet) {
   return 0;  // by default, no delay
 }
+uint8_t Mesh::getFloodSendMaxHops(const Packet* packet) {
+  return 0;  // by default, no hop limit on locally-originated floods
+}
 uint8_t Mesh::getExtraAckTransmitCount() const {
   return 0;
 }
@@ -344,6 +347,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
 DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
   uint8_t n = packet->getPathHashCount();
   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
+    && !packet->isFloodMaxHopsReached()    // sender's TTL (hop limit) has been used up
     && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE && allowPacketForward(packet)) {
     // append this node's hash to 'path'
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
@@ -644,6 +648,13 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
     return;
   }
 
+  if (getFloodSendMaxHops(packet) > 0) {
+    // a hop limit needs transport codes to travel in: send with scope 0 (ie. still un-scoped)
+    uint16_t codes[2] = { 0, 0 };
+    sendFlood(packet, codes, delay_millis, path_hash_size);
+    return;
+  }
+
   packet->header &= ~PH_ROUTE_MASK;
   packet->header |= ROUTE_TYPE_FLOOD;
   packet->setPathHashSizeAndCount(path_hash_size, 0);
@@ -674,7 +685,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
   packet->header &= ~PH_ROUTE_MASK;
   packet->header |= ROUTE_TYPE_TRANSPORT_FLOOD;
   packet->transport_codes[0] = transport_codes[0];
-  packet->transport_codes[1] = transport_codes[1];
+  packet->transport_codes[1] = Packet::encodeFloodMaxHops(transport_codes[1], getFloodSendMaxHops(packet));
   packet->setPathHashSizeAndCount(path_hash_size, 0);
 
   _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us

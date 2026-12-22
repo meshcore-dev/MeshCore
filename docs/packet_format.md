@@ -47,7 +47,9 @@ This is the protocol level packet structure used in MeshCore firmware v1.12.0
 - `transport_codes` - 4 bytes (optional)
     - Only present for `ROUTE_TYPE_TRANSPORT_FLOOD` and `ROUTE_TYPE_TRANSPORT_DIRECT`
     - `transport_code_1` - 2 bytes - `uint16_t` - calculated from region scope
-    - `transport_code_2` - 2 bytes - `uint16_t` - reserved
+    - `transport_code_2` - 2 bytes - `uint16_t`
+        - Bits 14-15 - flood hop limit (TTL) set by the sender: `0` = no limit, `1` = 2 hops, `2` = 4 hops, `3` = 8 hops. See [Flood Hop Limit](#flood-hop-limit-ttl)
+        - Bits 0-13 - reserved, set to zero
 - `path_length` - 1 byte - Encoded path metadata
     - Bits 0-5 store path hash count / hop count (`0-63`)
     - Bits 6-7 store path hash size minus 1
@@ -95,6 +97,22 @@ Bit 0 means the lowest bit (1s place)
 | `0x01` | `ROUTE_TYPE_FLOOD`            | Flood Routing                    |
 | `0x02` | `ROUTE_TYPE_DIRECT`           | Direct Routing                   |
 | `0x03` | `ROUTE_TYPE_TRANSPORT_DIRECT` | Direct Routing + Transport Codes |
+
+### Flood Hop Limit (TTL)
+
+A sender can cap how far its flood travels. The limit is the top 2 bits of `transport_code_2`:
+
+| Bits  | Mask     | Field    | Meaning                                              |
+|-------|----------|----------|------------------------------------------------------|
+| 14-15 | `0xC000` | Max Hops | `0` = no limit, `1` = 2 hops, `2` = 4 hops, `3` = 8 hops |
+| 0-13  | `0x3FFF` | Reserved | Set to zero                                          |
+
+- A repeater does not relay a flood whose hop count (bits 0-5 of `path_length`) has already reached Max Hops. This is the same rule as a repeater's own `flood.max`, so a limit of 4 lets four repeaters relay the packet, and it can be heard up to five radio hops from the sender.
+- The limit never changes in flight. The hop count in `path_length` is the counter.
+- Only `ROUTE_TYPE_TRANSPORT_*` packets carry transport codes. An un-scoped flood with a hop limit is sent as `ROUTE_TYPE_TRANSPORT_FLOOD` with `transport_code_1` = `0`, which repeaters already treat as un-scoped.
+- The limit is not part of the packet hash, so it does not affect de-duplication.
+- Firmware without this feature ignores the limit and relays the packet as usual. It also costs nothing on those nodes: `transport_code_2` was always sent as `0`.
+- The strictest limit wins. A repeater still applies its own `flood.max`, `flood.max.unscoped` and `flood.max.advert`.
 
 ### Path Length Encoding
 
