@@ -460,7 +460,12 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 
   if (_listener) {
-    _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
+    if (txt_type == TXT_TYPE_BINARY) {   // extra is: data_type(uint16), data_len, blob
+      uint16_t data_type = extra[0] | ((uint16_t)extra[1] << 8);
+      _listener->onBinaryMessageRecv(pkt, from, sender_timestamp, data_type, &extra[BINARY_MSG_HEADER_SIZE], extra[2]);
+    } else {
+      _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
+    }
     _listener->onQueueSizeChanged(offline_queue_len);
   }
 }
@@ -515,6 +520,13 @@ void MyMesh::onMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t 
                            const char *text) {
   markConnectionActive(from); // in case this is from a server, and we have a connection
   queueMessage(from, TXT_TYPE_PLAIN, pkt, sender_timestamp, NULL, 0, text);
+}
+
+bool MyMesh::onBinaryMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp,
+                                 const uint8_t *data, size_t len) {
+  markConnectionActive(from); // in case this is from a server, and we have a connection
+  queueMessage(from, TXT_TYPE_BINARY, pkt, sender_timestamp, data, len, "");
+  return true;
 }
 
 void MyMesh::onCommandDataRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp, const char *text) {
@@ -1128,9 +1140,14 @@ void MyMesh::handleCmdFrame(size_t len) {
     uint8_t *pub_key_prefix = &cmd_frame[i];
     i += 6;
     ContactInfo *recipient = lookupContactByPubKey(pub_key_prefix, 6);
-    if (recipient && (txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_CLI_DATA || txt_type == TXT_TYPE_CLI_COMMAND)) {
+    if (recipient && (txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_CLI_DATA || txt_type == TXT_TYPE_CLI_COMMAND
+                      || txt_type == TXT_TYPE_BINARY)) {
       char *text = (char *)&cmd_frame[i];
       int tlen = len - i;
+      if (txt_type == TXT_TYPE_BINARY && getBinaryMsgLen(&cmd_frame[i], tlen) != tlen) {
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+        return;
+      }
       uint32_t est_timeout;
       text[tlen] = 0; // ensure null
       int result;
@@ -1140,7 +1157,8 @@ void MyMesh::handleCmdFrame(size_t len) {
         result = sendCommandData(*recipient, msg_timestamp, attempt, txt_type, text, est_timeout);
         expected_ack = 0; // no Ack expected
       } else {
-        result = sendMessage(*recipient, msg_timestamp, attempt, text, expected_ack, est_timeout);
+        result = sendMessage(*recipient, msg_timestamp, attempt, text, expected_ack, est_timeout, txt_type,
+                             txt_type == TXT_TYPE_BINARY ? tlen : -1);   // -1 = null-terminated text
       }
       // TODO: add expected ACK to table
       if (result == MSG_SEND_FAILED) {

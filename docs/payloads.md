@@ -210,6 +210,19 @@ txt_type
 | `0x01` | CLI data                  | CLI command OR reply text                                                |
 | `0x02` | signed plain text message | first four bytes is sender pubkey prefix, followed by plain text message |
 | `0x03` | CLI command               | (since v1.18+) CLI command text (explicit)        |
+| `0x10` | binary message            | data_type (2), data_len (1), then blob. See below                        |
+
+#### Binary message content
+
+| Field     | Size (bytes) | Description                                                                               |
+|-----------|--------------|-------------------------------------------------------------------------------------------|
+| data_type | 2            | little-endian, identifies the application, see [Number Allocations](number_allocations.md) |
+| data_len  | 1            | length of blob (max 157)                                                                  |
+| blob      | data_len     | arbitrary binary data                                                                     |
+
+Values `0x04` - `0x0F` are skipped, because certain applications treat them as legacy text types and would show binary data as text.
+
+Binary messages are acknowledged like plain text messages, with the ACK hash covering everything from the timestamp to the end of the blob. Firmware that doesn't support this type drops the message without sending an ACK.
 
 ## Anonymous request
 

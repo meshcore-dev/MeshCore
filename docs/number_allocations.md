@@ -4,7 +4,7 @@ This document lists unique numbers/identifiers used in various MeshCore protocol
 
 # Group Data Types
 
-The `PAYLOAD_TYPE_GRP_DATA` payloads have a 16-bit data-type field, which identifies which application the packet is for.
+The `PAYLOAD_TYPE_GRP_DATA` payloads have a 16-bit data-type field, which identifies which application the packet is for. Binary contact messages (`TXT_TYPE_BINARY`) use the same data-type values.
 
 To make sure multiple applications can function without interfering with each other, the table below is for reserving various ranges of data-type values. Just modify this table, adding a row, then submit a PR to have it authorised/merged.
 
