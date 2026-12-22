@@ -39,6 +39,11 @@ const uint32_t g_ADigitalPinMap[] =
 
 void initVariant()
 {
+  // The nRF52 core sets all output latches high after global constructors.
+  // Clear the latch before enabling the output so GPS stays off until requested.
+  digitalWrite(PIN_GPS_EN, LOW);
+  pinMode(PIN_GPS_EN, OUTPUT);
+
   // LED1 & LED2
   pinMode(PIN_LED1, OUTPUT);
   ledOff(PIN_LED1);
