@@ -43,11 +43,13 @@ public:
   }
 #endif
 
-  void powerOff() override {
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();
+    digitalWrite(SX126X_POWER_EN, LOW);  // Only after the SX1262 sleep command.
+
     uint32_t button_pin = PIN_BUTTON1;
     nrf_gpio_cfg_input(button_pin, NRF_GPIO_PIN_PULLUP);
     nrf_gpio_cfg_sense_set(button_pin, NRF_GPIO_PIN_SENSE_LOW);
-    NRF52Board::powerOff();
   }
 
 };
