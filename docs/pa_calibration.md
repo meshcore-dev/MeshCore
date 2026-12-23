@@ -2,8 +2,7 @@
 
 The RadioLib wrappers normally take TX power in radio drive dBm. A variant
 can opt into estimated connector dBm with one of these definitions. Keep
-`LORA_TX_POWER` and `MAX_LORA_TX_POWER` in the same connector units. Existing
-saved numbers keep their values, so check the TX setting after upgrading.
+`LORA_TX_POWER` and `MAX_LORA_TX_POWER` in the same connector units.
 
 | Definition | Use | Example |
 | --- | --- | --- |
@@ -28,4 +27,24 @@ For selectable gain, define `LORA_PA_PROFILE` in the build flags and implement
 `paPointForOutput` to search each applicable curve. Return `PA_NO_DRIVE`
 when no point qualifies. Only stage gain changes when `forTx` is true.
 Apply them in `onBeforeTransmit()` after the radio accepts the drive.
+Also implement `int8_t boardLegacyTxPower(int8_t drive, bool highGain)`
+to convert a saved drive using the old gain setting without changing pins.
 See [Station G3](../variants/station_g3_esp32/target.cpp) for an example.
+
+## Upgrading
+
+On first load, calibrated builds convert the saved `radio.tx` drive to a
+whole-dBm ceiling and save it as `radio.tx_out`. Older binary preferences
+use the same conversion with default gain. Missing settings keep the build
+default. The CLI continues to use `get tx` and `set tx`.
+
+For measured curves, migration preserves the previous estimated output
+when possible and steps down when rounding up would increase it. Drives
+above the table use its last drive step. Drives below the first measurement
+block TX until a supported limit is set locally.
+
+Set `LORA_PA_LEGACY_MAX_DRIVE` to the old radio maximum if earlier builds
+also stored connector limits in `radio.tx`. Values above it are preserved.
+On GAT562 and Station G3, experimental builds that saved connector limits
+of 22 dBm or less are indistinguishable from raw drive settings. Reapply
+those limits locally before using the radio.

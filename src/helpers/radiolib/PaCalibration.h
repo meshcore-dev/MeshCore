@@ -37,6 +37,7 @@ const PaCalibrationPoint* paPointForOutput(int8_t dbm, const PaCalibrationPoint 
 #ifdef LORA_PA_PROFILE
 // Only stage a gain change for a real transmission, never during validation.
 int8_t boardPaDrive(int8_t dbm, bool forTx);
+int8_t boardLegacyTxPower(int8_t drive, bool highGain);
 #endif
 
 // Keep preferences in connector dBm. Convert once at the RadioLib boundary.
@@ -56,3 +57,42 @@ inline int8_t radioDriveDbm(int8_t dbm) {
   return dbm;
 #endif
 }
+
+// Find the old operating point, including drives above the last calibrated
+// step (the GAT562 previously defaulted to 22 dBm drive).
+template <size_t N>
+const PaCalibrationPoint* paPointForDrive(int8_t drive, const PaCalibrationPoint (&points)[N]) {
+  const PaCalibrationPoint* best = nullptr;
+  for (const auto& point : points) {
+    if (point.driveDbm <= drive && (!best || point.driveDbm > best->driveDbm)) best = &point;
+  }
+  return best;
+}
+
+// Round up only when the new selection still stays within the old output.
+template <typename Select>
+int8_t paLimitForPoint(const PaCalibrationPoint* old, Select select) {
+  if (!old) return PA_NO_DRIVE;
+  const int tenths = old->outputTenthsDbm;
+  const int limit = (tenths + (tenths > 0 ? 9 : 0)) / 10;
+  const auto* next = select(limit);
+  return next && next->outputTenthsDbm > tenths ? limit - 1 : limit;
+}
+
+#ifdef HAS_PA_MAPPING
+inline int8_t legacyTxPower(int8_t drive, bool highGain) {
+#ifdef LORA_PA_LEGACY_MAX_DRIVE
+  if (drive > LORA_PA_LEGACY_MAX_DRIVE) return drive;
+#endif
+#if defined(LORA_PA_PROFILE)
+  return boardLegacyTxPower(drive, highGain);
+#elif defined(LORA_PA_CALIBRATION)
+  static constexpr PaCalibrationPoint points[] = LORA_PA_CALIBRATION;
+  return paLimitForPoint(paPointForDrive(drive, points),
+                         [](int8_t dbm) { return paPointForOutput(dbm, points); });
+#else
+  const int output = drive + LORA_PA_GAIN_DB;
+  return output > INT8_MAX ? INT8_MAX : output;
+#endif
+}
+#endif

@@ -9,13 +9,14 @@ The default build assumes PL2 is open. Level 4 requires at least 10 V DC.
 | Open | `LORA_PA_PROFILE=0` | Level 1 | Level 3 | 17–36 dBm |
 | Short | `LORA_PA_PROFILE=1` | Level 2 | Level 4 | 18–37 dBm |
 
-**Check the saved TX value locally.** Existing numbers now mean connector
-dBm. A saved value below the supported range, including the old default
-of 7, blocks transmission. Use `set tx 22` for the new default.
+**On upgrade**, firmware uses the previous drive, saved TX gain and PL2
+configuration to estimate the old output once. With PL2 open, the old
+default of 7 dBm drive at low gain becomes a 22 dBm connector limit.
+See the [upgrade notes](../../docs/pa_calibration.md#upgrading) for experimental builds.
 
 `set tx` limits estimated connector power. `get tx` returns the requested
-limit. The board ignores the old `radio.fem.txgain` preference. RX gain
-remains independent.
+limit. After conversion, `radio.fem.txgain` has no effect. RX gain remains
+independent.
 
 The board uses the lower rail throughout its range. Above that range,
 it raises PL1 only if the higher rail gives more output within the limit.
