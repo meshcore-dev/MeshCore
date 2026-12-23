@@ -2,6 +2,7 @@
 
 #include <Mesh.h>
 #include <RadioLib.h>
+#include "PaCalibration.h"
 
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
@@ -21,7 +22,7 @@ protected:
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
-#ifdef LORA_PA_PROFILE
+#ifdef HAS_PA_MAPPING
   int8_t _requestedDbm = LORA_TX_POWER;
   int16_t _appliedDrive = INT16_MIN;
 #endif
@@ -58,6 +59,9 @@ public:
   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
   uint32_t getRngSeed();
   void setTxPower(int8_t dbm);
+#ifdef HAS_PA_MAPPING
+  bool supportsTxPower(long dbm) const;
+#endif
 
   virtual float getCurrentRSSI() =0;
   virtual uint8_t getSpreadingFactor() const { return LORA_SF; }

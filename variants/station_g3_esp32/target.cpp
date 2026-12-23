@@ -6,8 +6,8 @@ StationG3Board board;
 #ifdef LORA_PA_PROFILE
 // BQ35LORA900V1M typical connector measurements at 868 MHz.
 // https://wiki.bqvoy.com/en/devkits/station-g3
-// PL2 is a physical jumper. PL1 follows radio.fem.txgain at the next TX.
-int8_t boardPaDrive(int8_t dbm) {
+// PL2 is a physical jumper. PL1 is controlled by GPIO at TX start.
+int8_t boardPaDrive(int8_t dbm, bool forTx) {
   static_assert(LORA_PA_PROFILE == 0 || LORA_PA_PROFILE == 1, "PL2 must be open (0) or short (1)");
   static constexpr PaCalibrationPoint levels[][21] = {
     { // Power level 1
@@ -31,8 +31,20 @@ int8_t boardPaDrive(int8_t dbm) {
       {16, 317}, {17, 326}, {18, 335}, {19, 344}, {20, 352}, {21, 361}, {22, 370},
     },
   };
-  const unsigned level = (board.loRaFEMControl.isPAGainEnabled() ? 2 : 0) + LORA_PA_PROFILE;
-  return paDriveForOutput(dbm, levels[level]);
+  const auto& low = levels[LORA_PA_PROFILE];
+  const auto* point = paPointForOutput(dbm, low);
+  // Stay on the lower rail throughout its range. Above it, switch only
+  // if the higher rail can improve the output without exceeding the limit.
+  bool high = false;
+  if (point == &low[sizeof(low) / sizeof(low[0]) - 1]) {
+    const auto* candidate = paPointForOutput(dbm, levels[LORA_PA_PROFILE + 2]);
+    if (candidate && candidate->outputTenthsDbm > point->outputTenthsDbm) {
+      point = candidate;
+      high = true;
+    }
+  }
+  if (forTx) board.loRaFEMControl.setPAGainEnable(high);
+  return point ? point->driveDbm : PA_NO_DRIVE;
 }
 #endif
 

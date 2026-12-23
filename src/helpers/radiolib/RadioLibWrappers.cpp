@@ -1,7 +1,6 @@
 
 #define RADIOLIB_STATIC_ONLY 1
 #include "RadioLibWrappers.h"
-#include "PaCalibration.h"
 
 #define STATE_IDLE       0
 #define STATE_RX         1
@@ -48,19 +47,27 @@ uint32_t RadioLibWrapper::getRngSeed() {
   return _radio->random(0x7FFFFFFF);
 }
 
+#ifdef HAS_PA_MAPPING
+bool RadioLibWrapper::supportsTxPower(long dbm) const {
+#ifdef MAX_LORA_TX_POWER
+  constexpr int maxPower = MAX_LORA_TX_POWER;
+#else
+  constexpr int maxPower = LORA_TX_POWER;
+#endif
+  if (dbm < -9 || dbm > maxPower) return false;
+  const int8_t drive = radioDriveDbm(dbm);
+  return drive != PA_NO_DRIVE && _radio->checkOutputPower(drive, nullptr) == RADIOLIB_ERR_NONE;
+}
+#endif
+
 void RadioLibWrapper::setTxPower(int8_t dbm) {
-#ifdef LORA_PA_PROFILE
-  // The selected profile can change independently of the power request.
+#ifdef HAS_PA_MAPPING
   _requestedDbm = dbm;
 #else
   #if defined(USE_LR2021)
     idle();
   #endif
-  int8_t drive = radioDriveDbm(dbm);
-  #ifdef LORA_PA_GAIN_DB
-    _radio->checkOutputPower(drive, &drive);
-  #endif
-  _radio->setOutputPower(drive);
+  _radio->setOutputPower(dbm);
 #endif
 }
 
@@ -177,10 +184,16 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
-#ifdef LORA_PA_PROFILE
-  // Resolve the profile immediately before the board latches its PA pins.
+#ifdef HAS_PA_MAPPING
+  // Never transmit at a stale drive if a saved limit cannot be met.
   if ((state & ~STATE_INT_READY) == STATE_TX_WAIT) return false;
-  const int8_t drive = radioDriveDbm(_requestedDbm);
+  #ifdef LORA_PA_PROFILE
+    const int8_t drive = boardPaDrive(_requestedDbm, true);
+  #else
+    const int8_t drive = radioDriveDbm(_requestedDbm);
+  #endif
+  // The valid range can change with the radio band even at the same drive.
+  if (drive == PA_NO_DRIVE || _radio->checkOutputPower(drive, nullptr) != RADIOLIB_ERR_NONE) return false;
   if (drive != _appliedDrive) {
     if (_radio->standby() != RADIOLIB_ERR_NONE) return false;
     state = STATE_IDLE;

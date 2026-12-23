@@ -1,21 +1,27 @@
 # Station G3 TX power
 
-The default build keeps the existing SX1262 drive settings. To request
-estimated connector dBm, leave PA PL1 open for GPIO control and select the
-matching calibrated line in [platformio.ini](platformio.ini) in place of
-the raw drive line. Firmware cannot read the PA PL2 jumper.
+**Before upgrading**, leave PA PL1 open for GPIO control and match the build
+to PA PL2 in [platformio.ini](platformio.ini). Firmware cannot read PL2.
+The default build assumes PL2 is open. Level 4 requires at least 10 V DC.
 
-| PA PL2 jumper | Build flag | `radio.fem.txgain off` | `radio.fem.txgain on` |
-| --- | --- | --- | --- |
-| Open | `-D LORA_PA_PROFILE=0` | Level 1 | Level 3 |
-| Short | `-D LORA_PA_PROFILE=1` | Level 2 | Level 4 |
+| PA PL2 | Build flag | Lower rail | Higher rail | Supported limits |
+| --- | --- | --- | --- | --- |
+| Open | `LORA_PA_PROFILE=0` | Level 1 | Level 3 | 17–36 dBm |
+| Short | `LORA_PA_PROFILE=1` | Level 2 | Level 4 | 18–37 dBm |
 
-Use `set radio.fem.txgain on` or `set radio.fem.txgain off` to select the
-mode. A TX power request never switches modes automatically. For example,
-with PL2 open, `set tx 27` selects 13 dBm drive in level 1 and 11 dBm in
-level 3. Check any saved TX setting when changing between builds.
+**Check the saved TX value locally.** Existing numbers now mean connector
+dBm. A saved value below the supported range, including the old default
+of 7, blocks transmission. Use `set tx 22` for the new default.
+
+`set tx` limits estimated connector power. `get tx` returns the requested
+limit. The board ignores the old `radio.fem.txgain` preference. RX gain
+remains independent.
+
+The board uses the lower rail throughout its range. Above that range,
+it raises PL1 only if the higher rail gives more output within the limit.
+For example, with PL2 open, `set tx 33` selects level 1 at 32.9 dBm.
+`set tx 34` selects level 3 at 33.5 dBm. Changes take effect at the start
+of the next transmission.
 
 The curves use [BQ Voyage's typical 868 MHz measurements](https://wiki.bqvoy.com/en/devkits/station-g3)
-for the BQ35LORA900V1M. Output varies by frequency and device. Requests
-outside the selected curve use its nearest endpoint. Follow the vendor's
-supply requirements, including at least 10 V DC for level 4.
+for the BQ35LORA900V1M. Allow for variation with frequency and hardware.

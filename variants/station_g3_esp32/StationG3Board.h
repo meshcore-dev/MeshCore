@@ -10,8 +10,6 @@ class StationG3Board : public ESP32Board {
 
   bool setLoRaFemLnaEnabled(bool enable);
   bool isLoRaFemLnaEnabled() const;
-  bool setLoRaFemPaGainEnabled(bool enable);
-  bool isLoRaFemPaGainEnabled() const;
 public:
   LoRaFEMControl loRaFEMControl;
 
@@ -37,10 +35,6 @@ public:
 
   void setPrimaryLNAEnable(bool enabled) {
     loRaFEMControl.setLNAEnable(enabled);
-  }
-
-  void setPrimaryPAHighPower(bool enabled) {
-    loRaFEMControl.setPAGainEnable(enabled);
   }
 
   void onBeforeTransmit() override {

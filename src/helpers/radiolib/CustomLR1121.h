@@ -42,6 +42,13 @@ class CustomLR1121 : public LR1121 {
     using LR1121::setOutputPower;
     using LR1121::setFrequency;
 
+#if defined(HAS_PA_MAPPING) && defined(LR1121_FORCE_HP_PA)
+    int16_t checkOutputPower(int8_t power, int8_t* clipped) override {
+      return LR1121::checkOutputPower(power, clipped, true);
+    }
+    using LR1121::checkOutputPower;
+#endif
+
     int16_t setOutputPower(int8_t power) override {
 #ifdef LR1121_FORCE_HP_PA
       const bool force_hp = true;   // boards with only RFO_HP_LF wired: never select the LP PA

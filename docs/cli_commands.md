@@ -254,13 +254,13 @@ Refer to the node's manual for the correct settings to use.
 - `set tx <dbm>`
 
 **Parameters:**
-- `dbm`: Power level in dBm (1-22)
+- `dbm`: Power in whole dBm. The available range depends on the board.
 
 **Set by build flag:** `LORA_TX_POWER`
 
 **Default:** Varies by board
 
-**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output.
+**Notes:** On [calibrated boards](pa_calibration.md), this limits estimated power at the antenna connector. Other boards use chip drive power, which an external amplifier can increase.
 Refer to the node's manual for the correct setting to use.
 **Setting a value too high may violate the laws in your country.**
 
@@ -338,9 +338,7 @@ Refer to the node's manual for the correct settings to use.
 
 **Notes:**
 - This controls a software-selectable external LoRa FEM transmit gain where the board supports it.
-- On Station G3, remove the PA PL1 jumper to allow software control. `on` selects PA PL1 high/short and `off` selects PA PL1 low/open. The PA PL2 hardware jumper determines whether this switches between power levels 1/3 or 2/4.
-- Select an operating level and SX1262 transmit power that comply with local RF limits and the Station G3 power-supply requirements.
-- The setting is saved immediately, but on Station G3 the level is applied to the hardware at the start of the next transmit, so that the PA supply rail is never re-targeted while the PA is being driven. `get` reports the configured state, which may lead the hardware until the node next transmits.
+- [Station G3](../variants/station_g3_esp32/README.md) selects TX gain automatically from `set tx`. It ignores the old gain preference and no longer offers this command.
 
 ---
 

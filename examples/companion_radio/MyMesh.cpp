@@ -1451,7 +1451,11 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
   } else if (cmd_frame[0] == CMD_SET_RADIO_TX_POWER) {
     int8_t power = (int8_t)cmd_frame[1];
+#ifdef HAS_PA_MAPPING
+    if (!radio_driver.supportsTxPower(power)) {
+#else
     if (power < -9 || power > MAX_LORA_TX_POWER) {
+#endif
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     } else {
       _prefs.tx_power_dbm = power;

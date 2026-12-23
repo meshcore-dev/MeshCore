@@ -155,7 +155,17 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set tx ", 7) == 0) {
+#ifdef HAS_PA_MAPPING
+    char* end;
+    const long dbm = strtol(command + 7, &end, 10);
+    if (end == command + 7 || *end || !radio_driver.supportsTxPower(dbm)) {
+      strcpy(reply, "Error: unsupported TX power");
+      return true;
+    }
+    setTxPower(dbm);
+#else
     setTxPower(atoi(&command[7]));
+#endif
     radio_driver.setTxPower(getTxPower());
     strcpy(reply, "OK");
     return true;

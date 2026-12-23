@@ -10,9 +10,7 @@ public:
   void setPAGainEnable(bool enabled);
 
   bool canControlLNA() const;
-  bool canControlPAGain() const;
   bool isLNAEnabled() const { return lna_enabled; }
-  bool isPAGainEnabled() const { return pa_gain_enabled; }
 
 private:
   void applyPAGain();
