@@ -22,12 +22,17 @@ class SerialBLEInterface : public BaseSerialInterface {
   };
 
   #define FRAME_QUEUE_SIZE  12
+  // The app can pipeline a whole sync (e.g. 40 CMD_GET_CHANNEL) without
+  // waiting for replies; a 12-frame receive queue drops part of it.
+  #ifndef BLE_RECV_QUEUE_SIZE
+    #define BLE_RECV_QUEUE_SIZE  48
+  #endif
   
   uint8_t send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
   
   uint8_t recv_queue_len;
-  Frame recv_queue[FRAME_QUEUE_SIZE];
+  Frame recv_queue[BLE_RECV_QUEUE_SIZE];
 
   void clearBuffers();
   void shiftSendQueueLeft();
