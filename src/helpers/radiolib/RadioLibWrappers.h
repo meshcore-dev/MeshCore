@@ -21,6 +21,10 @@ protected:
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
+#ifdef LORA_PA_PROFILE
+  int8_t _requestedDbm = LORA_TX_POWER;
+  int16_t _appliedDrive = INT16_MIN;
+#endif
 
   void idle();
   void startRecv();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RadioLib.h>
+#include "PaCalibration.h"
 #include "MeshCore.h"
 
 class CustomLR1110 : public LR1110 {
@@ -16,7 +17,7 @@ class CustomLR1110 : public LR1110 {
     int16_t begin(float freq = 434.0, float bw = 125.0, uint8_t sf = 9, uint8_t cr = 7,
                   uint8_t syncWord = RADIOLIB_LR11X0_LORA_SYNC_WORD_PRIVATE, int8_t power = 10,
                   uint16_t preambleLength = 8, float tcxoVoltage = 1.6) {
-      int16_t state = LR1110::begin(freq, bw, sf, cr, syncWord, power, preambleLength,
+      int16_t state = LR1110::begin(freq, bw, sf, cr, syncWord, radioDriveDbm(power), preambleLength,
                                     tcxoVoltage);
       // RadioLib begin() defaults to LDO; use the LR1110 DC/DC regulator.
       if (state == RADIOLIB_ERR_NONE) state = setRegulatorDCDC();

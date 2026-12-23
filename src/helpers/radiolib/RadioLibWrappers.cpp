@@ -1,6 +1,7 @@
 
 #define RADIOLIB_STATIC_ONLY 1
 #include "RadioLibWrappers.h"
+#include "PaCalibration.h"
 
 #define STATE_IDLE       0
 #define STATE_RX         1
@@ -48,10 +49,19 @@ uint32_t RadioLibWrapper::getRngSeed() {
 }
 
 void RadioLibWrapper::setTxPower(int8_t dbm) {
-#if defined(USE_LR2021)
-  idle();
+#ifdef LORA_PA_PROFILE
+  // The selected profile can change independently of the power request.
+  _requestedDbm = dbm;
+#else
+  #if defined(USE_LR2021)
+    idle();
+  #endif
+  int8_t drive = radioDriveDbm(dbm);
+  #ifdef LORA_PA_GAIN_DB
+    _radio->checkOutputPower(drive, &drive);
+  #endif
+  _radio->setOutputPower(drive);
 #endif
-  _radio->setOutputPower(dbm);
 }
 
 void RadioLibWrapper::idle() {
@@ -167,6 +177,20 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
+#ifdef LORA_PA_PROFILE
+  // Resolve the profile immediately before the board latches its PA pins.
+  if ((state & ~STATE_INT_READY) == STATE_TX_WAIT) return false;
+  const int8_t drive = radioDriveDbm(_requestedDbm);
+  if (drive != _appliedDrive) {
+    if (_radio->standby() != RADIOLIB_ERR_NONE) return false;
+    state = STATE_IDLE;
+    if (_radio->setOutputPower(drive) != RADIOLIB_ERR_NONE) {
+      _appliedDrive = INT16_MIN;
+      return false;
+    }
+    _appliedDrive = drive;
+  }
+#endif
   _board->onBeforeTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
   if (err == RADIOLIB_ERR_NONE) {
