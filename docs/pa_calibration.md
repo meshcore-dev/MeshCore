@@ -6,13 +6,17 @@ can opt into estimated connector dBm with one of these definitions. Keep
 
 | Definition | Use | Example |
 | --- | --- | --- |
-| `LORA_PA_GAIN_DB` | Constant gain in whole dB | With gain 12, requesting 22 dBm sets 10 dBm drive. |
+| `LORA_PA_GAIN_DB` | Constant gain in whole dB | [RAK3401 with RAK13302](../variants/rak3401/platformio.ini) uses 8 dB gain. Requesting 30 dBm sets 22 dBm drive. |
 | `LORA_PA_CALIBRATION` | One measured curve | `{{0, 136}, {1, 162}, {2, 184}}` |
 | `LORA_PA_PROFILE` | A board with selectable gain | Use a jumper setting and a software gain switch to select a curve. |
 
 Use constant gain only over a range where the PA is linear. Select a valid
 startup drive and limit the maximum request to the board's safe drive plus
 gain. RadioLib's chip limits do not protect an external PA.
+
+The [RAK13302 measurements at 5 V](https://docs.rakwireless.com/product-categories/wisblock/rak13302/datasheet/#transmit-power-vs-peak-current)
+cover 9–30 dBm output. Below 9 dBm the fixed gain is an extrapolation.
+The old RAK3401 default of 22 dBm drive migrates to 30 dBm at the connector.
 
 A curve is an array of `{drive dBm, measured connector dBm × 10}` pairs.
 Include only usable drive levels. Choose the highest measured output at or
@@ -34,9 +38,11 @@ See [Station G3](../variants/station_g3_esp32/target.cpp) for an example.
 ## Upgrading
 
 On first load, calibrated builds convert the saved `radio.tx` drive to a
-whole-dBm ceiling and save it as `radio.tx_out`. Older binary preferences
-use the same conversion with default gain. Missing settings keep the build
-default. The CLI continues to use `get tx` and `set tx`.
+whole-dBm ceiling and save it as `radio.tx_out`. The old `fem_txgain`
+field is read for migration and omitted on save. Older binary preferences
+use the same conversion with default gain. Terminal chat marks the converted
+value in a previously unused byte of its binary settings file.
+Missing settings keep the build default.
 
 For measured curves, migration preserves the previous estimated output
 when possible and steps down when rounding up would increase it. Drives

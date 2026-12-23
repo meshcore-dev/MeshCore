@@ -10,11 +10,15 @@ protected:
 #ifdef HAS_PA_MAPPING
   int8_t legacyDrive = PA_NO_DRIVE;
 #endif
-  void defTxPower(int8_t& dbm) {
+  void defTxPower(int8_t& dbm, uint8_t& gain) {
 #ifdef HAS_PA_MAPPING
-    if (_context->op() == READ) def("tx", legacyDrive);
+    if (_context->op() == READ) {
+      def("fem_txgain", gain);
+      def("tx", legacyDrive);
+    }
     def("tx_out", dbm);
 #else
+    def("fem_txgain", gain);
     def("tx", dbm);
 #endif
   }

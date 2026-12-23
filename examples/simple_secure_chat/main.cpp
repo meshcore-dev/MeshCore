@@ -67,7 +67,8 @@ struct NodePrefs {  // persisted to file
   double node_lat, node_lon;
   float freq;
   int8_t tx_power_dbm;
-  uint8_t unused[3];
+  uint8_t tx_at_connector;  // Formerly zero-filled padding.
+  uint8_t unused[2];
 };
 
 class MyMesh : public BaseChatMesh, ContactVisitor {
@@ -289,6 +290,9 @@ public:
     strcpy(_prefs.node_name, "NONAME");
     _prefs.freq = LORA_FREQ;
     _prefs.tx_power_dbm = LORA_TX_POWER;
+#ifdef HAS_PA_MAPPING
+    _prefs.tx_at_connector = 1;
+#endif
 
     command[0] = 0;
     curr_recipient = NULL;
@@ -335,8 +339,17 @@ public:
       File file = _fs->open("/node_prefs");
     #endif
       if (file) {
-        file.read((uint8_t *) &_prefs, sizeof(_prefs));
+        const bool loaded = file.read((uint8_t *) &_prefs, sizeof(_prefs)) == sizeof(_prefs);
         file.close();
+#ifdef HAS_PA_MAPPING
+        if (loaded && !_prefs.tx_at_connector) {
+          _prefs.tx_power_dbm = legacyTxPower(_prefs.tx_power_dbm, false);
+          _prefs.tx_at_connector = 1;
+          savePrefs();
+        }
+#else
+        (void)loaded;
+#endif
       }
     }
 
@@ -495,7 +508,17 @@ public:
         savePrefs();
         Serial.println("  OK");
       } else if (memcmp(config, "tx ", 3) == 0) {
+#ifdef HAS_PA_MAPPING
+        char* end;
+        const long dbm = strtol(config + 3, &end, 10);
+        if (end == config + 3 || *end || !radio_driver.supportsTxPower(dbm)) {
+          Serial.println("  ERROR: unsupported TX power");
+          return;
+        }
+        _prefs.tx_power_dbm = dbm;
+#else
         _prefs.tx_power_dbm = atoi(&config[3]);
+#endif
         savePrefs();
         Serial.println("  OK - reboot to apply");
       } else if (memcmp(config, "freq ", 5) == 0) {
