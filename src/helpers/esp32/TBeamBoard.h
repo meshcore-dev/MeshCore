@@ -138,7 +138,9 @@ public:
   rtc_gpio_set_direction((gpio_num_t)P_LORA_DIO_1, RTC_GPIO_MODE_INPUT_ONLY);
   rtc_gpio_pulldown_en((gpio_num_t)P_LORA_DIO_1);
 
-  rtc_gpio_hold_en((gpio_num_t)P_LORA_NSS);
+  if (rtc_gpio_is_valid_gpio((gpio_num_t)P_LORA_NSS)) {
+    rtc_gpio_hold_en((gpio_num_t)P_LORA_NSS);
+  }
 
   if (pin_wake_btn < 0) {
     esp_sleep_enable_ext1_wakeup( (1L << P_LORA_DIO_1), ESP_EXT1_WAKEUP_ANY_HIGH);  // wake up on: recv LoRa packet
