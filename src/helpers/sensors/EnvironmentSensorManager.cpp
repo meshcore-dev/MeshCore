@@ -96,8 +96,11 @@ static Adafruit_SHTC3 SHTC3;
 #endif
 
 #if ENV_INCLUDE_SHT4X
-#ifndef TELEM_SHT4X_ADDRESS
-#define TELEM_SHT4X_ADDRESS 0x44
+#ifdef TELEM_SHT4X_ADDRESS
+#define TELEM_SHT4X_LAST_ADDRESS TELEM_SHT4X_ADDRESS
+#else
+#define TELEM_SHT4X_ADDRESS      0x44      // SHT4x I2C address, depends on the part number
+#define TELEM_SHT4X_LAST_ADDRESS 0x46
 #endif
 #include <SensirionI2cSht4x.h>
 static SensirionI2cSht4x SHT4X;
@@ -598,7 +601,7 @@ static const SensorDef SENSOR_TABLE[] = {
   { 0x70,                  "SHTC3",        init_shtc3,    query_shtc3    },
 #endif
 #if ENV_INCLUDE_SHT4X
-  { TELEM_SHT4X_ADDRESS,   "SHT4X",        init_sht4x,    query_sht4x    },
+  { TELEM_SHT4X_ADDRESS,   "SHT4X",        init_sht4x,    query_sht4x,   TELEM_SHT4X_LAST_ADDRESS },
 #endif
 #if ENV_INCLUDE_LPS22HB
   { 0x5C,                  "LPS22HB",      init_lps22hb,  query_lps22hb  },
