@@ -133,7 +133,7 @@ static Adafruit_INA3221 INA3221;
 #define TELEM_INA219_LAST_ADDRESS TELEM_INA219_ADDRESS
 #else
 #define TELEM_INA219_ADDRESS      0x40      // INA219 single channel current sensor I2C address
-#define TELEM_INA219_LAST_ADDRESS 0x41      // goes up to 0x4F, but the chip has no ID to confirm a match
+#define TELEM_INA219_LAST_ADDRESS 0x4F
 #endif
 #include <Adafruit_INA219.h>
 static Adafruit_INA219 INA219(TELEM_INA219_ADDRESS);
@@ -357,9 +357,9 @@ static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 #endif
 
 #if ENV_INCLUDE_INA219 || ENV_INCLUDE_INA226 || ENV_INCLUDE_INA260
-// INA226, INA260 and INA3221 share addresses, but answer 0x5449 ("TI") at
-// register 0xFE and their die ID at 0xFF. Returns 0 if the read fails.
-static uint16_t read_ti_id(TwoWire* wire, uint8_t addr, uint8_t reg) {
+// Returns 0 if the read fails. INA226, INA260 and INA3221 share addresses, but
+// answer 0x5449 ("TI") at register 0xFE and their die ID at 0xFF.
+static uint16_t read_reg16(TwoWire* wire, uint8_t addr, uint8_t reg) {
   wire->beginTransmission(addr);
   wire->write(reg);
   if (wire->endTransmission() != 0) return 0;
@@ -372,22 +372,24 @@ static uint16_t read_ti_id(TwoWire* wire, uint8_t addr, uint8_t reg) {
 #endif
 
 #if ENV_INCLUDE_INA219
-static Adafruit_INA219 INA219_ALT(TELEM_INA219_LAST_ADDRESS);
-static Adafruit_INA219* active_ina219 = &INA219;
-
 static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
   // INA219 has no ID register, so Adafruit_INA219::begin() accepts any device
   // that ACKs. Reject the other TI chips and the SQ52201 (an INA226 clone)
   // before begin() writes INA219 config.
-  uint16_t manufacturer = read_ti_id(wire, addr, 0xFE);
+  uint16_t manufacturer = read_reg16(wire, addr, 0xFE);
   if (manufacturer == 0x5449 || manufacturer == 0x190F) return 0;
-  active_ina219 = (addr == TELEM_INA219_ADDRESS) ? &INA219 : &INA219_ALT;
-  return active_ina219->begin(wire) ? 1 : 0;
+  // Past the usual 0x40 and 0x41, only accept a device whose config register has
+  // the power-on ADC and mode bits. begin() leaves those as they are. The range
+  // and gain bits (0x3800) are ignored, other firmware may have changed them.
+  if (addr > 0x41 && addr != TELEM_INA219_ADDRESS &&
+      (read_reg16(wire, addr, 0x00) & ~0x3800) != 0x019F) return 0;
+  INA219 = Adafruit_INA219(addr);  // the address can only be set at construction
+  return INA219.begin(wire) ? 1 : 0;
 }
 static void query_ina219(uint8_t ch, uint8_t, CayenneLPP& lpp) {
-  lpp.addVoltage(ch, active_ina219->getBusVoltage_V());
-  lpp.addCurrent(ch, active_ina219->getCurrent_mA() / 1000.0f);
-  lpp.addPower(ch, active_ina219->getPower_mW() / 1000.0f);
+  lpp.addVoltage(ch, INA219.getBusVoltage_V());
+  lpp.addCurrent(ch, INA219.getCurrent_mA() / 1000.0f);
+  lpp.addPower(ch, INA219.getPower_mW() / 1000.0f);
 }
 #endif
 
@@ -396,8 +398,8 @@ static uint8_t init_ina260(TwoWire* wire, uint8_t addr) {
   // Adafruit_INA260::begin() also checks the ID, but on a mismatch it calls
   // Wire.end() on everything except ESP32, which kills the bus for the other
   // devices. Only call it on an actual INA260 (die ID 0x227x).
-  if (read_ti_id(wire, addr, 0xFE) != 0x5449) return 0;
-  if ((read_ti_id(wire, addr, 0xFF) >> 4) != 0x227) return 0;
+  if (read_reg16(wire, addr, 0xFE) != 0x5449) return 0;
+  if ((read_reg16(wire, addr, 0xFF) >> 4) != 0x227) return 0;
   return INA260.begin(addr, wire) ? 1 : 0;
 }
 static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
@@ -411,8 +413,8 @@ static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 static uint8_t init_ina226(TwoWire* wire, uint8_t addr) {
   // INA226::begin() accepts any device that ACKs, so check the ID first. The
   // SQ52201 is register compatible, but has its own manufacturer and die ID.
-  uint16_t manufacturer = read_ti_id(wire, addr, 0xFE);
-  uint16_t die = read_ti_id(wire, addr, 0xFF);
+  uint16_t manufacturer = read_reg16(wire, addr, 0xFE);
+  uint16_t die = read_reg16(wire, addr, 0xFF);
   bool is_ina226 = manufacturer == 0x5449 && (die >> 4) == 0x226;
   bool is_sq52201 = manufacturer == 0x190F && die == 0x0000;
   if (!is_ina226 && !is_sq52201) return 0;
