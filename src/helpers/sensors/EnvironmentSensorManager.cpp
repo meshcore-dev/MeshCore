@@ -151,8 +151,11 @@ static Adafruit_INA260 INA260;
 #endif
 
 #if ENV_INCLUDE_INA226
-#ifndef TELEM_INA226_ADDRESS
-#define TELEM_INA226_ADDRESS     0x44
+#ifdef TELEM_INA226_ADDRESS
+#define TELEM_INA226_LAST_ADDRESS TELEM_INA226_ADDRESS
+#else
+#define TELEM_INA226_ADDRESS      0x40      // INA226 single channel current sensor I2C address
+#define TELEM_INA226_LAST_ADDRESS 0x4F
 #endif
 #define TELEM_INA226_SHUNT_VALUE 0.100
 #define TELEM_INA226_MAX_AMP     0.8
@@ -353,7 +356,7 @@ static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 }
 #endif
 
-#if ENV_INCLUDE_INA219 || ENV_INCLUDE_INA260
+#if ENV_INCLUDE_INA219 || ENV_INCLUDE_INA226 || ENV_INCLUDE_INA260
 // INA226, INA260 and INA3221 share addresses, but answer 0x5449 ("TI") at
 // register 0xFE and their die ID at 0xFF. Returns 0 if the read fails.
 static uint16_t read_ti_id(TwoWire* wire, uint8_t addr, uint8_t reg) {
@@ -374,8 +377,10 @@ static Adafruit_INA219* active_ina219 = &INA219;
 
 static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
   // INA219 has no ID register, so Adafruit_INA219::begin() accepts any device
-  // that ACKs. Reject the other TI chips before begin() writes INA219 config.
-  if (read_ti_id(wire, addr, 0xFE) == 0x5449) return 0;
+  // that ACKs. Reject the other TI chips and the SQ52201 (an INA226 clone)
+  // before begin() writes INA219 config.
+  uint16_t manufacturer = read_ti_id(wire, addr, 0xFE);
+  if (manufacturer == 0x5449 || manufacturer == 0x190F) return 0;
   active_ina219 = (addr == TELEM_INA219_ADDRESS) ? &INA219 : &INA219_ALT;
   return active_ina219->begin(wire) ? 1 : 0;
 }
@@ -403,8 +408,15 @@ static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 #endif
 
 #if ENV_INCLUDE_INA226
-static uint8_t init_ina226(TwoWire*, uint8_t) {
-  // INA226 static instance was constructed with address and wire.
+static uint8_t init_ina226(TwoWire* wire, uint8_t addr) {
+  // INA226::begin() accepts any device that ACKs, so check the ID first. The
+  // SQ52201 is register compatible, but has its own manufacturer and die ID.
+  uint16_t manufacturer = read_ti_id(wire, addr, 0xFE);
+  uint16_t die = read_ti_id(wire, addr, 0xFF);
+  bool is_ina226 = manufacturer == 0x5449 && (die >> 4) == 0x226;
+  bool is_sq52201 = manufacturer == 0x190F && die == 0x0000;
+  if (!is_ina226 && !is_sq52201) return 0;
+  INA226 = decltype(INA226)(addr, wire);  // the address can only be set at construction
   if (!INA226.begin()) return 0;
   INA226.setMaxCurrentShunt(TELEM_INA226_MAX_AMP, TELEM_INA226_SHUNT_VALUE);
   return 1;
@@ -616,7 +628,7 @@ static const SensorDef SENSOR_TABLE[] = {
   { TELEM_INA260_ADDRESS,  "INA260",       init_ina260,   query_ina260,  TELEM_INA260_LAST_ADDRESS },
 #endif
 #if ENV_INCLUDE_INA226
-  { TELEM_INA226_ADDRESS,  "INA226",       init_ina226,   query_ina226   },
+  { TELEM_INA226_ADDRESS,  "INA226",       init_ina226,   query_ina226,  TELEM_INA226_LAST_ADDRESS },
 #endif
 #if ENV_INCLUDE_MLX90614
   { TELEM_MLX90614_ADDRESS,"MLX90614",     init_mlx90614, query_mlx90614 },
