@@ -109,8 +109,11 @@ LPS22HBClass LPS22HB(*TELEM_WIRE);
 #endif
 
 #if ENV_INCLUDE_INA3221
-#ifndef TELEM_INA3221_ADDRESS
-#define TELEM_INA3221_ADDRESS     0x42    // INA3221 3 channel current sensor I2C address
+#ifdef TELEM_INA3221_ADDRESS
+#define TELEM_INA3221_LAST_ADDRESS TELEM_INA3221_ADDRESS
+#else
+#define TELEM_INA3221_ADDRESS      0x40      // INA3221 3 channel current sensor I2C address
+#define TELEM_INA3221_LAST_ADDRESS 0x43
 #endif
 #ifndef TELEM_INA3221_SHUNT_VALUE
 #define TELEM_INA3221_SHUNT_VALUE 0.100 // most variants will have a 0.1 ohm shunts
@@ -601,7 +604,7 @@ static const SensorDef SENSOR_TABLE[] = {
   { 0x5C,                  "LPS22HB",      init_lps22hb,  query_lps22hb  },
 #endif
 #if ENV_INCLUDE_INA3221
-  { TELEM_INA3221_ADDRESS, "INA3221",      init_ina3221,  query_ina3221  },
+  { TELEM_INA3221_ADDRESS, "INA3221",      init_ina3221,  query_ina3221, TELEM_INA3221_LAST_ADDRESS },
 #endif
 #if ENV_INCLUDE_INA219
   { TELEM_INA219_ADDRESS,  "INA219",       init_ina219,   query_ina219,  TELEM_INA219_LAST_ADDRESS },
