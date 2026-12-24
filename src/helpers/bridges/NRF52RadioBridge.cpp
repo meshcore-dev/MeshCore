@@ -91,14 +91,14 @@ void NRF52RadioBridge::configureRadio() {
   NRF_RADIO->PCNF1 = (MAX_RADIO_PACKET_SIZE << RADIO_PCNF1_MAXLEN_Pos) | (0 << RADIO_PCNF1_STATLEN_Pos) |
                      (4 << RADIO_PCNF1_BALEN_Pos) | (RADIO_PCNF1_ENDIAN_Big << RADIO_PCNF1_ENDIAN_Pos) |
                      (RADIO_PCNF1_WHITEEN_Enabled << RADIO_PCNF1_WHITEEN_Pos);
-  // Fixed whitening seed. Deriving it from the frequency (like BLE does from the channel index) made the
-  // hardware CRC check fail on every frame for some seeds (e.g. 0x52, 0x72) even though payload and CRC
-  // bytes were received intact; 0x58 was verified on all bridge channels.
+  // Fixed whitening seed, verified on all bridge channels
   NRF_RADIO->DATAWHITEIV = 0x58;
 
-  // 16-bit CRC-CCITT over address + payload
+  // 16-bit CRC-CCITT over length + payload. The address must be left out: with whitening enabled, including
+  // it can make the CRC check fail on intact frames (nRF52840 anomaly 245). With the address included,
+  // whitening seeds 0x52 and 0x72 failed on every frame.
   NRF_RADIO->CRCCNF = (RADIO_CRCCNF_LEN_Two << RADIO_CRCCNF_LEN_Pos) |
-                      (RADIO_CRCCNF_SKIPADDR_Include << RADIO_CRCCNF_SKIPADDR_Pos);
+                      (RADIO_CRCCNF_SKIPADDR_Skip << RADIO_CRCCNF_SKIPADDR_Pos);
   NRF_RADIO->CRCINIT = 0xFFFF;
   NRF_RADIO->CRCPOLY = 0x11021;
 
@@ -161,6 +161,12 @@ void NRF52RadioBridge::onRadioIrq() {
   (void)NRF_RADIO->EVENTS_DISABLED;
 }
 
+bool NRF52RadioBridge::isHfxoRunning() {
+  const uint32_t mask = CLOCK_HFCLKSTAT_SRC_Msk | CLOCK_HFCLKSTAT_STATE_Msk;
+  return (NRF_CLOCK->HFCLKSTAT & mask) ==
+         ((CLOCK_HFCLKSTAT_SRC_Xtal << CLOCK_HFCLKSTAT_SRC_Pos) | CLOCK_HFCLKSTAT_STATE_Msk);
+}
+
 void NRF52RadioBridge::begin() {
   BRIDGE_DEBUG_PRINTLN("Initializing...\n");
 
@@ -173,8 +179,7 @@ void NRF52RadioBridge::begin() {
   }
 
   // RADIO requires the external high frequency crystal
-  if ((NRF_CLOCK->HFCLKSTAT & (CLOCK_HFCLKSTAT_SRC_Msk | CLOCK_HFCLKSTAT_STATE_Msk)) !=
-      ((CLOCK_HFCLKSTAT_SRC_Xtal << CLOCK_HFCLKSTAT_SRC_Pos) | CLOCK_HFCLKSTAT_STATE_Msk)) {
+  if (!isHfxoRunning()) {
     NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
     NRF_CLOCK->TASKS_HFCLKSTART = 1;
     uint32_t start = millis();
@@ -230,7 +235,12 @@ void NRF52RadioBridge::end() {
   NVIC_ClearPendingIRQ(RADIO_IRQn);
 
   if (_hfxo_started) {
-    NRF_CLOCK->TASKS_HFCLKSTOP = 1;
+    bool usb_powered = false;
+#if defined(POWER_USBREGSTATUS_VBUSDETECT_Msk)
+    // USB shares the HFXO and stops it by itself when unplugged
+    usb_powered = (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0;
+#endif
+    if (!usb_powered) NRF_CLOCK->TASKS_HFCLKSTOP = 1;
     _hfxo_started = false;
   }
 
@@ -323,6 +333,14 @@ void NRF52RadioBridge::loop() {
   while (_rx_tail != _rx_head) {
     processRxFrame(&_rx_frames[_rx_tail]);
     _rx_tail = (_rx_tail + 1) % RX_SLOTS;
+  }
+
+  // The USB stack stops the HFXO when the cable is unplugged, without checking for other users
+  if (!isHfxoRunning()) {
+    BRIDGE_DEBUG_PRINTLN("HFXO stopped, restarting\n");
+    end();
+    begin();
+    if (!_initialized) return;
   }
 
   serviceTx();

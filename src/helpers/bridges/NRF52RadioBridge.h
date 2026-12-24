@@ -38,7 +38,7 @@
  * [2 bytes] Magic Header - Used to identify bridge packets
  * [2 bytes] Fletcher-16 checksum of payload (XOR encrypted)
  * [251 bytes max] Mesh packet (XOR encrypted)
- * [2 bytes] CRC-16/CCITT (hardware)
+ * [2 bytes] CRC-16/CCITT over length + payload (hardware)
  */
 class NRF52RadioBridge : public BridgeBase {
 private:
@@ -96,6 +96,7 @@ private:
   /** Maps bridge channel 1-NUM_CHANNELS to NRF_RADIO->FREQUENCY (MHz offset from 2400) */
   static uint8_t channelToFrequency(uint8_t channel);
 
+  static bool isHfxoRunning();
   void configureRadio();
   void startRx();
   bool isChannelClear();
@@ -143,13 +144,14 @@ public:
    * Stops the bridge
    *
    * - Disables and resets the RADIO peripheral
-   * - Stops the HFXO if it was started by begin()
+   * - Stops the HFXO if it was started by begin(), unless USB power is present
    */
   void end() override;
 
   /**
    * Main loop handler
    * Processes received frames and transmits queued frames (with listen-before-talk)
+   * Restarts the bridge if the HFXO was stopped by someone else
    */
   void loop() override;
 
