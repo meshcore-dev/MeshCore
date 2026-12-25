@@ -120,7 +120,7 @@ public:
     uint8_t mdays = days_in_month[month - 1];
     if (month == 2 && year % 4 == 0) mdays = 29;   // 2000..2099: every fourth year is a leap year
     if (day < 1 || day > mdays || hour > 23 || minute > 59 || second > 60) return 0;   // 60: leap second
-        uint32_t timestamp = DateTime(year, month, day, hour, minute, second).unixtime();
+    uint32_t timestamp = DateTime(year, month, day, hour, minute, second).unixtime();
 
     // Correct GPS week-number rollover in legacy receivers.
     constexpr uint32_t GPS_ROLLOVER = 619315200UL; // 1024 weeks
