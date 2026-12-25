@@ -116,11 +116,22 @@ public:
   static uint32_t epochFromFields(uint16_t year, uint8_t month, uint8_t day,
                                   uint8_t hour, uint8_t minute, uint8_t second) {
     static const uint8_t days_in_month[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (year < 2020 || year > 2099 || month < 1 || month > 12) return 0;
+    if (year < 2000 || year > 2099 || month < 1 || month > 12) return 0;
     uint8_t mdays = days_in_month[month - 1];
-    if (month == 2 && year % 4 == 0) mdays = 29;   // 2020..2099: every fourth year is a leap year
+    if (month == 2 && year % 4 == 0) mdays = 29;   // 2000..2099: every fourth year is a leap year
     if (day < 1 || day > mdays || hour > 23 || minute > 59 || second > 60) return 0;   // 60: leap second
-    return DateTime(year, month, day, hour, minute, second).unixtime();
+        uint32_t timestamp = DateTime(year, month, day, hour, minute, second).unixtime();
+
+    // Correct GPS week-number rollover in legacy receivers.
+    constexpr uint32_t GPS_ROLLOVER = 619315200UL; // 1024 weeks
+
+    if (timestamp < minEpoch()) {
+      timestamp += GPS_ROLLOVER;
+
+      if (timestamp < minEpoch() || timestamp > maxEpoch()) return 0;
+    }
+
+    return timestamp;
   }
 
   // Plausible GPS time window: not before this firmware was built, at most 10 years after.
