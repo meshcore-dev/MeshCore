@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <MeshCore.h>
+#include <helpers/ArduinoHelpers.h>
 #include <helpers/KeyValueStore.h>
 
 #if defined(NRF52_PLATFORM)
@@ -15,8 +16,7 @@ extern uint32_t _noinit_backup_magic __attribute__((section(".noinit")));
 
 class NRF52RTCClock : public mesh::RTCClock {
   uint32_t base_time;
-  uint64_t accumulator;
-  unsigned long prev_millis;
+  MonotonicMillis elapsed;   // wrap-safe, unlike millis() on nRF52
 public:
   NRF52RTCClock() {
     if (_noinit_backup_magic == NRF52_BACKUP_MAGIC && _noinit_backup_time > NRF52_TIME_MIN) {
@@ -24,22 +24,17 @@ public:
     } else {
       base_time = NRF52_TIME_MIN;
     }
-    accumulator = 0;
-    prev_millis = millis();
   }
-  uint32_t getCurrentTime() override { return base_time + accumulator / 1000; }
+  uint32_t getCurrentTime() override { return base_time + elapsed.getMillis() / 1000; }
   void setCurrentTime(uint32_t time) override {
     base_time = time;
-    accumulator = 0;
-    prev_millis = millis();
+    elapsed.reset();
     _noinit_backup_time = time;
     _noinit_backup_magic = NRF52_BACKUP_MAGIC;
   }
   void tick() override {
-    unsigned long now = millis();
-    accumulator += (now - prev_millis);
-    prev_millis = now;
-    uint32_t current = base_time + accumulator / 1000;
+    elapsed.update();
+    uint32_t current = getCurrentTime();
     if (current > NRF52_TIME_MIN && current != _noinit_backup_time) {
       _noinit_backup_time = current;
       _noinit_backup_magic = NRF52_BACKUP_MAGIC;
