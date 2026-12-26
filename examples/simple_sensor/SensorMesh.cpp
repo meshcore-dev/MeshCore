@@ -765,6 +765,14 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
         uint8_t temp[169];
         char *command = (char *) &data[5];
         char *reply = (char *) &temp[5];
+
+        // Commands such as `setperm ... 0` can compact the ACL array, invalidating `from`.
+        // Preserve everything needed to route the reply before dispatching the command.
+        mesh::Identity requester_id = from->id;
+        uint8_t requester_out_path_len = from->out_path_len;
+        uint8_t requester_out_path[MAX_PATH_SIZE];
+        memcpy(requester_out_path, from->out_path, MAX_PATH_SIZE);
+
         handleCommand(from, sender_timestamp, command, reply);
 
         int text_len = strlen(reply);
@@ -778,12 +786,12 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
           temp[4] = (TXT_TYPE_CLI_DATA << 2);
           _reply_echo.note(temp, 5 + text_len);
 
-          auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, from->id, secret, temp, 5 + text_len);
+          auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, requester_id, secret, temp, 5 + text_len);
           if (reply) {
-            if (from->out_path_len == OUT_PATH_UNKNOWN) {
+            if (requester_out_path_len == OUT_PATH_UNKNOWN) {
               sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
             } else {
-              sendDirect(reply, from->out_path, from->out_path_len, CLI_REPLY_DELAY_MILLIS);
+              sendDirect(reply, requester_out_path, requester_out_path_len, CLI_REPLY_DELAY_MILLIS);
             }
           }
         }
