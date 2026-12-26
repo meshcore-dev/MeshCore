@@ -1,7 +1,7 @@
 #include "CommonRadioPrefs.h"
 #include "ArgParser.h"
+#include "CliCommand.h"
 #include "TxtDataHelpers.h"
-#include "Utils.h"
 #include "target.h"
 bool CommonRadioPrefs::getByKey(const char* key, char* value, size_t max_len) {
   if (strcmp(key, "fem_rxgain") == 0) {
@@ -29,224 +29,134 @@ bool CommonRadioPrefs::setByKey(const char* key, const char* value) {
 }
 
 bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
-  if (strcmp(command, "get radio") == 0) {
-    char freq[16], bw[16];
+  CliCommand cmd(command, reply, 160);
+  float f;
+  uint8_t n;
+  int8_t dbm;
+  bool enabled;
+
+  if (cmd.isGet("radio")) {
+    char freq[16];
     strcpy(freq, StrHelper::ftoa(getFreq()));
-    strcpy(bw, StrHelper::ftoa3(getBandwidth()));
-    sprintf(reply, "> %s,%s,%d,%d", freq, bw, (uint32_t)getSpreadFactor(), (uint32_t)getCodingRate());
+    cmd.replyf("> %s,%s,%d,%d", freq, StrHelper::ftoa3(getBandwidth()), (int)getSpreadFactor(), (int)getCodingRate());
     return true;
   }
-  if (memcmp(command, "set radio ", 10) == 0) {
+  if (cmd.isSet("radio")) {
     float freq, bw;
     uint8_t sf, cr;
-    ArgParser::List args(&command[10]);
+    ArgParser::List args(cmd.arg());
     if (args.nextFloat(150.0f, 2500.0f, freq) && args.nextFloat(7.0f, 500.0f, bw) &&
         args.nextUInt(5, 12, sf) && args.nextUInt(5, 8, cr) && args.atEnd()) {
       setSpreadFactor(sf);
       setCodingRate(cr);
       setFreq(freq);
       setBandwidth(bw);
-      strcpy(reply, "OK - reboot to apply");
+      cmd.replyf("OK - reboot to apply");
     } else {
-      strcpy(reply, "Error, invalid radio params");
+      cmd.replyf("Error, invalid radio params");
     }
     return true;
   }
 
-  if (strcmp(command, "get freq") == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(getFreq()));
+  if (cmd.isGet("freq")) {
+    cmd.replyf("> %s", StrHelper::ftoa(getFreq()));
     return true;
   }
 
-  if (strcmp(command, "get af") == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(getAirtimeFactor()));
+  f = getAirtimeFactor();
+  if (cmd.var("af", f, 0, 9, "ERROR: af must be 0-9")) {
+    if (cmd.isChanged()) setAirtimeFactor(f);
     return true;
   }
-  if (memcmp(command, "set af ", 7) == 0) {
-    float af;
-    if (!ArgParser::parseFloat(&command[7], 0, 9, af)) {
-      strcpy(reply, "ERROR: af must be 0-9");
-    } else {
-      setAirtimeFactor(af);
-      strcpy(reply, "OK");
+
+  if (cmd.isGet("dutycycle") || cmd.isSet("dutycycle")) {   // another view of the airtime factor
+    bool is_set = cmd.isSet("dutycycle");
+    if (is_set) {
+      if (!ArgParser::parseFloat(cmd.arg(), 1, 100, f)) {
+        cmd.replyf("ERROR: dutycycle must be 1-100");
+        return true;
+      }
+      setAirtimeFactor((100.0f / f) - 1.0f);
     }
-    return true;
-  }
-
-  if (strcmp(command, "get dutycycle") == 0) {
     float dc = 100.0f / (getAirtimeFactor() + 1.0f);
     int dc_int = (int)dc;
     int dc_frac = (int)((dc - dc_int) * 10.0f + 0.5f);
-    sprintf(reply, "> %d.%d%%", dc_int, dc_frac);
+    cmd.replyf(is_set ? "OK - %d.%d%%" : "> %d.%d%%", dc_int, dc_frac);
     return true;
   }
-  if (memcmp(command, "set dutycycle ", 14) == 0) {
-    float dc;
-    if (!ArgParser::parseFloat(&command[14], 1, 100, dc)) {
-      strcpy(reply, "ERROR: dutycycle must be 1-100");
-    } else {
-      setAirtimeFactor((100.0f / dc) - 1.0f);
-      float actual = 100.0f / (getAirtimeFactor() + 1.0f);
-      int a_int = (int)actual;
-      int a_frac = (int)((actual - a_int) * 10.0f + 0.5f);
-      sprintf(reply, "OK - %d.%d%%", a_int, a_frac);
+
+  n = getIntThresh();
+  if (cmd.var("int.thresh", n, 0, 255)) {
+    if (cmd.isChanged()) setIntThresh(n);
+    return true;
+  }
+
+  enabled = isCadEnabled();
+  if (cmd.var("cad", enabled)) {
+    if (cmd.isChanged()) setCadEnabled(enabled);
+    return true;
+  }
+
+  enabled = getRxGain() != 0;
+  if (cmd.var("radio.rxgain", enabled)) {
+    if (cmd.isChanged()) {
+      setRxGain(enabled);
+      if (!radio_driver.setRxBoostedGainMode(enabled)) cmd.replyf("Error: unsupported");
     }
     return true;
   }
 
-  if (strcmp(command, "get int.thresh") == 0) {
-    sprintf(reply, "> %d", (uint32_t) getIntThresh());
-    return true;
-  }
-  if (memcmp(command, "set int.thresh ", 15) == 0) {
-    uint8_t thresh;
-    if (ArgParser::parseUInt(&command[15], 0, 255, thresh)) {
-      setIntThresh(thresh);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be 0-255");
-    }
-    return true;
-  }
-
-  if (strcmp(command, "get cad") == 0) {
-    sprintf(reply, "> %s", isCadEnabled() ? "on" : "off");
-    return true;
-  }
-  if (memcmp(command, "set cad ", 8) == 0) {
-    bool enabled;
-    if (ArgParser::parseOnOff(&command[8], enabled)) {
-      setCadEnabled(enabled);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: state must be on or off");
-    }
-    return true;
-  }
-
-  if (strcmp(command, "get radio.rxgain") == 0) {
-    sprintf(reply, "> %s", getRxGain() != 0 ? "on" : "off");
-    return true;
-  }
-  if (memcmp(command, "set radio.rxgain ", 17) == 0) {
-    bool enabled;
-    if (!ArgParser::parseOnOff(&command[17], enabled)) {
-      strcpy(reply, "Error: state must be on or off");
-      return true;
-    }
-    setRxGain(enabled);
-    if (radio_driver.setRxBoostedGainMode(enabled)) {
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: unsupported");
-    }
-    return true;
-  }
-
-  if (memcmp(command, "get tx", 6) == 0 && (command[6] == 0 || command[6] == ' ')) {
-    sprintf(reply, "> %d", (int32_t) getTxPower());
-    return true;
-  }
-  if (memcmp(command, "set tx ", 7) == 0) {
-    int8_t dbm;
-    if (ArgParser::parseInt(&command[7], -9, 30, dbm)) {   // same range as when prefs are loaded
+  dbm = getTxPower();
+  if (cmd.var("tx", dbm, -9, 30)) {   // same range as when prefs are loaded
+    if (cmd.isChanged()) {
       setTxPower(dbm);
       radio_driver.setTxPower(getTxPower());
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be from -9 to 30");
     }
     return true;
   }
 
-  if (strcmp(command, "get rxdelay") == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(getRxDelay()));
-    return true;
-  }
-  if (memcmp(command, "set rxdelay ", 12) == 0) {
-    float db;
-    if (ArgParser::parseFloat(&command[12], 0, 20.0f, db)) {
-      setRxDelay(db);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be 0-20");
-    }
+  f = getRxDelay();
+  if (cmd.var("rxdelay", f, 0, 20)) {
+    if (cmd.isChanged()) setRxDelay(f);
     return true;
   }
 
-  if (strcmp(command, "get agc.reset.interval") == 0) {
-    sprintf(reply, "> %d", (uint32_t) getAgcResetInt());
+  if (cmd.isGet("agc.reset.interval")) {
+    cmd.replyf("> %d", (int)getAgcResetInt());
     return true;
   }
-  if (memcmp(command, "set agc.reset.interval ", 23) == 0) {
+  if (cmd.isSet("agc.reset.interval")) {
     int32_t secs;
-    if (!ArgParser::parseInt32(&command[23], INT32_MIN, INT32_MAX, secs)) {
-      strcpy(reply, "Error, must be 0-1020");
-      return true;
-    }
-    secs = constrain(secs, 0, 255 * 4);
-    setAgcResetInt((uint16_t) secs);
-    sprintf(reply, "OK - interval rounded to %d", (uint32_t) getAgcResetInt());
-    return true;
-  }
-
-  if (strcmp(command, "get path.hash.mode") == 0) {
-    sprintf(reply, "> %d", (uint32_t)getHashMode());
-    return true;
-  }
-  if (memcmp(command, "set path.hash.mode ", 19) == 0) {
-    uint8_t mode;
-    if (ArgParser::parseUInt(&command[19], 0, 2, mode)) {
-      setHashMode(mode);
-      strcpy(reply, "OK");
+    if (ArgParser::parseInt32(cmd.arg(), INT32_MIN, INT32_MAX, secs)) {
+      setAgcResetInt((uint16_t) constrain(secs, 0, 255 * 4));
+      cmd.replyf("OK - interval rounded to %d", (int)getAgcResetInt());
     } else {
-      strcpy(reply, "Error, must be 0,1, or 2");
+      cmd.replyf("Error, must be 0-1020");
     }
     return true;
   }
 
-  if (strcmp(command, "get multi.acks") == 0) {
-    sprintf(reply, "> %d", (uint32_t) getMultiAcks());
-    return true;
-  }
-  if (memcmp(command, "set multi.acks ", 15) == 0) {
-    uint8_t acks;
-    if (ArgParser::parse01(&command[15], acks)) {
-      setMultiAcks(acks);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
+  n = getHashMode();
+  if (cmd.var("path.hash.mode", n, 0, 2, "Error, must be 0,1, or 2")) {
+    if (cmd.isChanged()) setHashMode(n);
     return true;
   }
 
-  if (strcmp(command, "get txdelay") == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(getFloodTxDelay()));
-    return true;
-  }
-  if (memcmp(command, "set txdelay ", 12) == 0) {
-    float f;
-    if (ArgParser::parseFloat(&command[12], 0, 2.0f, f)) {
-      setFloodTxDelay(f);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be 0-2");
-    }
+  n = getMultiAcks();
+  if (cmd.var("multi.acks", n, 0, 1, "Error, must be 0 or 1")) {
+    if (cmd.isChanged()) setMultiAcks(n);
     return true;
   }
 
-  if (strcmp(command, "get direct.txdelay") == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(getDirectTxDelay()));
+  f = getFloodTxDelay();
+  if (cmd.var("txdelay", f, 0, 2)) {
+    if (cmd.isChanged()) setFloodTxDelay(f);
     return true;
   }
-  if (memcmp(command, "set direct.txdelay ", 19) == 0) {
-    float f;
-    if (ArgParser::parseFloat(&command[19], 0, 2.0f, f)) {
-      setDirectTxDelay(f);
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, must be 0-2");
-    }
+
+  f = getDirectTxDelay();
+  if (cmd.var("direct.txdelay", f, 0, 2)) {
+    if (cmd.isChanged()) setDirectTxDelay(f);
     return true;
   }
 
