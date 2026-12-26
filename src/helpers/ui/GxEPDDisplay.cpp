@@ -154,6 +154,9 @@ void GxEPDDisplay::setTextSize(int sz) {
     case 3:  // Large
       display.setFont(&FreeSans18pt7b);
       break;
+    case 4:  // x-Large
+      display.setFont(&FreeSansBold24pt7b);
+      break;
     default:
       display.setFont(&FreeSans9pt7b);
       break;
