@@ -193,13 +193,13 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set path.hash.mode ", 19) == 0) {
-    const char* config = command + 19;
-    uint8_t mode = atoi(config);
-    if (mode < 3) {
-      setHashMode(mode);
-      strcpy(reply, "OK");
-    } else {
+    char* end;
+    unsigned long mode = strtoul(command + 19, &end, 10);
+    if (command[19] == '\0' || *end != '\0' || mode > 2) {
       strcpy(reply, "Error, must be 0,1, or 2");
+    } else {
+      setHashMode((uint8_t)mode);
+      strcpy(reply, "OK");
     }
     return true;
   }
