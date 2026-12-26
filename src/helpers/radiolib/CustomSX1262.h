@@ -98,9 +98,17 @@ class CustomSX1262 : public SX1262 {
       return true;  // success
     }
 
-    // Prevent AGC lockup under strong off-channel interference. Build with -D SX126X_REGISTER_PATCH=0 to disable.
+    // Prevent AGC lockup under strong off-channel interference. Choose the register at build time:
+    //   -D SX126X_REGISTER_PATCH=1  bit 0 of register 0x8B5 (default)
+    //   -D SX126X_REGISTER_PATCH=2  register 0x8A3, as in ST's LoRa driver for the STM32WL (same radio)
+    //   -D SX126X_REGISTER_PATCH=0  neither
     void applyAgcLockupFix() {
-    #if SX126X_REGISTER_PATCH
+    #if SX126X_REGISTER_PATCH == 2
+      uint8_t r_data = 0;
+      readRegister(0x8A3, &r_data, 1);
+      r_data &= 0x01;
+      writeRegister(0x8A3, &r_data, 1);
+    #elif SX126X_REGISTER_PATCH
       uint8_t r_data = 0;
       readRegister(0x8B5, &r_data, 1);
       r_data |= 0x01;
