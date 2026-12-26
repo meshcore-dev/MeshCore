@@ -28,6 +28,10 @@ public:
     rtc_gpio_hold_en((gpio_num_t)SX126X_POWER_EN);
 
     periph_power.begin();
+    // WB_IO2 (GPIO14) switches the 3V3_S rail that powers WisBlock sensor-slot
+    // modules (GNSS, environment sensors). Nothing else claims it on this
+    // board, so keep it on; otherwise those modules are never powered.
+    periph_power.claim();
 
     esp_reset_reason_t reason = esp_reset_reason();
     if (reason == ESP_RST_DEEPSLEEP) {
