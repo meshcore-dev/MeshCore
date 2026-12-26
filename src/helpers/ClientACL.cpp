@@ -28,6 +28,7 @@ void ClientACL::load(FILESYSTEM* fs, const mesh::LocalIdentity& self_id) {
         uint8_t unused[2];
 
         memset(&c, 0, sizeof(c));
+        c.observed_path_len = OUT_PATH_UNKNOWN;
 
         bool success = (file.read(pub_key, 32) == 32);
         success = success && (file.read((uint8_t *) &c.permissions, 1) == 1);
@@ -123,6 +124,7 @@ ClientInfo* ClientACL::putClient(const mesh::Identity& id, uint8_t init_perms, b
   c->shared_login = shared_login;
   c->id = id;
   c->out_path_len = OUT_PATH_UNKNOWN;
+  c->observed_path_len = OUT_PATH_UNKNOWN;
   return c;
 }
 
