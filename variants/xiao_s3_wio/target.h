@@ -8,7 +8,9 @@
 #include <helpers/AutoDiscoverRTCClock.h>
 #include <helpers/sensors/EnvironmentSensorManager.h>
 #ifdef DISPLAY_CLASS
-  #include <helpers/ui/SSD1306Display.h>
+  #define XIAO_DISPLAY_HEADER(driver) <helpers/ui/driver.h>
+  #include XIAO_DISPLAY_HEADER(DISPLAY_CLASS)
+  #undef XIAO_DISPLAY_HEADER
   #include <helpers/ui/MomentaryButton.h>
   #include <UITask.h>
 #endif
