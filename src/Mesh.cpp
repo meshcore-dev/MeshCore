@@ -83,6 +83,8 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       memcpy(&ack_crc, &pkt->payload[i], 4); i += 4;
       if (i <= pkt->payload_len) {
         onAckRecv(pkt, ack_crc);
+        // NOTE: must come before any further header tests, as marking overwrites the header
+        if (pkt->isMarkedDoNotRetransmit()) return ACTION_RELEASE;   // ACK was for this node
       }
     }
 
