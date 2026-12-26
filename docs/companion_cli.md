@@ -333,15 +333,12 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 
 ---
 
-#### View or change the AGC Reset Interval
+#### AGC Reset Interval (removed)
 **Usage:**
 - `get agc.reset.interval`
 - `set agc.reset.interval <value>`
 
-**Parameters:**
-- `value`: Interval in seconds, 0-1020, rounded down to a multiple of 4 (17 becomes 16). 0 to disable.
-
-**Default:** `0.0`
+**Description:** This setting is not needed anymore and has no effect. The firmware no longer resets the radio periodically: the SX1262 AGC lockup it worked around is now prevented by a register setting applied when the radio starts. Both commands only reply that the setting is not needed anymore.
 
 ---
 
