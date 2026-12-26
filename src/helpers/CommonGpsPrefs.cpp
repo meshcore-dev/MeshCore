@@ -1,4 +1,5 @@
 #include "CommonGpsPrefs.h"
+#include "ArgParser.h"
 #include <helpers/sensors/LocationProvider.h>
 #ifdef GPS_GUARD
 #include <helpers/sensors/GpsGuard.h>
@@ -64,19 +65,8 @@ static void formatDuration(char* buf, size_t size, uint32_t seconds) {
   }
 }
 
-// "<n>[s|m|h|d]", seconds by default
-static bool parseDuration(const char* text, uint32_t& seconds) {
-  char* end;
-  unsigned long value = strtoul(text, &end, 10);
-  unsigned long mult = 1;
-  if (*end == 'm') mult = 60;
-  else if (*end == 'h') mult = 3600;
-  else if (*end == 'd') mult = 86400;
-  if (mult > 1 || *end == 's') end++;   // skip the suffix char
-  if (text[0] == '\0' || *end != '\0') return false;
-  seconds = (uint32_t)(value * mult);
-  return true;
-}
+// Timers are in milliseconds and compared as signed 32 bit differences: about 24 days
+#define MAX_GPS_PERIOD_SECS   (INT32_MAX / 1000)
 
 bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, char* reply) {
   if (strcmp(command, "gps") == 0) {
@@ -171,7 +161,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
 
     return true;
   }
-  if (memcmp(command, "gps on", 6) == 0) {
+  if (ArgParser::isWord(command, "gps on")) {
     if (!setGpsEnabled(sensors, true)) {
       strcpy(reply, "Error, gps toggle not found");
     } else {
@@ -179,7 +169,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     }
     return true;
   }
-  if (memcmp(command, "gps off", 7) == 0) {
+  if (ArgParser::isWord(command, "gps off")) {
     if (!setGpsEnabled(sensors, false)) {
       strcpy(reply, "Error, gps toggle not found");
     } else {
@@ -197,7 +187,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
   }
   if (memcmp(command, "gps period ", 11) == 0) {
     uint32_t period;
-    if (!parseDuration(command + 11, period)) {
+    if (!ArgParser::parseDuration(command + 11, MAX_GPS_PERIOD_SECS, period)) {
       strcpy(reply, "Error, invalid gps period");
     } else if (!setGpsPeriod(sensors, period) ||
                !setGpsEnabled(sensors, true)) {
@@ -223,7 +213,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     uint32_t seconds;
     if (location == nullptr) {
       strcpy(reply, "Error, gps provider not found");
-    } else if (!parseDuration(command + 13, seconds) || seconds > 86400UL) {  // at most a day
+    } else if (!ArgParser::parseDuration(command + 13, 86400UL, seconds)) {  // at most a day
       strcpy(reply, "Error, invalid first fix timeout");
     } else {
       location->setFirstFixTimeout(seconds);
@@ -268,7 +258,7 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     } else if (strcmp(command, "gps guard") == 0) {
       reply[0] = '>'; reply[1] = ' ';
       guard->formatStatus(reply + 2, 158);
-    } else if (strcmp(command, "gps guard on") == 0 || strcmp(command, "gps guard off") == 0) {
+    } else if (ArgParser::isWord(command, "gps guard on") || ArgParser::isWord(command, "gps guard off")) {
       const bool enabled = command[11] == 'n';
       guard->setEnabled(enabled);
       setGuardEnabled(enabled);  // saved by the caller (isDirty)
@@ -288,13 +278,12 @@ bool CommonGpsPrefs::handleCommand(const char* command, SensorManager& sensors, 
     } else if (strcmp(command, "gps fence") == 0) {
       sprintf(reply, "> %lu", (unsigned long)guard->getFence());
     } else if (memcmp(command, "gps fence ", 10) == 0) {
-      char* end;
-      unsigned long metres = strtoul(command + 10, &end, 10);
-      if (command[10] == '\0' || *end != '\0' || metres > 20000000UL) {  // at most half the Earth
+      uint32_t metres;
+      if (!ArgParser::parseUInt32(command + 10, 0, 20000000UL, metres)) {  // at most half the Earth
         strcpy(reply, "Error, invalid fence");
       } else {
-        guard->setFence((uint32_t)metres);
-        setGuardFence((uint32_t)metres);  // saved by the caller (isDirty)
+        guard->setFence(metres);
+        setGuardFence(metres);  // saved by the caller (isDirty)
         strcpy(reply, "OK");
       }
     } else if (strcmp(command, "gps ref") == 0) {
