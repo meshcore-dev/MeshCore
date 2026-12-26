@@ -2098,333 +2098,237 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
-  if (strcmp(command, "reboot") == 0) {
+  CliCommand cmd(command, reply, 160);
+  if (!handleCompanionCommand(cmd)) return false;
+  if (cmd.isChanged()) savePrefs();
+  return true;
+}
+
+#ifdef DISPLAY_CLASS
+static bool uiFlag(CliCommand& cmd, const char* name, uint8_t& value) {
+  if (!cmd.var(name, value, 0, 1, "Error, must be 0 or 1")) return false;
+  if (cmd.isChanged()) cmd.ok("> now %d", value);
+  return true;
+}
+#endif
+
+// The caller saves the prefs if they were changed
+bool MyMesh::handleCompanionCommand(CliCommand& cmd) {
+  if (cmd.is("reboot")) {
     board.reboot(); // doesn't return
     return true;
   }
-
-  if (strcmp(command, "poweroff") == 0 || strcmp(command, "shutdown") == 0) {
+  if (cmd.is("poweroff") || cmd.is("shutdown")) {
     board.powerOff(); // doesn't return
     return true;
   }
 
-  if (memcmp(command, "set name ", 9) == 0) {
-    if (AdvertDataParser::isValidName(&command[9])) {
-      StrHelper::strncpy(_prefs.node_name, &command[9], sizeof(_prefs.node_name));
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, bad chars");
-    }
+  if (cmd.isGet("name")) {
+    cmd.replyf("> %s", _prefs.node_name);
     return true;
   }
-  if (strcmp(command, "get name") == 0) {
-    sprintf(reply, "> %s", _prefs.node_name);
+  if (cmd.isSet("name")) {
+    if (cmd.text() == NULL) {
+      cmd.fail("Error, missing value");
+    } else if (AdvertDataParser::isValidName(cmd.text())) {
+      StrHelper::strncpy(_prefs.node_name, cmd.text(), sizeof(_prefs.node_name));
+      cmd.ok();
+    } else {
+      cmd.fail("Error, bad chars");
+    }
     return true;
   }
 
 #ifdef PIN_BUZZER
-  if (strcmp(command, "get buzzer") == 0) {
-    sprintf(reply, "> %s", _prefs.buzzer_quiet ? "off" : "on");
-    return true;
-  }
-  if (memcmp(command, "set buzzer ", 11) == 0) {
-    bool enabled;
-    if (ArgParser::parseOnOff(&command[11], enabled)) {
-      _prefs.buzzer_quiet = !enabled;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: state must be on or off");
-    }
+  bool buzzer = !_prefs.buzzer_quiet;
+  if (cmd.var("buzzer", buzzer)) {
+    if (cmd.isChanged()) _prefs.buzzer_quiet = !buzzer;
     return true;
   }
 #endif
 
-  if (memcmp(command, "set pin ", 8) == 0) {
+  if (cmd.isSet("pin")) {
     uint32_t pin;
     // zero, or a valid 6 digit pin (as CMD_SET_DEVICE_PIN)
-    if (ArgParser::parseUInt32(&command[8], 0, 999999, pin) && (pin == 0 || pin >= 100000)) {
+    if (ArgParser::parseUInt32(cmd.arg(), 0, 999999, pin) && (pin == 0 || pin >= 100000)) {
       _prefs.ble_pin = pin;
-      savePrefs();
-      sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+      cmd.ok("> pin is now %06lu", (unsigned long)pin);
     } else {
-      strcpy(reply, "Error, must be 0 or 100000-999999");
+      cmd.fail("Error, must be 0 or 100000-999999");
     }
     return true;
   }
-  if (strcmp(command, "set ble.name") == 0) {
-    _prefs.ble_name[0] = 0;
-    savePrefs();
-    sprintf(reply, "> BLE name reset to %s%s (reboot to apply)", BLE_NAME_PREFIX, _prefs.node_name);
-    return true;
-  }
-  if (memcmp(command, "set ble.name ", 13) == 0) {
-    if (AdvertDataParser::isValidName(&command[13])) {
-      StrHelper::strncpy(_prefs.ble_name, &command[13], sizeof(_prefs.ble_name));
-      savePrefs();
-      sprintf(reply, "> BLE name is now %s (reboot to apply)", _prefs.ble_name);
-    } else {
-      strcpy(reply, "Error, bad chars");
-    }
-    return true;
-  }
-  if (strcmp(command, "get ble.name") == 0) {
+
+  if (cmd.isGet("ble.name")) {
     if (_prefs.ble_name[0]) {
-      sprintf(reply, "> %s", _prefs.ble_name);
+      cmd.replyf("> %s", _prefs.ble_name);
     } else {
-      sprintf(reply, "> %s%s", BLE_NAME_PREFIX, _prefs.node_name);
+      cmd.replyf("> %s%s", BLE_NAME_PREFIX, _prefs.node_name);
+    }
+    return true;
+  }
+  if (cmd.isSet("ble.name")) {
+    if (cmd.text() == NULL) {
+      _prefs.ble_name[0] = 0;
+      cmd.ok("> BLE name reset to %s%s (reboot to apply)", BLE_NAME_PREFIX, _prefs.node_name);
+    } else if (AdvertDataParser::isValidName(cmd.text())) {
+      StrHelper::strncpy(_prefs.ble_name, cmd.text(), sizeof(_prefs.ble_name));
+      cmd.ok("> BLE name is now %s (reboot to apply)", _prefs.ble_name);
+    } else {
+      cmd.fail("Error, bad chars");
     }
     return true;
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
-  if (memcmp(command, "set wifi.ssid ", 14) == 0) {
-    StrHelper::strncpy(_prefs.wifi_ssid, &command[14], sizeof(_prefs.wifi_ssid));
-    savePrefs();
-    sprintf(reply, "> wifi.ssid is now %s (set wifi.pwd too, then reboot)", _prefs.wifi_ssid);
+  if (cmd.isGet("wifi.ssid")) {
+    cmd.replyf("> %s", _prefs.getWifiSSID()[0] ? _prefs.getWifiSSID() : "(not set)");
     return true;
   }
-  if (memcmp(command, "set wifi.pwd ", 13) == 0) {
-    StrHelper::strncpy(_prefs.wifi_pwd, &command[13], sizeof(_prefs.wifi_pwd));
-    savePrefs();
-    strcpy(reply, "> wifi.pwd updated (reboot to apply)");
-    return true;
-  }
-  if (strcmp(command, "get wifi.pwd") == 0) {
-    sprintf(reply, "> %s", _prefs.wifi_pwd);
-    return true;
-  }
-  if (strcmp(command, "set wifi.clear") == 0) {
-    _prefs.wifi_ssid[0] = 0;
-    _prefs.wifi_pwd[0] = 0;
-    savePrefs();
-    strcpy(reply, "> wifi config cleared (reboot to apply)");
-    return true;
-  }
-  if (strcmp(command, "get wifi.ssid") == 0) {
-    sprintf(reply, "> %s", _prefs.getWifiSSID()[0] ? _prefs.getWifiSSID() : "(not set)");
-    return true;
-  }
-  if (memcmp(command, "set wifi.enabled ", 17) == 0) {
-    if (ArgParser::parse01(&command[17], _prefs.wifi_enabled)) {
-      savePrefs();
-      sprintf(reply, "> wifi.enabled is now %d (reboot to apply)", _prefs.wifi_enabled);
+  if (cmd.isSet("wifi.ssid")) {
+    if (cmd.text() == NULL) {
+      cmd.fail("Error, missing value");
     } else {
-      strcpy(reply, "Error, must be 0 or 1");
+      StrHelper::strncpy(_prefs.wifi_ssid, cmd.text(), sizeof(_prefs.wifi_ssid));
+      cmd.ok("> wifi.ssid is now %s (set wifi.pwd too, then reboot)", _prefs.wifi_ssid);
     }
     return true;
   }
-  if (strcmp(command, "get wifi.enabled") == 0) {
-    sprintf(reply, "> %d", _prefs.wifi_enabled);
+  if (cmd.isGet("wifi.pwd")) {
+    cmd.replyf("> %s", _prefs.wifi_pwd);
     return true;
   }
-  if (strcmp(command, "get wifi.status") == 0) {
-    strcpy(reply, WiFi.status() == WL_CONNECTED ? "> connected" : "> disconnected");
-    return true;
-  }
-  if (strcmp(command, "get wifi.ip") == 0) {
-    if (WiFi.status() == WL_CONNECTED) {
-      sprintf(reply, "> %s", WiFi.localIP().toString().c_str());
+  if (cmd.isSet("wifi.pwd")) {
+    if (cmd.text() == NULL) {
+      cmd.fail("Error, missing value");
     } else {
-      strcpy(reply, "> (not connected)");
+      StrHelper::strncpy(_prefs.wifi_pwd, cmd.text(), sizeof(_prefs.wifi_pwd));
+      cmd.ok("> wifi.pwd updated (reboot to apply)");
+    }
+    return true;
+  }
+  if (cmd.is("set wifi.clear")) {
+    _prefs.wifi_ssid[0] = 0;
+    _prefs.wifi_pwd[0] = 0;
+    cmd.ok("> wifi config cleared (reboot to apply)");
+    return true;
+  }
+  if (cmd.var("wifi.enabled", _prefs.wifi_enabled, 0, 1, "Error, must be 0 or 1")) {
+    if (cmd.isChanged()) cmd.ok("> wifi.enabled is now %d (reboot to apply)", _prefs.wifi_enabled);
+    return true;
+  }
+  if (cmd.isGet("wifi.status")) {
+    cmd.replyf(WiFi.status() == WL_CONNECTED ? "> connected" : "> disconnected");
+    return true;
+  }
+  if (cmd.isGet("wifi.ip")) {
+    if (WiFi.status() == WL_CONNECTED) {
+      cmd.replyf("> %s", WiFi.localIP().toString().c_str());
+    } else {
+      cmd.replyf("> (not connected)");
     }
     return true;
   }
 #endif
 
-  if (strcmp(command, "board") == 0) {
-    strcpy(reply, board.getManufacturerName());
+  if (cmd.is("board")) {
+    cmd.replyf("%s", board.getManufacturerName());
+    return true;
+  }
+  if (cmd.is("ver")) {
+    cmd.replyf("%s (Build: %s)", FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
     return true;
   }
 
-  if (strcmp(command, "ver") == 0) {
-    sprintf(reply, "%s (Build: %s)", FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
-    return true;
-  }
-
-  if (memcmp(command, "set adc.multiplier ", 19) == 0) {   // same as CommonCLI
-    float mult;
-    if (!ArgParser::parseFloat(&command[19], 0.0f, 10.0f, mult)) {
-      strcpy(reply, "Error, must be from 0 to 10");
-    } else if (board.setAdcMultiplier(mult)) {
-      _prefs.adc_multiplier = mult;
-      savePrefs();
-      if (mult == 0.0f) {
-        strcpy(reply, "OK - using default board multiplier");
-      } else {
-        sprintf(reply, "OK - multiplier set to %.3f", mult);
-      }
-    } else {
-      strcpy(reply, "Error: unsupported");
-    }
-    return true;
-  }
-  if (strcmp(command, "get adc.multiplier") == 0) {
+  if (cmd.isGet("adc.multiplier")) {
     float mult = board.getAdcMultiplier();
     if (mult == 0.0f) {
-      strcpy(reply, "Error: unsupported");
+      cmd.fail("Error: unsupported");
     } else {
-      sprintf(reply, "> %.3f", mult);
+      cmd.replyf("> %.3f", mult);
+    }
+    return true;
+  }
+  if (cmd.isSet("adc.multiplier")) {   // same as CommonCLI
+    float mult;
+    if (!ArgParser::parseFloat(cmd.arg(), 0.0f, 10.0f, mult)) {
+      cmd.fail("Error, must be from 0 to 10");
+    } else if (!board.setAdcMultiplier(mult)) {
+      cmd.fail("Error: unsupported");
+    } else {
+      _prefs.adc_multiplier = mult;
+      if (mult == 0.0f) {
+        cmd.ok("OK - using default board multiplier");
+      } else {
+        cmd.ok("OK - multiplier set to %.3f", mult);
+      }
     }
     return true;
   }
 
-  if (strcmp(command, "get tz.offset") == 0) {
+  if (cmd.isGet("tz.offset")) {
     float q = _prefs.tz_offset * 4;
-    sprintf(reply, (q == (int)q && ((int)q & 1)) ? "> %.2f" : "> %.1f", _prefs.tz_offset);
+    cmd.replyf((q == (int)q && ((int)q & 1)) ? "> %.2f" : "> %.1f", _prefs.tz_offset);
     return true;
   }
-  if (memcmp(command, "set tz.offset ", 14) == 0) {
-    if (!ArgParser::parseFloat(&command[14], -12, 14, _prefs.tz_offset)) {
-      strcpy(reply, "Error, must be from -12 to +14");
-    } else {
-      savePrefs();
-      strcpy(reply, "OK");
-    }
-    return true;
-  }
+  if (cmd.var("tz.offset", _prefs.tz_offset, -12, 14, "Error, must be from -12 to +14")) return true;
+
 #ifdef DISPLAY_CLASS
-  if (const char* arg = ArgParser::commandArg(command, "set ui.show_clock")) {
-    if (ArgParser::parse01(arg, _prefs.ui_show_clock)) {
-      savePrefs();
-      sprintf(reply, "> now %d", _prefs.ui_show_clock);
+  if (uiFlag(cmd, "ui.show_clock", _prefs.ui_show_clock)) return true;
+  if (uiFlag(cmd, "ui.backlight_on_keys", _prefs.ui_backlight_on_keys)) return true;
+  if (uiFlag(cmd, "ui.backlight_on_msgs", _prefs.ui_backlight_on_msgs)) return true;
+  if (uiFlag(cmd, "ui.auto_off_blank", _prefs.ui_auto_off_blank)) return true;
+  if (uiFlag(cmd, "ui.auto_off_keep_msgs", _prefs.ui_auto_off_keep_msgs)) return true;
+  if (uiFlag(cmd, "ui.nd_name", _prefs.ui_nd_name)) {
+    if (cmd.isChanged()) cmd.ok("> ui.nd_name is now %d", _prefs.ui_nd_name);
+    return true;
+  }
+  if (cmd.var("ui.max_partial", _prefs.ui_max_partial, 0, 255)) {
+    if (cmd.isChanged()) cmd.ok("> now %d (applied at next screen wakeup)", _prefs.ui_max_partial);
+    return true;
+  }
+
+  if (cmd.var("ui.auto_off_delay", _prefs.ui_auto_off_delay, 0, MAX_UI_DELAY_SECS)) {
+    if (cmd.isGet()) {
+      cmd.replyf("> %lu seconds", (unsigned long)_prefs.ui_auto_off_delay);
+    } else if (cmd.isChanged()) {
+      cmd.ok("> now %lu seconds", (unsigned long)_prefs.ui_auto_off_delay);
+    }
+    return true;
+  }
+
+  if (cmd.isGet("ui.backlight_delay") || cmd.isSet("ui.backlight_delay")) {
+    int32_t secs = _prefs.ui_backlight_delay;
+    if (cmd.isSet()) {
+      if (!ArgParser::parseInt32(cmd.arg(), -MAX_UI_DELAY_SECS, MAX_UI_DELAY_SECS, secs)) {
+        cmd.replyf("Error, must be from -2 to %d", (int)MAX_UI_DELAY_SECS);
+        return true;
+      }
+      _prefs.ui_backlight_delay = secs;
+      cmd.ok();
+    }
+    const char* now = cmd.isSet() ? "now " : "";
+    if (secs >= 0) {
+      cmd.replyf("> %s%ld seconds", now, (long)secs);
     } else {
-      strcpy(reply, "Error, must be 0 or 1");
+      cmd.replyf("> %s%s", now, secs == -1 ? "always on (-1)" : "disabled (<-1)");
     }
     return true;
   }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_delay")) {
-    if (ArgParser::parseUInt32(arg, 0, MAX_UI_DELAY_SECS, _prefs.ui_auto_off_delay)) {
-      savePrefs();
-      sprintf(reply, "> now %d seconds", _prefs.ui_auto_off_delay);
-    } else {
-      sprintf(reply, "Error, must be 0-%d", (int)MAX_UI_DELAY_SECS);
-    }
+
+  if (cmd.isGet("ui.gps_action")) {
+    cmd.replyf("> %s", _prefs.ui_gps_action ? "once" : "toggle");
     return true;
   }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_delay")) {
-    if (!ArgParser::parseInt32(arg, -MAX_UI_DELAY_SECS, MAX_UI_DELAY_SECS, _prefs.ui_backlight_delay)) {
-      sprintf(reply, "Error, must be from -2 to %d", (int)MAX_UI_DELAY_SECS);
-      return true;
-    }
-    savePrefs();
-    if (_prefs.ui_backlight_delay >= 0)    
-      sprintf(reply, "> now %d seconds", _prefs.ui_backlight_delay);
-    else if (_prefs.ui_backlight_delay == -1)
-      sprintf(reply, "> now always on (-1)");
-    else
-      sprintf(reply, "> now disabled (<-1)");
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_on_keys")) {
-    if (ArgParser::parse01(arg, _prefs.ui_backlight_on_keys)) {
-      savePrefs();
-      sprintf(reply, "> now %d", _prefs.ui_backlight_on_keys);
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_on_msgs")) {
-    if (ArgParser::parse01(arg, _prefs.ui_backlight_on_msgs)) {
-      savePrefs();
-      sprintf(reply, "> now %d", _prefs.ui_backlight_on_msgs);
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_blank")) {
-    if (ArgParser::parse01(arg, _prefs.ui_auto_off_blank)) {
-      savePrefs();
-      sprintf(reply, "> now %d", _prefs.ui_auto_off_blank);
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_keep_msgs")) {
-    if (ArgParser::parse01(arg, _prefs.ui_auto_off_keep_msgs)) {
-      savePrefs();
-      sprintf(reply, "> now %d", _prefs.ui_auto_off_keep_msgs);
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.max_partial")) {
-    if (ArgParser::parseUInt(arg, 0, 255, _prefs.ui_max_partial)) {
-      savePrefs();
-      sprintf(reply, "> now %d (applied at next screen wakeup)", _prefs.ui_max_partial);
-    } else {
-      strcpy(reply, "Error, must be 0-255");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.nd_name")) {
-    if (ArgParser::parse01(arg, _prefs.ui_nd_name)) {
-      savePrefs();
-      sprintf(reply, "> ui.nd_name is now %d", _prefs.ui_nd_name);
-    } else {
-      strcpy(reply, "Error, must be 0 or 1");
-    }
-    return true;
-  }
-  if (const char* arg = ArgParser::commandArg(command, "set ui.gps_action")) {
+  if (cmd.isSet("ui.gps_action")) {
+    const char* arg = cmd.arg();
     bool once = ArgParser::isWord(arg, "once") || ArgParser::isWord(arg, "trigger") || ArgParser::isWord(arg, "1");
     if (once || ArgParser::isWord(arg, "toggle") || ArgParser::isWord(arg, "0")) {
       _prefs.ui_gps_action = once ? 1 : 0;
-      savePrefs();
-      sprintf(reply, "> now %s", _prefs.ui_gps_action ? "once" : "toggle");
+      cmd.ok("> now %s", once ? "once" : "toggle");
     } else {
-      strcpy(reply, "Error, must be toggle or once");
+      cmd.fail("Error, must be toggle or once");
     }
-    return true;
-  }
-  if (memcmp(command, "get ui.gps_action", 17) == 0) {
-    sprintf(reply, "> %s", _prefs.ui_gps_action ? "once" : "toggle");
-    return true;
-  }
-  if (memcmp(command, "get ui.show_clock", 17) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_show_clock);
-    return true;
-  }
-  if (memcmp(command, "get ui.auto_off_delay", 21) == 0) {
-    sprintf(reply, "> %d seconds", _prefs.ui_auto_off_delay);
-    return true;
-  }
-  if (memcmp(command, "get ui.backlight_delay", 22) == 0) {
-    if (_prefs.ui_backlight_delay >= 0)    
-      sprintf(reply, "> %d seconds", _prefs.ui_backlight_delay);
-    else if (_prefs.ui_backlight_delay == -1)
-      sprintf(reply, "> always on (-1)");
-    else
-      sprintf(reply, "> disabled (<-1)");
-    return true;
-  }
-  if (memcmp(command, "get ui.backlight_on_keys", 24) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_backlight_on_keys);
-    return true;
-  }
-  if (memcmp(command, "get ui.backlight_on_msgs", 24) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_backlight_on_msgs);
-    return true;
-  }
-  if (memcmp(command, "get ui.auto_off_blank", 21) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_auto_off_blank);
-    return true;
-  }
-  if (memcmp(command, "get ui.auto_off_keep_msgs", 25) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_auto_off_keep_msgs);
-    return true;
-  }
-  if (memcmp(command, "get ui.max_partial", 18) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_max_partial);
-    return true;
-  }
-  if (memcmp(command, "get ui.nd_name", 14) == 0) {
-    sprintf(reply, "> %d", _prefs.ui_nd_name);
     return true;
   }
 #endif
