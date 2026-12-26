@@ -160,6 +160,16 @@ static Adafruit_VL53L0X VL53L0X;
 static RAK12035_SoilMoisture RAK12035;
 #endif
 
+#if ENV_INCLUDE_DS18B20
+#ifndef TELEM_DS18B20_PIN
+#error "ENV_INCLUDE_DS18B20 requires TELEM_DS18B20_PIN (OneWire data pin), there is no safe default"
+#endif
+#include <OneWire.h>
+#include <DallasTemperature.h>
+static OneWire oneWire(TELEM_DS18B20_PIN);
+static DallasTemperature DS18B20(&oneWire);
+#endif
+
 // ============================================================
 // I2C bus scanner
 // Probes every valid address and records which ones ACK.
@@ -464,6 +474,26 @@ static void query_veml7700(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
+#if ENV_INCLUDE_DS18B20
+// OneWire bus, not I2C: not in SENSOR_TABLE. Each device on the bus gets its own channel.
+static uint8_t ds18b20_count = 0;
+static uint8_t init_ds18b20() {
+  DS18B20.begin();
+  DS18B20.setWaitForConversion(false);  // never block the main loop for the ~750 ms conversion
+  ds18b20_count = DS18B20.getDeviceCount();
+  if (ds18b20_count > 0) DS18B20.requestTemperatures();  // start the first conversion
+  return ds18b20_count;
+}
+static void query_ds18b20(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
+  // Reads the result of the previous conversion; the next one is started after the last device
+  // was read, so it runs in the background until the next query.
+  float temp = DS18B20.getTempCByIndex(sub_ch);
+  if (sub_ch + 1 >= ds18b20_count) DS18B20.requestTemperatures();
+  // 85 C is the power-on value: the conversion has not run yet
+  if (temp != DEVICE_DISCONNECTED_C && temp != 85.0f) lpp.addTemperature(ch, temp);
+}
+#endif
+
 #if ENV_INCLUDE_BME680_BSEC
 static void bsec_load_state() {
   using namespace Adafruit_LittleFS_Namespace;
@@ -667,6 +697,18 @@ bool EnvironmentSensorManager::begin() {
       _active_sensors[_active_sensor_count++] = { def.query, sub };
     }
   }
+
+  #if ENV_INCLUDE_DS18B20
+  uint8_t ds_count = init_ds18b20();
+  if (ds_count == 0) {
+    MESH_DEBUG_PRINTLN("DS18B20 not detected on OneWire pin %d", TELEM_DS18B20_PIN);
+  } else {
+    MESH_DEBUG_PRINTLN("Found %d DS18B20 on OneWire pin %d", ds_count, TELEM_DS18B20_PIN);
+    for (uint8_t sub = 0; sub < ds_count && _active_sensor_count < MAX_ACTIVE_SENSORS; sub++) {
+      _active_sensors[_active_sensor_count++] = { query_ds18b20, sub };
+    }
+  }
+  #endif
 
   return true;
 }
