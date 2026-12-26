@@ -411,7 +411,9 @@ static uint8_t init_ina260(TwoWire* wire, uint8_t addr) {
   // devices. Only call it on an actual INA260 (die ID 0x227x).
   if (read_reg16(wire, addr, 0xFE) != 0x5449) return 0;
   if ((read_reg16(wire, addr, 0xFF) >> 4) != 0x227) return 0;
-  return INA260.begin(addr, wire) ? 1 : 0;
+  if (INA260.begin(addr, wire)) return 1;
+  wire->begin();  // the bus may be off now, see above
+  return 0;
 }
 static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
   lpp.addVoltage(ch, INA260.readBusVoltage() / 1000.0f);
