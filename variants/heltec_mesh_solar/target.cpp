@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "target.h"
+#include <helpers/ArgParser.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/sensors/MicroNMEALocationProvider.h>
 
@@ -94,10 +95,12 @@ const char* SolarSensorManager::getSettingValue(int i) const {
 
 bool SolarSensorManager::setSettingValue(const char* name, const char* value) {
   if (gps_detected && strcmp(name, "gps") == 0) {
-    if (strcmp(value, "0") == 0) {
-      stop_gps();
-    } else {
+    bool enabled;
+    if (!ArgParser::parseBool(value, enabled)) return false;
+    if (enabled) {
       start_gps();
+    } else {
+      stop_gps();
     }
     return true;
   }

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "target.h"
+#include <helpers/ArgParser.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/sensors/MicroNMEALocationProvider.h>
 #include <helpers/sensors/NmeaGpsDriver.h>
@@ -86,10 +87,12 @@ const char* ThinkNodeM1SensorManager::getSettingValue(int i) const {
 
 bool ThinkNodeM1SensorManager::setSettingValue(const char* name, const char* value) {
   if (strcmp(name, "gps") == 0) {
-    if (strcmp(value, "0") == 0) {
-      stop_gps();
-    } else {
+    bool enabled;
+    if (!ArgParser::parseBool(value, enabled)) return false;
+    if (enabled) {
       start_gps();
+    } else {
+      stop_gps();
     }
     return true;
   }
