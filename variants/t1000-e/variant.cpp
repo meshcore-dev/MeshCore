@@ -47,7 +47,7 @@ const uint32_t g_ADigitalPinMap[PINS_COUNT + 1] =
   34, // P1.02
   35, // P1.03, EXT_CHRG_DETECT
   36, // P1.04
-  37, // P1.05, LR1110_EN
+  37, // P1.05, BUZZER_EN
   38, // P1.06, 3V3_EN PWR TO SENSORS
   39, // P1.07, PIN_3V3_ACC_EN
   40, // P1.08, PIN_SPI_MISO
