@@ -94,6 +94,96 @@ TEST(CliCommand, FloatAndOnOffVars) {
   EXPECT_STREQ("> on", reply);
 }
 
+TEST(CliCommand, WiderVars) {
+  char reply[160] = "";
+  uint32_t baud = 115200;
+  uint16_t delay = 500;
+  double lat = 48.5;
+  CliCommand get("get bridge.baud", reply, sizeof(reply));
+  EXPECT_TRUE(get.var("bridge.baud", baud, 9600, 115200));
+  EXPECT_STREQ("> 115200", reply);
+  CliCommand set_delay("set bridge.delay 10000", reply, sizeof(reply));
+  EXPECT_TRUE(set_delay.var("bridge.delay", delay, 0, 10000));
+  EXPECT_EQ(10000, delay);
+  CliCommand bad_delay("set bridge.delay 65537", reply, sizeof(reply));
+  EXPECT_TRUE(bad_delay.var("bridge.delay", delay, 0, 10000));
+  EXPECT_FALSE(bad_delay.isChanged());
+  EXPECT_EQ(10000, delay);
+  CliCommand set_lat("set lat -90", reply, sizeof(reply));
+  EXPECT_TRUE(set_lat.var("lat", lat, -90, 90));
+  EXPECT_EQ(-90, lat);
+  CliCommand bad_lat("set lat 90.1", reply, sizeof(reply));
+  EXPECT_TRUE(bad_lat.var("lat", lat, -90, 90));
+  EXPECT_EQ(-90, lat);
+  EXPECT_STREQ("Error, must be from -90 to 90", reply);
+}
+
+TEST(CliCommand, Commands) {
+  char reply[160] = "";
+  CliCommand reboot("reboot ", reply, sizeof(reply));
+  EXPECT_TRUE(reboot.is("reboot"));
+  EXPECT_FALSE(reboot.is("re"));
+  CliCommand junk("rebootx", reply, sizeof(reply));
+  EXPECT_FALSE(junk.is("reboot"));
+  CliCommand args("time 5", reply, sizeof(reply));
+  EXPECT_FALSE(args.is("time"));
+  EXPECT_FALSE(args.isCommand("tim"));
+  EXPECT_TRUE(args.isCommand("time"));
+  EXPECT_STREQ("5", args.arg());
+}
+
+TEST(CliCommand, TextKeepsSpacesAndTellsMissingFromEmpty) {
+  char reply[160] = "";
+  CliCommand spaces("set name  a b ", reply, sizeof(reply));
+  EXPECT_TRUE(spaces.isSet("name"));
+  EXPECT_STREQ(" a b ", spaces.text());
+  CliCommand empty("set name ", reply, sizeof(reply));
+  EXPECT_TRUE(empty.isSet("name"));
+  EXPECT_STREQ("", empty.text());
+  CliCommand missing("set name", reply, sizeof(reply));
+  EXPECT_TRUE(missing.isSet("name"));
+  EXPECT_EQ(nullptr, missing.text());
+}
+
+TEST(CliCommand, Options) {
+  const char* names = "none|share|prefs";
+  char reply[160] = "";
+  uint8_t value = 2;
+  CliCommand get("get advert.loc", reply, sizeof(reply));
+  EXPECT_TRUE(get.option("advert.loc", value, names, "bad"));
+  EXPECT_STREQ("> prefs", reply);
+  value = 3;
+  EXPECT_TRUE(get.option("advert.loc", value, names, "bad"));
+  EXPECT_STREQ("bad", reply);
+
+  CliCommand set("set advert.loc share ", reply, sizeof(reply));
+  EXPECT_TRUE(set.option("advert.loc", value, names, "bad"));
+  EXPECT_TRUE(set.isChanged());
+  EXPECT_EQ(1, value);
+  EXPECT_STREQ("OK", reply);
+
+  const char* bad[] = { "set advert.loc", "set advert.loc shar", "set advert.loc shares", "set advert.loc none|share",
+                        "set advert.loc |", "set advert.loc share x" };
+  for (const char* command : bad) {
+    CliCommand cmd(command, reply, sizeof(reply));
+    EXPECT_TRUE(cmd.option("advert.loc", value, names, "bad")) << command;
+    EXPECT_FALSE(cmd.isChanged()) << command;
+    EXPECT_EQ(1, value) << command;
+    EXPECT_STREQ("bad", reply) << command;
+  }
+}
+
+TEST(CliCommand, OkAndFail) {
+  char reply[160] = "";
+  CliCommand cmd("set x 1", reply, sizeof(reply));
+  cmd.ok("OK - %d", 5);
+  EXPECT_TRUE(cmd.isChanged());
+  EXPECT_STREQ("OK - 5", reply);
+  cmd.fail("100%s");
+  EXPECT_FALSE(cmd.isChanged());
+  EXPECT_STREQ("100%s", reply);
+}
+
 TEST(CliCommand, ReplyIsBounded) {
   char buf[10];
   memset(buf, 'x', sizeof(buf));
