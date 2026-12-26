@@ -681,7 +681,9 @@ bool EnvironmentSensorManager::querySensors(uint8_t requester_permissions, Cayen
   next_available_channel = TELEM_CHANNEL_SELF + 1;
 
   #if ENV_INCLUDE_GPS
-  if (requester_permissions & TELEM_PERM_LOCATION && _location->isGpsOn()) {
+  // Answer with the stored position even when GPS is off; (0, 0) means no position was set.
+  if ((requester_permissions & TELEM_PERM_LOCATION) &&
+      (_location->isGpsOn() || node_lat != 0 || node_lon != 0)) {
     telemetry.addGPS(TELEM_CHANNEL_SELF, node_lat, node_lon, node_altitude);
   }
   #endif
