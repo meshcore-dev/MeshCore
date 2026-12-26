@@ -36,8 +36,8 @@ Connect the sensor's logic supply to **3.3 V** and use a common ground:
 
 PB7/PB8 are the alternate I2C1 pins exposed on the board headers. The default
 STM32 I2C pins, PA9/PA10, are reserved for USB serial. The OLED uses SPI.
-The sensor is detected at startup at address **0x40**; to use another address,
-override `TELEM_INA219_ADDRESS` in the build flags. An absent sensor produces no
+The sensor is detected at startup at any address from **0x40** to **0x4F**; to
+only look at one, set `TELEM_INA219_ADDRESS` in the build flags. An absent sensor produces no
 additional telemetry. The base builds do not initialize I2C or include the driver.
 
 The measurement terminals (VIN+ and VIN-) go in series with the positive supply
