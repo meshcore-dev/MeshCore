@@ -23,8 +23,8 @@ void TimeSeriesData::calcMinMaxAvg(mesh::RTCClock* clock, uint32_t start_secs_ag
   while (n > 0) {
     n--;
     i = (i + num_slots - 1) % num_slots;  // go back by one
-    if (ago >= end_secs_ago && ago < start_secs_ago) {   // filter by the desired time range
-      float v = data[i];
+    float v = data[i];
+    if (ago >= end_secs_ago && ago < start_secs_ago && !isnan(v)) {   // filter by the desired time range, skip slots with no data
       num_values++;
       total += v;
       if (num_values == 1) {

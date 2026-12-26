@@ -15,12 +15,15 @@ class TimeSeriesData {
   uint32_t interval_secs;
 
 public:
-  TimeSeriesData(float* array, int num, uint32_t secs) : num_slots(num), data(array), last_timestamp(0), next(0), interval_secs(secs) { 
-    memset(data, 0, sizeof(float)*num);
+  TimeSeriesData(float* array, int num, uint32_t secs) : num_slots(num), data(array), interval_secs(secs) { 
+    reset();
   }
-  TimeSeriesData(int num, uint32_t secs) : num_slots(num), last_timestamp(0), next(0), interval_secs(secs) {
-    data = new float[num];
-    memset(data, 0, sizeof(float)*num);
+  TimeSeriesData(int num, uint32_t secs) : TimeSeriesData(new float[num], num, secs) { }
+
+  void reset() {
+    for (int i = 0; i < num_slots; i++) data[i] = NAN;   // NAN = no data
+    next = 0;
+    last_timestamp = 0;
   }
 
   void recordData(mesh::RTCClock* clock, float value);

@@ -88,7 +88,6 @@ public:
       case LPP_TEMPERATURE:
       case LPP_CONCENTRATION:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
       case LPP_ALTITUDE:
       case LPP_VOLTAGE:
       case LPP_CURRENT:
@@ -111,14 +110,15 @@ public:
         return 100;
       case LPP_TEMPERATURE:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
         return 10;
+      case LPP_RELATIVE_HUMIDITY:
+        return LPP_RELATIVE_HUMIDITY_MULT;
     }
     return 1;
   }
 
   static bool isSigned(uint8_t type) {
-    return type == LPP_ALTITUDE || type == LPP_TEMPERATURE || type == LPP_GYROMETER ||
+    return type == LPP_ALTITUDE || type == LPP_TEMPERATURE || type == LPP_GYROMETER || type == LPP_VOLTAGE || type == LPP_CURRENT ||
         type == LPP_ANALOG_INPUT || type == LPP_ANALOG_OUTPUT || type == LPP_GPS || type == LPP_ACCELEROMETER;
   }
 
@@ -144,8 +144,8 @@ public:
     bool sign = value < 0;
     if (sign) value = -value;
 
-    // get value to store
-    uint32_t v = value * multiplier;
+    // get value to store, rounded to the nearest step
+    uint32_t v = value * multiplier + 0.5f;
 
     // format an uint32_t as if it was an int32_t
     if (is_signed & sign) {
