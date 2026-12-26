@@ -2,9 +2,45 @@
 
 #include <Arduino.h>
 #include <MeshCore.h>
+#include <helpers/ArduinoHelpers.h>
 #include <helpers/KeyValueStore.h>
 
 #if defined(NRF52_PLATFORM)
+
+// noinit variables survive watchdog, soft, pin, and lockup resets (RAM retained).
+// Lost on power-on and System OFF (magic check handles this).
+extern uint32_t _noinit_backup_time __attribute__((section(".noinit")));
+extern uint32_t _noinit_backup_magic __attribute__((section(".noinit")));
+#define NRF52_BACKUP_MAGIC  0xAA55CC33
+#define NRF52_TIME_MIN      1772323200  // 1 Mar 2026
+
+class NRF52RTCClock : public mesh::RTCClock {
+  uint32_t base_time;
+  MonotonicMillis elapsed;   // wrap-safe, unlike millis() on nRF52
+public:
+  NRF52RTCClock() {
+    if (_noinit_backup_magic == NRF52_BACKUP_MAGIC && _noinit_backup_time > NRF52_TIME_MIN) {
+      base_time = _noinit_backup_time;
+    } else {
+      base_time = NRF52_TIME_MIN;
+    }
+  }
+  uint32_t getCurrentTime() override { return base_time + elapsed.getMillis() / 1000; }
+  void setCurrentTime(uint32_t time) override {
+    base_time = time;
+    elapsed.reset();
+    _noinit_backup_time = time;
+    _noinit_backup_magic = NRF52_BACKUP_MAGIC;
+  }
+  void tick() override {
+    elapsed.update();
+    uint32_t current = getCurrentTime();
+    if (current > NRF52_TIME_MIN && current != _noinit_backup_time) {
+      _noinit_backup_time = current;
+      _noinit_backup_magic = NRF52_BACKUP_MAGIC;
+    }
+  }
+};
 
 #ifdef NRF52_POWER_MANAGEMENT
 // Shutdown Reason Codes (stored in GPREGRET before SYSTEMOFF)
