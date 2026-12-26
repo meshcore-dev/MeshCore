@@ -1,5 +1,6 @@
 #include "MyMesh.h"
 #include <algorithm>
+#include <helpers/ArgParser.h>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
 
@@ -1388,17 +1389,17 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       *sp++ = 0;   // replace space with null terminator
 
       uint8_t pubkey[PUB_KEY_SIZE];
-      int hex_len = min(sp - hex, PUB_KEY_SIZE*2);
-      if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
-        uint8_t perms = atoi(sp);
-        if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
-          dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
-          strcpy(reply, "OK");
-        } else {
-          strcpy(reply, "Err - invalid params");
-        }
-      } else {
+      size_t key_len;
+      uint8_t perms = 0;   // blank permissions remove the entry
+      if (!ArgParser::parseHexBytes(hex, pubkey, sizeof(pubkey), key_len)) {
         strcpy(reply, "Err - bad pubkey");
+      } else if (!ArgParser::isBlank(sp) && !ArgParser::parseUInt(sp, 0, 255, perms)) {
+        strcpy(reply, "Err - bad params");
+      } else if (acl.applyPermissions(self_id, pubkey, key_len, perms)) {
+        dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
+        strcpy(reply, "OK");
+      } else {
+        strcpy(reply, "Err - invalid params");
       }
     }
   } else if (sender_timestamp == 0 && strcmp(command, "get acl") == 0) {

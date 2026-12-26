@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #endif
 #include <Mesh.h>
+#include <helpers/ArgParser.h>
 
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
@@ -2068,6 +2069,9 @@ void MyMesh::enterCLIRescue() {
   Serial.println("========= CLI Rescue =========");
 }
 
+// UI timers are in milliseconds, in 32 bits
+#define MAX_UI_DELAY_SECS   (INT32_MAX / 1000)
+
 bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   while (*command == ' ') command++; // skip leading spaces
 
@@ -2125,8 +2129,9 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
   if (memcmp(command, "set buzzer ", 11) == 0) {
-    if (strcmp(&command[11], "on") == 0 || strcmp(&command[11], "off") == 0) {
-      _prefs.buzzer_quiet = strcmp(&command[11], "off") == 0;
+    bool enabled;
+    if (ArgParser::parseOnOff(&command[11], enabled)) {
+      _prefs.buzzer_quiet = !enabled;
       savePrefs();
       strcpy(reply, "OK");
     } else {
@@ -2137,9 +2142,15 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #endif
 
   if (memcmp(command, "set pin ", 8) == 0) {
-    _prefs.ble_pin = atoi(&command[8]);
-    savePrefs();
-    sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+    uint32_t pin;
+    // zero, or a valid 6 digit pin (as CMD_SET_DEVICE_PIN)
+    if (ArgParser::parseUInt32(&command[8], 0, 999999, pin) && (pin == 0 || pin >= 100000)) {
+      _prefs.ble_pin = pin;
+      savePrefs();
+      sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+    } else {
+      strcpy(reply, "Error, must be 0 or 100000-999999");
+    }
     return true;
   }
   if (strcmp(command, "set ble.name") == 0) {
@@ -2196,9 +2207,12 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
   if (memcmp(command, "set wifi.enabled ", 17) == 0) {
-    _prefs.wifi_enabled = atoi(&command[17]) ? 1 : 0;
-    savePrefs();
-    sprintf(reply, "> wifi.enabled is now %d (reboot to apply)", _prefs.wifi_enabled);
+    if (ArgParser::parse01(&command[17], _prefs.wifi_enabled)) {
+      savePrefs();
+      sprintf(reply, "> wifi.enabled is now %d (reboot to apply)", _prefs.wifi_enabled);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
   if (strcmp(command, "get wifi.enabled") == 0) {
@@ -2230,8 +2244,8 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 
   if (memcmp(command, "set adc.multiplier ", 19) == 0) {   // same as CommonCLI
-    float mult = atof(&command[19]);
-    if (mult < 0.0f || mult > 10.0f) {
+    float mult;
+    if (!ArgParser::parseFloat(&command[19], 0.0f, 10.0f, mult)) {
       strcpy(reply, "Error, must be from 0 to 10");
     } else if (board.setAdcMultiplier(mult)) {
       _prefs.adc_multiplier = mult;
@@ -2262,31 +2276,38 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
   if (memcmp(command, "set tz.offset ", 14) == 0) {
-    float tz = atof(&command[14]);
-    if (tz < -12 || tz > 14) {
+    if (!ArgParser::parseFloat(&command[14], -12, 14, _prefs.tz_offset)) {
       strcpy(reply, "Error, must be from -12 to +14");
     } else {
-      _prefs.tz_offset = tz;
       savePrefs();
       strcpy(reply, "OK");
     }
     return true;
   }
 #ifdef DISPLAY_CLASS
-  if (memcmp(command, "set ui.show_clock", 17) == 0) {
-    _prefs.ui_show_clock = atoi(&command[17]) ? 1 : 0;
-    savePrefs();
-    sprintf(reply, "> now %d", _prefs.ui_show_clock);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.show_clock")) {
+    if (ArgParser::parse01(arg, _prefs.ui_show_clock)) {
+      savePrefs();
+      sprintf(reply, "> now %d", _prefs.ui_show_clock);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.auto_off_delay", 21) == 0) {
-    _prefs.ui_auto_off_delay = atoi(&command[21]);
-    savePrefs();
-    sprintf(reply, "> now %d seconds", _prefs.ui_auto_off_delay);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_delay")) {
+    if (ArgParser::parseUInt32(arg, 0, MAX_UI_DELAY_SECS, _prefs.ui_auto_off_delay)) {
+      savePrefs();
+      sprintf(reply, "> now %d seconds", _prefs.ui_auto_off_delay);
+    } else {
+      sprintf(reply, "Error, must be 0-%d", (int)MAX_UI_DELAY_SECS);
+    }
     return true;
   }
-  if (memcmp(command, "set ui.backlight_delay", 22) == 0) {
-    _prefs.ui_backlight_delay = atoi(&command[22]);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_delay")) {
+    if (!ArgParser::parseInt32(arg, -MAX_UI_DELAY_SECS, MAX_UI_DELAY_SECS, _prefs.ui_backlight_delay)) {
+      sprintf(reply, "Error, must be from -2 to %d", (int)MAX_UI_DELAY_SECS);
+      return true;
+    }
     savePrefs();
     if (_prefs.ui_backlight_delay >= 0)    
       sprintf(reply, "> now %d seconds", _prefs.ui_backlight_delay);
@@ -2296,48 +2317,69 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
       sprintf(reply, "> now disabled (<-1)");
     return true;
   }
-  if (memcmp(command, "set ui.backlight_on_keys", 24) == 0) {
-    _prefs.ui_backlight_on_keys = atoi(&command[24]);
-    savePrefs();
-    sprintf(reply, "> now %d", _prefs.ui_backlight_on_keys);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_on_keys")) {
+    if (ArgParser::parse01(arg, _prefs.ui_backlight_on_keys)) {
+      savePrefs();
+      sprintf(reply, "> now %d", _prefs.ui_backlight_on_keys);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.backlight_on_msgs", 24) == 0) {
-    _prefs.ui_backlight_on_msgs = atoi(&command[24]);
-    savePrefs();
-    sprintf(reply, "> now %d", _prefs.ui_backlight_on_msgs);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.backlight_on_msgs")) {
+    if (ArgParser::parse01(arg, _prefs.ui_backlight_on_msgs)) {
+      savePrefs();
+      sprintf(reply, "> now %d", _prefs.ui_backlight_on_msgs);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.auto_off_blank", 21) == 0) {
-    _prefs.ui_auto_off_blank = atoi(&command[21]);
-    savePrefs();
-    sprintf(reply, "> now %d", _prefs.ui_auto_off_blank);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_blank")) {
+    if (ArgParser::parse01(arg, _prefs.ui_auto_off_blank)) {
+      savePrefs();
+      sprintf(reply, "> now %d", _prefs.ui_auto_off_blank);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.auto_off_keep_msgs", 25) == 0) {
-    _prefs.ui_auto_off_keep_msgs = atoi(&command[25]);
-    savePrefs();
-    sprintf(reply, "> now %d", _prefs.ui_auto_off_keep_msgs);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.auto_off_keep_msgs")) {
+    if (ArgParser::parse01(arg, _prefs.ui_auto_off_keep_msgs)) {
+      savePrefs();
+      sprintf(reply, "> now %d", _prefs.ui_auto_off_keep_msgs);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.max_partial", 18) == 0) {
-    _prefs.ui_max_partial = atoi(&command[18]);
-    savePrefs();
-    sprintf(reply, "> now %d (applied at next screen wakeup)", _prefs.ui_max_partial);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.max_partial")) {
+    if (ArgParser::parseUInt(arg, 0, 255, _prefs.ui_max_partial)) {
+      savePrefs();
+      sprintf(reply, "> now %d (applied at next screen wakeup)", _prefs.ui_max_partial);
+    } else {
+      strcpy(reply, "Error, must be 0-255");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.nd_name", 14) == 0) {
-    _prefs.ui_nd_name = atoi(&command[14]);
-    savePrefs();
-    sprintf(reply, "> ui.nd_name is now %d", _prefs.ui_nd_name);
+  if (const char* arg = ArgParser::commandArg(command, "set ui.nd_name")) {
+    if (ArgParser::parse01(arg, _prefs.ui_nd_name)) {
+      savePrefs();
+      sprintf(reply, "> ui.nd_name is now %d", _prefs.ui_nd_name);
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
-  if (memcmp(command, "set ui.gps_action", 17) == 0) {
-    const char* v = &command[17];
-    while (*v == ' ') v++;
-    _prefs.ui_gps_action = (memcmp(v, "once", 4) == 0 || memcmp(v, "trigger", 7) == 0 || *v == '1') ? 1 : 0;   // anything else: toggle
-    savePrefs();
-    sprintf(reply, "> now %s", _prefs.ui_gps_action ? "once" : "toggle");
+  if (const char* arg = ArgParser::commandArg(command, "set ui.gps_action")) {
+    bool once = ArgParser::isWord(arg, "once") || ArgParser::isWord(arg, "trigger") || ArgParser::isWord(arg, "1");
+    if (once || ArgParser::isWord(arg, "toggle") || ArgParser::isWord(arg, "0")) {
+      _prefs.ui_gps_action = once ? 1 : 0;
+      savePrefs();
+      sprintf(reply, "> now %s", _prefs.ui_gps_action ? "once" : "toggle");
+    } else {
+      strcpy(reply, "Error, must be toggle or once");
+    }
     return true;
   }
   if (memcmp(command, "get ui.gps_action", 17) == 0) {
