@@ -1,7 +1,6 @@
 #include "TBeam1WBoard.h"
+#include <helpers/ArgParser.h>
 
-#include <errno.h>
-#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -202,16 +201,10 @@ bool TBeam1WBoard::persistKey(const char* key, const char* value) {
   return _prefs && _prefs->setByKey(key, value);
 }
 
-bool TBeam1WBoard::parseIntArg(const char* text, int& value) {
-  if (!text || !*text) return false;
-  errno = 0;
-  char* end = nullptr;
-  long parsed = strtol(text, &end, 10);
-  if (errno == ERANGE || end == text || *end != '\0' || parsed < INT_MIN || parsed > INT_MAX) {
-    return false;
-  }
-  value = (int)parsed;
-  return true;
+bool TBeam1WBoard::persistInt(const char* key, int value) {
+  char text[12];
+  snprintf(text, sizeof(text), "%d", value);
+  return persistKey(key, text);
 }
 
 void TBeam1WBoard::loadFanPrefs() {
@@ -273,44 +266,44 @@ bool TBeam1WBoard::handleCommand(const char* command, uint32_t sender_timestamp,
   }
 
   if (strncmp(command, "set fan.lo ", 11) == 0) {
-    int lo;
+    int32_t lo;
     portENTER_CRITICAL(&_fan_mux);
     int hi_limit = _hi_c;
     portEXIT_CRITICAL(&_fan_mux);
-    if (!parseIntArg(&command[11], lo) || lo < 0 || lo >= hi_limit || lo > 100) {
+    if (!ArgParser::parseInt32(&command[11], 0, 100, lo) || lo >= hi_limit) {
       strcpy(reply, "Error: fan.lo must be 0..100 and < fan.hi");
-    } else if (!persistKey("fan_lo", &command[11])) {
+    } else if (!persistInt("fan_lo", lo)) {
       strcpy(reply, "Error: failed to save fan.lo");
     } else {
       portENTER_CRITICAL(&_fan_mux);
       _lo_c = lo;
       portEXIT_CRITICAL(&_fan_mux);
-      sprintf(reply, "OK - fan.lo %d", lo);
+      sprintf(reply, "OK - fan.lo %d", (int)lo);
     }
     return true;
   }
 
   if (strncmp(command, "set fan.hi ", 11) == 0) {
-    int hi;
+    int32_t hi;
     portENTER_CRITICAL(&_fan_mux);
     int lo_limit = _lo_c;
     portEXIT_CRITICAL(&_fan_mux);
-    if (!parseIntArg(&command[11], hi) || hi <= lo_limit || hi > 120) {
+    if (!ArgParser::parseInt32(&command[11], INT32_MIN, 120, hi) || hi <= lo_limit) {
       strcpy(reply, "Error: fan.hi must be > fan.lo and <= 120");
-    } else if (!persistKey("fan_hi", &command[11])) {
+    } else if (!persistInt("fan_hi", hi)) {
       strcpy(reply, "Error: failed to save fan.hi");
     } else {
       portENTER_CRITICAL(&_fan_mux);
       _hi_c = hi;
       portEXIT_CRITICAL(&_fan_mux);
-      sprintf(reply, "OK - fan.hi %d", hi);
+      sprintf(reply, "OK - fan.hi %d", (int)hi);
     }
     return true;
   }
 
   if (strncmp(command, "set fan ", 8) == 0) {
     const char* arg = &command[8];
-    if (strcmp(arg, "on") == 0) {
+    if (ArgParser::isWord(arg, "on")) {
       if (!persistKey("fan", "on")) {
         strcpy(reply, "Error: failed to save fan mode");
       } else {
@@ -320,7 +313,7 @@ bool TBeam1WBoard::handleCommand(const char* command, uint32_t sender_timestamp,
         portEXIT_CRITICAL(&_fan_mux);
         strcpy(reply, "OK - fan on");
       }
-    } else if (strcmp(arg, "off") == 0) {
+    } else if (ArgParser::isWord(arg, "off")) {
       if (!persistKey("fan", "off")) {
         strcpy(reply, "Error: failed to save fan mode");
       } else {
@@ -330,7 +323,7 @@ bool TBeam1WBoard::handleCommand(const char* command, uint32_t sender_timestamp,
         portEXIT_CRITICAL(&_fan_mux);
         strcpy(reply, "OK - fan off");
       }
-    } else if (strcmp(arg, "auto") == 0) {
+    } else if (ArgParser::isWord(arg, "auto")) {
       if (!persistKey("fan", "auto")) {
         strcpy(reply, "Error: failed to save fan mode");
       } else {

@@ -1,4 +1,5 @@
 #include "HeltecV4R8Board.h"
+#include <helpers/ArgParser.h>
 
 void HeltecV4R8Board::begin() {
   ESP32Board::begin();
@@ -120,14 +121,14 @@ bool HeltecV4R8Board::handleCommand(const char* command, uint32_t sender_timesta
   if (memcmp(command, "set radio.fem.rxgain ", 21) == 0) {
     if (!loRaFEMControl.isLnaCanControl()) {
       strcpy(reply, "Error: unsupported");
-    } else if (memcmp(&command[21], "on", 2) == 0) {
+    } else if (ArgParser::isWord(&command[21], "on")) {
       if (setLoRaFemLnaEnabled(true)) {
         if (_prefs) _prefs->setByKey("fem_rxgain", "1");
         strcpy(reply, "OK - LoRa FEM RX gain on");
       } else {
         strcpy(reply, "Error: failed to apply LoRa FEM RX gain");
       }
-    } else if (memcmp(&command[21], "off", 3) == 0) {
+    } else if (ArgParser::isWord(&command[21], "off")) {
       if (setLoRaFemLnaEnabled(false)) {
         if (_prefs) _prefs->setByKey("fem_rxgain", "0");
         strcpy(reply, "OK - LoRa FEM RX gain off");
