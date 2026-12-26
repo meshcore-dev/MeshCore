@@ -47,11 +47,28 @@ uint32_t RadioLibWrapper::getRngSeed() {
   return _radio->random(0x7FFFFFFF);
 }
 
-void RadioLibWrapper::setTxPower(int8_t dbm) {
-#if defined(USE_LR2021)
-  idle();
+#ifdef HAS_PA_MAPPING
+bool RadioLibWrapper::supportsTxPower(long dbm) const {
+#ifdef MAX_LORA_TX_POWER
+  constexpr int maxPower = MAX_LORA_TX_POWER;
+#else
+  constexpr int maxPower = LORA_TX_POWER;
 #endif
+  if (dbm < -9 || dbm > maxPower) return false;
+  const int8_t drive = radioDriveDbm(dbm);
+  return drive != PA_NO_DRIVE && _radio->checkOutputPower(drive, nullptr) == RADIOLIB_ERR_NONE;
+}
+#endif
+
+void RadioLibWrapper::setTxPower(int8_t dbm) {
+#ifdef HAS_PA_MAPPING
+  _requestedDbm = dbm;
+#else
+  #if defined(USE_LR2021)
+    idle();
+  #endif
   _radio->setOutputPower(dbm);
+#endif
 }
 
 void RadioLibWrapper::idle() {
@@ -167,6 +184,26 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
+#ifdef HAS_PA_MAPPING
+  // Never transmit at a stale drive if a saved limit cannot be met.
+  if ((state & ~STATE_INT_READY) == STATE_TX_WAIT) return false;
+  #ifdef LORA_PA_PROFILE
+    const int8_t drive = boardPaDrive(_requestedDbm, true);
+  #else
+    const int8_t drive = radioDriveDbm(_requestedDbm);
+  #endif
+  // The valid range can change with the radio band even at the same drive.
+  if (drive == PA_NO_DRIVE || _radio->checkOutputPower(drive, nullptr) != RADIOLIB_ERR_NONE) return false;
+  if (drive != _appliedDrive) {
+    if (_radio->standby() != RADIOLIB_ERR_NONE) return false;
+    state = STATE_IDLE;
+    if (_radio->setOutputPower(drive) != RADIOLIB_ERR_NONE) {
+      _appliedDrive = INT16_MIN;
+      return false;
+    }
+    _appliedDrive = drive;
+  }
+#endif
   _board->onBeforeTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
   if (err == RADIOLIB_ERR_NONE) {

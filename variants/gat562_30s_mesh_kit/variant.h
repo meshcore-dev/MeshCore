@@ -169,6 +169,14 @@ extern "C"
 	static const uint8_t MISO = PIN_SPI_MISO;
 	static const uint8_t SCK = PIN_SPI_SCK;
 
+// {SX1262 drive in dBm, connector output in tenths of a dBm} at 869 MHz.
+// The PA saturates at 15 dBm drive. See README.md for the measurements.
+#define LORA_PA_LEGACY_MAX_DRIVE 22
+#define LORA_PA_CALIBRATION { \
+  {0, 136}, {1, 162}, {2, 184}, {3, 200}, {4, 214}, {5, 226}, {6, 238}, {7, 248}, \
+  {8, 258}, {9, 268}, {10, 274}, {11, 282}, {12, 288}, {13, 294}, {14, 298}, {15, 300} \
+}
+
 // LoRa radio module pins for RAK4631
 
 #define  SX126X_POWER_EN (37)

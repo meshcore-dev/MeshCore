@@ -35,8 +35,13 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
     File file = fs->open("/prefs.json");
 #endif
     if (file) {
-      _prefs->loadSerial(file);   // new Serial prefs
+      const bool loaded = _prefs->loadSerial(file);
       file.close();
+#ifdef HAS_PA_MAPPING
+      if (loaded && _prefs->getRadioPrefs()->migrateTxPower()) savePrefs(fs);
+#else
+      (void)loaded;
+#endif
     }
   } else if (fs->exists("/com_prefs")) {
     loadPrefsInt(fs, "/com_prefs");
@@ -62,7 +67,12 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
     file.read((uint8_t *)&_prefs->node_lon, sizeof(_prefs->node_lon));                // 48
     file.read((uint8_t *)&_prefs->password[0], sizeof(_prefs->password));             // 56
     file.read((uint8_t *)&_prefs->freq, sizeof(_prefs->freq));                        // 72
+#ifdef HAS_PA_MAPPING
+    int8_t drive;
+    if (file.read((uint8_t*)&drive, 1) == 1) _prefs->tx_power_dbm = legacyTxPower(drive, false);
+#else
     file.read((uint8_t *)&_prefs->tx_power_dbm, sizeof(_prefs->tx_power_dbm));        // 76
+#endif
     file.read((uint8_t *)&_prefs->disable_fwd, sizeof(_prefs->disable_fwd));          // 77
     file.read((uint8_t *)&_prefs->advert_interval, sizeof(_prefs->advert_interval));  // 78
     file.read(pad, 1);                                                                // 79 : 1 byte unused (was rx_boosted_gain in v1.14.1, moved to end for upgrade compat)
@@ -113,7 +123,9 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
     _prefs->bw = constrain(_prefs->bw, 7.8f, 500.0f);
     _prefs->sf = constrain(_prefs->sf, 5, 12);
     _prefs->cr = constrain(_prefs->cr, 5, 8);
+#ifndef HAS_PA_MAPPING
     _prefs->tx_power_dbm = constrain(_prefs->tx_power_dbm, -9, 30);
+#endif
     _prefs->multi_acks = constrain(_prefs->multi_acks, 0, 1);
     _prefs->adc_multiplier = constrain(_prefs->adc_multiplier, 0.0f, 10.0f);
     _prefs->path_hash_mode = constrain(_prefs->path_hash_mode, 0, 2);   // NOTE: mode 3 reserved for future

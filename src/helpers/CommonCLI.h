@@ -92,8 +92,7 @@ private:
       def("int_thr", _parent->interference_threshold);
       def("rxgain", _parent->rx_boosted_gain);
       def("fem_rxgain", _parent->radio_fem_rxgain);
-      def("fem_txgain", _parent->radio_fem_txgain);
-      def("tx", _parent->tx_power_dbm);
+      defTxPower(_parent->tx_power_dbm, _parent->radio_fem_txgain);
       def("af", _parent->airtime_factor);
       def("rxdelay", _parent->rx_delay_base);
       def("f_txdelay", _parent->tx_delay_factor);
