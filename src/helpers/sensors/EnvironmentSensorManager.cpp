@@ -428,7 +428,11 @@ static uint8_t init_ina226(TwoWire* wire, uint8_t addr) {
   uint16_t die = read_reg16(wire, addr, 0xFF);
   bool is_ina226 = manufacturer == 0x5449 && (die >> 4) == 0x226;
   bool is_sq52201 = manufacturer == 0x190F && die == 0x0000;
-  if (!is_ina226 && !is_sq52201) return 0;
+  // Clones with another ID always worked at 0x44 or with TELEM_INA226_ADDRESS set.
+  // Keep accepting those if the top bits of the config register match an INA226.
+  bool any_id = addr == 0x44 || TELEM_INA226_ADDRESS == TELEM_INA226_LAST_ADDRESS;
+  bool is_clone = any_id && (read_reg16(wire, addr, 0x00) & 0xF000) == 0x4000;
+  if (!is_ina226 && !is_sq52201 && !is_clone) return 0;
   INA226 = decltype(INA226)(addr, wire);  // the address can only be set at construction
   if (!INA226.begin()) return 0;
   INA226.setMaxCurrentShunt(TELEM_INA226_MAX_AMP, TELEM_INA226_SHUNT_VALUE);
