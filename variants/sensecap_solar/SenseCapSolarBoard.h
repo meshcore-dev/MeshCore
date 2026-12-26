@@ -75,6 +75,7 @@ public:
 #endif
 
 #ifdef NRF52_POWER_MANAGEMENT
+    shutdownPeripherals();   // put the LoRa radio to sleep before SYSTEMOFF
     initiateShutdown(SHUTDOWN_REASON_USER);
 #else
     NRF52Board::powerOff();
