@@ -10,12 +10,48 @@
 #define SEED_SIZE           32
 #define SIGNATURE_SIZE      64
 #define MAX_ADVERT_DATA_SIZE  32
+#define SESSION_KEY_SIZE    32
 #define CIPHER_KEY_SIZE     16
 #define CIPHER_BLOCK_SIZE   16
 
 // V1
 #define CIPHER_MAC_SIZE      2
 #define PATH_HASH_SIZE       1
+
+// AEAD-4 (ChaChaPoly) encryption
+#define AEAD_TAG_SIZE        4
+#define AEAD_NONCE_SIZE      2
+#define CONTACT_FLAG_AEAD    0x80   // bit 7 of ContactInfo.flags (bit 0 = favourite, bits 1-3 = telemetry perms)
+#define FEAT1_AEAD_SUPPORT   0x0001 // bit 0 of feat1 uint16_t
+
+// Nonce and session key records are matched to a peer on this many bytes of its public key.
+// NOTE: must be too long to brute-force. With a 4 byte prefix, anyone could generate a key that
+//   collides with another peer's and then share (overwrite) that peer's session key and nonce records.
+#define PEER_KEY_PREFIX_SIZE    8
+
+// AEAD nonce persistence: flash holds a per-peer 'ceiling'. A nonce is only used if it's <= the ceiling in
+// flash, and every boot starts counting from that ceiling, so no reset (of any kind) can reuse a nonce.
+#define NONCE_RESERVE           64   // nonces reserved per flash write (and at most this many skipped per boot)
+#define NONCE_MAX_ORPHANS       64   // nonce records kept for peers we've since forgotten (the secret is the same if they return)
+
+// Session key negotiation (Phase 2)
+// NOTE: kept clear of the sequential REQ_TYPE_* values the firmwares define themselves (0x08 is REQ_TYPE_SUBSCRIBE)
+#define REQ_TYPE_SESSION_KEY_INIT   0x80
+#define RESP_TYPE_SESSION_KEY_ACCEPT 0x80  // response type byte in PAYLOAD_TYPE_RESPONSE
+
+#define NONCE_REKEY_THRESHOLD       60000  // start renegotiation when nonce exceeds this
+#define NONCE_INITIAL_MIN           1000   // min random nonce seed for new contacts
+#define NONCE_INITIAL_MAX           50000  // max random nonce seed for new contacts
+#define SESSION_KEY_TIMEOUT_MS      180000 // 3 minutes per attempt
+#define SESSION_KEY_MAX_RETRIES     3      // attempts per negotiation round
+#define MAX_SESSION_KEYS_RAM        8      // max concurrent session key entries in RAM (LRU cache)
+#define MAX_SESSION_KEYS_FLASH     48     // max entries in flash file
+#define SESSION_KEY_RECORD_MIN_SIZE (PEER_KEY_PREFIX_SIZE + 3 + SESSION_KEY_SIZE)   // [pub_prefix:8][flags:1][nonce:2][key:32]
+#define SESSION_KEY_RECORD_SIZE    (SESSION_KEY_RECORD_MIN_SIZE + SESSION_KEY_SIZE)  // max bytes per record (with prev_key)
+#define SESSION_FLAG_PREV_VALID   0x01   // prev_session_key is valid for dual-decode
+#define SESSION_KEY_STALE_THRESHOLD 50     // sends without recv before fallback to static ECDH
+#define SESSION_KEY_ECB_THRESHOLD  100    // sends without recv before fallback to ECB
+#define SESSION_KEY_ABANDON_THRESHOLD 255 // sends without recv before clearing AEAD + session key
 
 #define MAX_PACKET_PAYLOAD  184
 #define MAX_GROUP_DATA_LENGTH  (MAX_PACKET_PAYLOAD - CIPHER_BLOCK_SIZE - 3)
