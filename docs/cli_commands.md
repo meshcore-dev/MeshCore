@@ -24,6 +24,10 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+**Note:** Numbers and `on`/`off` states must be complete and in range, otherwise the command replies with an error and the setting is unchanged. Spaces before and after them are ignored.
+
+---
+
 ## Operational
 
 ### Reboot the node
@@ -254,7 +258,7 @@ Refer to the node's manual for the correct settings to use.
 - `set tx <dbm>`
 
 **Parameters:**
-- `dbm`: Power level in dBm (1-22)
+- `dbm`: Power level in dBm, typically 1-22. Values from -9 to 30 are accepted, but the limits of the radio chip still apply.
 
 **Set by build flag:** `LORA_TX_POWER`
 
@@ -275,7 +279,7 @@ Refer to the node's manual for the correct setting to use.
 - `bw`: Bandwidth in kHz (7.8-500)
 - `sf`: Spreading factor (5-12)
 - `cr`: Coding rate (5-8)
-- `timeout_mins`: Duration in minutes (must be > 0)
+- `timeout_mins`: Duration in minutes (1-35791)
 
 **Notes:** These settings control the setup of the radio parameters.
 Refer to the node's manual for the correct settings to use.
@@ -347,10 +351,10 @@ Refer to the node's manual for the correct settings to use.
 #### View or change extra side-detector spreading factors (LR2021 only)
 **Usage:**
 - `get extra.sf`
-- `set extra.sf <sf1> [<sf2> <sf3>]`
+- `set extra.sf <sf1>[,<sf2>,<sf3>]`
 
 **Parameters:**
-- `sf1`, `sf2`, `sf3`: Up to 3 space-separated spreading factors for LR2021 side detectors
+- `sf1`, `sf2`, `sf3`: Up to 3 spreading factors (5-12), separated by commas or spaces, for LR2021 side detectors
 
 **Notes:**
 - Only available on builds with `USE_LR2021` defined.
@@ -386,7 +390,7 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `0`
 
 **Parameters:**
-- `degrees`: Latitude in degrees
+- `degrees`: Latitude in degrees (-90 to 90)
 
 ---
 
@@ -400,7 +404,7 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `0`
 
 **Parameters:**
-- `degrees`: Longitude in degrees
+- `degrees`: Longitude in degrees (-180 to 180)
 
 ---
 
@@ -673,9 +677,9 @@ Refer to the node's manual for the correct settings to use.
 - `set int.thresh <value>`
 
 **Parameters:**
-- `value`: Interference threshold value
+- `value`: Interference threshold value, 0-255 (whole number). 0 to disable.
 
-**Default:** `0.0`
+**Default:** `0`
 
 ---
 
@@ -701,7 +705,7 @@ Refer to the node's manual for the correct settings to use.
 **Parameters:**
 - `value`: Interval in seconds, 0-1020, rounded down to a multiple of 4 (17 becomes 16). 0 to disable.
 
-**Default:** `0.0`
+**Default:** `0`
 
 ---
 
@@ -1095,7 +1099,7 @@ region save
 - `gps period <value>`
 
 **Parameters:**
-- `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
+- `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default). At most `24d`.
 
 **Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period. Without a fix it stops after 5 minutes (`GPS_PERIODIC_ACQUISITION_TIMEOUT_MS`), or, until the first fix since boot, after the first fix timeout (see `gps firstfix`).
 
