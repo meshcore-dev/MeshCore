@@ -65,8 +65,6 @@ class CustomLR1121 : public LR1121 {
       return state;
     }
 
-    float getFreqMHz() const { return freqMHz; }
-
     int16_t setRxBoostedGainMode(bool en) {
       int16_t status = LR1121::setRxBoostedGainMode(en);
       if (status == RADIOLIB_ERR_NONE) _rx_boosted = en;

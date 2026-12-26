@@ -66,10 +66,8 @@ class TestRadio : public mesh::Radio {
 public:
   bool startSendRaw(const uint8_t*, uint16_t) override { return true; }
   bool isSendComplete() override { return send_complete; }
-  void resetAGC() override { agc_resets++; }  // must never be called: the modem no longer resets AGC
 
   bool send_complete = true;
-  int agc_resets = 0;
 };
 
 // Implements FEM through the "radio.fem.*" CLI text, worded like the Heltec / Station G3 boards.
@@ -212,16 +210,6 @@ TEST_F(KissHwControlTest, RemovedAgcIntervalCommandsAreUnknown) {
   const std::vector<uint8_t> ERR_UNKNOWN = {HW_RESP_ERROR, HW_ERR_UNKNOWN_CMD};
   EXPECT_EQ(hw1({0x1C, 4, 0}), ERR_UNKNOWN);  // formerly SetAgcResetInterval
   EXPECT_EQ(hw1({0x1D}), ERR_UNKNOWN);        // formerly GetAgcResetInterval
-}
-
-TEST_F(KissHwControlTest, NeverResetsAgc) {
-  for (int i = 0; i < 20; i++) advance(60000);
-  startTxAndHold();
-  radio.send_complete = true;
-  modem.loop();
-  modem.loop();
-  advance(60000);
-  EXPECT_EQ(radio.agc_resets, 0);
 }
 
 TEST_F(KissHwControlTest, FemUnsupportedOnBareBoard) {
