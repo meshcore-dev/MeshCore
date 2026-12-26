@@ -36,6 +36,9 @@ class Mesh : public Dispatcher {
 
 protected:
   DispatcherAction onRecvPacket(Packet* pkt) override;
+#if defined(ENABLE_OTA)   // OTA-over-LoRa glue — everything lives in helpers/ota/OtaMesh.cpp
+  #include "helpers/ota/OtaMeshHooks.inc"
+#endif
 
   virtual uint32_t getCADFailRetryDelay() const override;
 
