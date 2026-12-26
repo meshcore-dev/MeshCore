@@ -1,4 +1,5 @@
 #include "EnvironmentSensorManager.h"
+#include <helpers/ArgParser.h>
 
 #include <Wire.h>
 
@@ -728,15 +729,18 @@ const char* EnvironmentSensorManager::getSettingValue(int i) const {
 bool EnvironmentSensorManager::setSettingValue(const char* name, const char* value) {
   #if ENV_INCLUDE_GPS
   if (gps_detected && strcmp(name, "gps") == 0) {
-    if (strcmp(value, "0") == 0) {
-      stop_gps();
-    } else {
+    bool enabled;
+    if (!ArgParser::parseBool(value, enabled)) return false;
+    if (enabled) {
       start_gps();
+    } else {
+      stop_gps();
     }
     return true;
   }
   if (strcmp(name, "gps_interval") == 0) {
-    uint32_t interval_seconds = atoi(value);
+    uint32_t interval_seconds;
+    if (!ArgParser::parseUInt32(value, 0, UINT32_MAX / 1000, interval_seconds)) return false;   // timer is in ms
     gps_update_interval_sec = interval_seconds > 0 ? interval_seconds : 1;
     return true;
   }

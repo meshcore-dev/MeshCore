@@ -1,4 +1,5 @@
 #include "SensorMesh.h"
+#include <helpers/ArgParser.h>
 #include <helpers/RoutingPolicy.h>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
@@ -552,21 +553,20 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
     if (sp == NULL) {
       strcpy(reply, "Err - bad params");
     } else {
-      int hex_len = min(sp - hex, PUB_KEY_SIZE*2);
-      uint8_t pubkey[PUB_KEY_SIZE];
-
       *sp++ = 0;   // replace space with null terminator
 
-      if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
-        uint8_t perms = atoi(sp);
-        if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
-          dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
-          strcpy(reply, "OK");
-        } else {
-          strcpy(reply, "Err - invalid params");
-        }
-      } else {
+      uint8_t pubkey[PUB_KEY_SIZE];
+      size_t key_len;
+      uint8_t perms = 0;   // blank permissions remove the entry
+      if (!ArgParser::parseHexBytes(hex, pubkey, sizeof(pubkey), key_len)) {
         strcpy(reply, "Err - bad pubkey");
+      } else if (!ArgParser::isBlank(sp) && !ArgParser::parseUInt(sp, 0, 255, perms)) {
+        strcpy(reply, "Err - bad params");
+      } else if (acl.applyPermissions(self_id, pubkey, key_len, perms)) {
+        dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);   // trigger acl.save()
+        strcpy(reply, "OK");
+      } else {
+        strcpy(reply, "Err - invalid params");
       }
     }
   } else if (sender_timestamp == 0 && strcmp(command, "get acl") == 0) {
@@ -586,16 +586,16 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
       uint32_t g = board.getGpio();
       bool ok;
       if (command[3] == 'r') { // reset bits
-        ok = sscanf(&command[4], "%x", &val) == 1;
+        ok = ArgParser::parseHex32(&command[4], val);
         val = g & ~val;
       } else if (command[3] == 's') { // set bits
-        ok = sscanf(&command[4], "%x", &val) == 1;
+        ok = ArgParser::parseHex32(&command[4], val);
         val |= g;
       } else if (command[3] == 't') { // toggle bits
-        ok = sscanf(&command[4], "%x", &val) == 1;
+        ok = ArgParser::parseHex32(&command[4], val);
         val ^= g;
       } else { // set value
-        ok = sscanf(&command[3], "%x", &val) == 1;
+        ok = ArgParser::parseHex32(&command[3], val);
       }
       if (!ok) {
         strcpy(reply, "Err - bad params");

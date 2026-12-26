@@ -57,7 +57,7 @@ private:
   bool isTxCoolingLocked(uint32_t now);
   bool ntcImplausible(float temp_c) const;
   bool persistKey(const char* key, const char* value);
-  static bool parseIntArg(const char* text, int& value);
+  bool persistInt(const char* key, int value);
   void loadFanPrefs();
   const char* modeNameLocked() const;
   static void fanTaskThunk(void* arg);

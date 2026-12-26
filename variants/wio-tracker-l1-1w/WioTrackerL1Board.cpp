@@ -2,6 +2,7 @@
 #include <Wire.h>
 
 #include "WioTrackerL1Board.h"
+#include <helpers/ArgParser.h>
 
 void WioTrackerL1Board::begin() {
   NRF52BoardDCDC::begin();
@@ -77,9 +78,9 @@ bool WioTrackerL1Board::handleCommand(const char* command, uint32_t sender_times
     return true;
   }
   if (strncmp(command, "set radio.fem.txgain ", 21) == 0) {
-    if (strcmp(&command[21], "on") == 0) {
+    if (ArgParser::isWord(&command[21], "on")) {
       strcpy(reply, "Error: high drive locked off");
-    } else if (strcmp(&command[21], "off") == 0) {
+    } else if (ArgParser::isWord(&command[21], "off")) {
       if (_prefs) _prefs->setByKey("fem_txgain", "0");
       strcpy(reply, "OK - high drive disabled");
     } else {

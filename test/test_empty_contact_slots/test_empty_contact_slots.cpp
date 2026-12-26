@@ -7,12 +7,6 @@
 #include "helpers/AdvertDataHelpers.cpp"
 #include "helpers/BaseChatMesh.cpp"
 
-void StrHelper::strncpy(char* dest, const char* src, size_t buf_sz) {
-  if (buf_sz == 0) return;
-  std::strncpy(dest, src, buf_sz - 1);
-  dest[buf_sz - 1] = 0;
-}
-
 namespace mesh {
 
 Identity::Identity() {

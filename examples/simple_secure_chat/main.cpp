@@ -10,6 +10,7 @@
 #endif
 
 #include <helpers/ArduinoHelpers.h>
+#include <helpers/ArgParser.h>
 #include <helpers/StaticPoolPacketManager.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/IdentityStore.h>
@@ -48,16 +49,6 @@
 #define DIRECT_SEND_PERHOP_EXTRA_MILLIS   250
 
 #define  PUBLIC_GROUP_PSK  "izOH6cXN6mrJ5e26oRXNcg=="
-
-// Believe it or not, this std C function is busted on some platforms!
-static uint32_t _atoi(const char* sp) {
-  uint32_t n = 0;
-  while (*sp && *sp >= '0' && *sp <= '9') {
-    n *= 10;
-    n += (*sp++ - '0');
-  }
-  return n;
-}
 
 /* -------------------------------------------------------------------------------------- */
 
@@ -421,18 +412,23 @@ public:
         Serial.println("   ERROR: unable to send");
       }
     } else if (memcmp(command, "list", 4) == 0) {  // show Contact list, by most recent
-      int n = 0;
-      if (command[4] == ' ') {  // optional param, last 'N'
-        n = atoi(&command[5]);
+      int32_t n = 0;   // optional param, last 'N'
+      if (ArgParser::isBlank(&command[4]) || ArgParser::parseInt32(&command[4], 0, INT32_MAX, n)) {
+        scanRecentContacts(n, this);
+      } else {
+        Serial.println("   ERROR: invalid number");
       }
-      scanRecentContacts(n, this);
     } else if (strcmp(command, "clock") == 0) {    // show current time
       uint32_t now = getRTCClock()->getCurrentTime();
       DateTime dt = DateTime(now);
       Serial.printf(   "%02d:%02d - %d/%d/%d UTC\n", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
     } else if (memcmp(command, "time ", 5) == 0) {  // set time (to epoch seconds)
-      uint32_t secs = _atoi(&command[5]);
-      setClock(secs);
+      uint32_t secs;
+      if (ArgParser::parseUInt32(&command[5], 0, UINT32_MAX, secs)) {
+        setClock(secs);
+      } else {
+        Serial.println("   ERROR: invalid epoch seconds");
+      }
     } else if (memcmp(command, "to ", 3) == 0) {  // set current recipient
       curr_recipient = searchContactsByPrefix(&command[3]);
       if (curr_recipient) {
@@ -479,29 +475,44 @@ public:
     } else if (memcmp(command, "set ", 4) == 0) {
       const char* config = &command[4];
       if (memcmp(config, "af ", 3) == 0) {
-        _prefs.airtime_factor = atof(&config[3]);
-        savePrefs();
-        Serial.println("  OK");
+        if (ArgParser::parseFloat(&config[3], 0, 9, _prefs.airtime_factor)) {
+          savePrefs();
+          Serial.println("  OK");
+        } else {
+          Serial.println("  ERROR: must be from 0 to 9");
+        }
       } else if (memcmp(config, "name ", 5) == 0) {
         StrHelper::strncpy(_prefs.node_name, &config[5], sizeof(_prefs.node_name));
         savePrefs();
         Serial.println("  OK");
       } else if (memcmp(config, "lat ", 4) == 0) {
-        _prefs.node_lat = atof(&config[4]);
-        savePrefs();
-        Serial.println("  OK");
+        if (ArgParser::parseDouble(&config[4], -90, 90, _prefs.node_lat)) {
+          savePrefs();
+          Serial.println("  OK");
+        } else {
+          Serial.println("  ERROR: must be from -90 to 90");
+        }
       } else if (memcmp(config, "lon ", 4) == 0) {
-        _prefs.node_lon = atof(&config[4]);
-        savePrefs();
-        Serial.println("  OK");
+        if (ArgParser::parseDouble(&config[4], -180, 180, _prefs.node_lon)) {
+          savePrefs();
+          Serial.println("  OK");
+        } else {
+          Serial.println("  ERROR: must be from -180 to 180");
+        }
       } else if (memcmp(config, "tx ", 3) == 0) {
-        _prefs.tx_power_dbm = atoi(&config[3]);
-        savePrefs();
-        Serial.println("  OK - reboot to apply");
+        if (ArgParser::parseInt(&config[3], -9, 30, _prefs.tx_power_dbm)) {
+          savePrefs();
+          Serial.println("  OK - reboot to apply");
+        } else {
+          Serial.println("  ERROR: must be from -9 to 30");
+        }
       } else if (memcmp(config, "freq ", 5) == 0) {
-        _prefs.freq = atof(&config[5]);
-        savePrefs();
-        Serial.println("  OK - reboot to apply");
+        if (ArgParser::parseFloat(&config[5], 150, 2500, _prefs.freq)) {
+          savePrefs();
+          Serial.println("  OK - reboot to apply");
+        } else {
+          Serial.println("  ERROR: must be from 150 to 2500");
+        }
       } else {
         Serial.printf("  ERROR: unknown config: %s\n", config);
       }

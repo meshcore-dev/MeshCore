@@ -23,6 +23,7 @@
 #endif
 
 #include "DataStore.h"
+#include <helpers/CliCommand.h>
 #include <helpers/CompanionNodePrefs.h>
 
 #include <RTClib.h>
@@ -208,6 +209,7 @@ private:
 
   void checkCLIRescueCmd();
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
+  bool handleCompanionCommand(CliCommand& cmd);
   void checkSerialInterface();
   bool isValidClientRepeatFreq(uint32_t f) const;
 
