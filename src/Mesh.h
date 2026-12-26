@@ -33,6 +33,7 @@ class Mesh : public Dispatcher {
   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
   //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
   DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
+  bool cancelQueuedFloodForward(const Packet* pkt);
 
 protected:
   DispatcherAction onRecvPacket(Packet* pkt) override;

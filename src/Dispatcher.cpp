@@ -361,6 +361,7 @@ Packet* Dispatcher::obtainNewPacket() {
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
+    pkt->_forwarded_flood = false;
   }
   return pkt;
 }

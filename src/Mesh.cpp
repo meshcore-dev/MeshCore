@@ -110,6 +110,10 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
   }
 
   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
+  if (pkt->isRouteFlood() && _tables->wasSeen(pkt)) {
+    cancelQueuedFloodForward(pkt);
+    return ACTION_RELEASE;
+  }
 
   DispatcherAction action = ACTION_RELEASE;
 
@@ -341,6 +345,25 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
   }
 }
 
+bool Mesh::cancelQueuedFloodForward(const Packet* pkt) {
+  uint8_t hash[MAX_HASH_SIZE];
+  pkt->calculatePacketHash(hash);
+  bool removed = false;
+  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+    Packet* q = _mgr->getOutboundByIdx(i);
+    if (!q || !q->isForwardedFlood()) continue;
+    uint8_t qh[MAX_HASH_SIZE];
+    q->calculatePacketHash(qh);
+    if (memcmp(hash, qh, MAX_HASH_SIZE) == 0) {
+      Packet* dropped = _mgr->removeOutboundByIdx(i);
+      if (dropped) releasePacket(dropped);
+      removed = true;
+      i--;
+    }
+  }
+  return removed;
+}
+
 DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
   uint8_t n = packet->getPathHashCount();
   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
@@ -349,6 +372,7 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
     // append this node's hash to 'path'
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
     packet->setPathHashCount(n + 1);
+    packet->_forwarded_flood = true;
 
     uint32_t d = getRetransmitDelay(packet);
     // as this propagates outwards, give it lower and lower priority
