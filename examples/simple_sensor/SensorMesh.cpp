@@ -1177,7 +1177,9 @@ void SensorMesh::loop() {
   if (num_alert_tasks > 0) {
     auto t = alert_tasks[0];   // process head of queue
 
-    if (millisHasNowPassed(t->send_expiry)) {  // next send needed?
+    // send_expiry == 0 means "send now", but millisHasNowPassed(0) is false
+    // while millis() >= 2^31 (from 24.8 days of uptime until it wraps)
+    if (t->send_expiry == 0 || millisHasNowPassed(t->send_expiry)) {  // next send needed?
       if (t->attempt >= 4) {  // max attempts reached, try next contact
         t->curr_contact_idx++;
         if (t->curr_contact_idx >= acl.getNumClients()) {  // no more contacts to try?
