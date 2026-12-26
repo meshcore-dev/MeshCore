@@ -41,6 +41,15 @@ struct ClientInfo {
   } extra;
   
   bool isAdmin() const { return (permissions & PERM_ACL_ROLE_MASK) == PERM_ACL_ADMIN; }
+
+  // Compare the saved fields that a repeater login can change. out_path is left out on purpose:
+  // it is reset by every flood login and then relearned, so it must not trigger a rewrite of /s_contacts.
+  bool hasSameSavedAccess(const ClientInfo& other) const {
+    return memcmp(id.pub_key, other.id.pub_key, sizeof(id.pub_key)) == 0 &&
+           permissions == other.permissions &&
+           shared_login == other.shared_login &&
+           memcmp(shared_secret, other.shared_secret, sizeof(shared_secret)) == 0;
+  }
 };
 
 #ifndef MAX_CLIENTS

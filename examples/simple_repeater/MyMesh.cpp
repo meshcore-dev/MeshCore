@@ -133,6 +133,8 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
       return 0;  // FATAL: client table is full -OR- replay attack
     }
 
+    const ClientInfo before = *client;
+
     MESH_DEBUG_PRINTLN("Login success!");
     client->last_timestamp = sender_timestamp;
     if (!shared_pw || client->permissions == 0 || client->shared_login) {  // shared passwords don't change saved entries
@@ -142,7 +144,7 @@ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secr
     }
     memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
-    if (!shared_pw) {   // keep number of FS writes to a minimum
+    if (!shared_pw && !client->hasSameSavedAccess(before)) {   // keep number of FS writes to a minimum
       dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
     }
   }
