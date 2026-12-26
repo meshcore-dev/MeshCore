@@ -363,7 +363,15 @@ void loop() {
   external_watchdog.loop();
 #endif
 
-  if (!the_mesh.hasPendingWork()) {
+  bool buzzer_busy = false;
+#if defined(DISPLAY_CLASS) && defined(PIN_BUZZER)
+  buzzer_busy = rtttl::isPlaying();
+#endif
+  bool serial_rx_pending = false;
+#if defined(ENABLE_USB_INTERFACE)
+  serial_rx_pending = Serial.available() > 0;
+#endif
+  if (!the_mesh.hasPendingWork() && !buzzer_busy && !serial_rx_pending) {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #endif
