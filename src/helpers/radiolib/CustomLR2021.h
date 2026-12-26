@@ -86,6 +86,17 @@ class CustomLR2021 : public LR2021 {
 
     bool getRxBoostedGainMode() const { return (isHighFreqPath() ? _rx_gain_hf : _rx_gain_lf) != 0; }
 
+    int16_t wakeFromSleep() {
+      // LR2021 leaves Sleep when NSS is held low for >= 100 us (datasheet 4.4.1).
+      // RadioLib 7.8.1 standby() only sends a 2-byte NOP (~8 us at 2 MHz) before
+      // SET_STANDBY, which can be too short to wake the chip reliably.
+      mod->hal->digitalWrite(P_LORA_NSS, mod->hal->GpioLevelLow);
+      mod->hal->delayMicroseconds(100);
+      mod->hal->digitalWrite(P_LORA_NSS, mod->hal->GpioLevelHigh);
+      // SET_STANDBY waits for BUSY low; warm start with retention takes ~1 ms.
+      return LR2021::standby(RADIOLIB_LR2021_STANDBY_RC, false);
+    }
+
     int16_t startReceive() override {
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return LR2021::startReceive(RADIOLIB_LR2021_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);

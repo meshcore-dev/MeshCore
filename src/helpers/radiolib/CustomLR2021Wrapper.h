@@ -118,6 +118,14 @@ public:
     return ((CustomLR2021 *)_radio)->getRxBoostedGainMode();
   }
 
+  void doResetAGC() override {
+    auto r = (CustomLR2021 *)_radio;
+    int16_t status = r->sleep(true, 0); // reset analog frontend
+    if (status != RADIOLIB_ERR_NONE) { MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: sleep() -> %d", status); }
+    status = r->wakeFromSleep();        // wake LR2021 so radio commands work again
+    if (status != RADIOLIB_ERR_NONE) { MESH_DEBUG_PRINTLN("CustomLR2021Wrapper: wakeFromSleep() -> %d", status); }
+  }
+
   protected:
     LR2021LoRaSideDetector_t _sideDet[3];
     size_t _numSideDet = 0;
