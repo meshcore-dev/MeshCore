@@ -1,6 +1,9 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#if defined(ENABLE_OTA) && defined(ENABLE_WIFI_INTERFACE)
+  #include <helpers/ota/OtaWifi.h>
+#endif
 
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
@@ -257,6 +260,9 @@ void setup() {
 #else
     WiFi.begin(wifi_ssid, wifi_pwd);
 #endif
+  #ifdef ENABLE_OTA
+    mesh::ota::ota_wifi_begin(board);   // OTA seeder (:5001) + text console (:5002), see helpers/ota/OtaWifi.h
+  #endif
     wifi_interface.begin(TCP_PORT);
     interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
   } else {
@@ -370,6 +376,9 @@ void loop() {
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
+  #ifdef ENABLE_OTA
+  mesh::ota::ota_wifi_loop();
+  #endif
   if (wifi_enabled) {
     // RP2040 has no WiFi event callbacks, so poll the link state instead
   #if defined(RP2040_PLATFORM)
