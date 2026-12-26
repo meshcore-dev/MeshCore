@@ -378,6 +378,8 @@ static uint8_t init_ina219(TwoWire* wire, uint8_t addr) {
   // before begin() writes INA219 config.
   uint16_t manufacturer = read_reg16(wire, addr, 0xFE);
   if (manufacturer == 0x5449 || manufacturer == 0x190F) return 0;
+  // The INA228, INA237 and INA238 have the TI manufacturer ID at 0x3E instead.
+  if (read_reg16(wire, addr, 0x3E) == 0x5449) return 0;
   // Past the usual 0x40 and 0x41, only accept a device whose config register has
   // the power-on ADC and mode bits. begin() leaves those as they are. The range
   // and gain bits (0x3800) are ignored, other firmware may have changed them.
