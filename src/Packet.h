@@ -31,6 +31,11 @@ namespace mesh {
 //...
 #define PAYLOAD_TYPE_RAW_CUSTOM   0x0F    // custom packet as raw bytes, for applications with custom encryption, payloads, etc
 
+// transport_codes[1] (ROUTE_TYPE_TRANSPORT_FLOOD only)
+//   bits 13..0   extra region: low 14 bits of that region's transport code, 0 = none
+//   bits 15..14  reserved, sender sets to zero
+#define TC1_EXTRA_REGION_MASK  0x3FFF
+
 #define PAYLOAD_VER_1       0x00   // 1-byte src/dest hashes, 2-byte MAC
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
@@ -65,6 +70,14 @@ public:
   bool isRouteDirect() const { return getRouteType() == ROUTE_TYPE_DIRECT || getRouteType() == ROUTE_TYPE_TRANSPORT_DIRECT; }
 
   bool hasTransportCodes() const { return getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD || getRouteType() == ROUTE_TYPE_TRANSPORT_DIRECT; }
+
+  /**
+   * \returns  the extra region a scoped flood is also sent to (see TransportKey::toExtraCode()), or 0 for none
+   */
+  uint16_t getExtraRegionCode() const {
+    if (getRouteType() != ROUTE_TYPE_TRANSPORT_FLOOD || transport_codes[0] == 0) return 0;
+    return transport_codes[1] & TC1_EXTRA_REGION_MASK;
+  }
 
   /**
    * \returns  one of PAYLOAD_TYPE_ values

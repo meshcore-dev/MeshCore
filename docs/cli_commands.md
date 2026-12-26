@@ -866,6 +866,8 @@ adverts running, set an explicit value in the 60-240 range.
 
 **Note:** Setting on wildcard `*` drops packets without region transport codes
 
+**Note:** A packet that names two regions is dropped if either is denied here, even if the other is allowed. See [Two Regions](./packet_format.md#two-regions)
+
 ---
 
 #### Show information for a region

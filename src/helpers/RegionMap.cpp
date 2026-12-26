@@ -189,20 +189,35 @@ int RegionMap::getTransportKeysFor(const RegionEntry& src, TransportKey dest[], 
 
 RegionEntry* RegionMap::findMatch(mesh::Packet* packet, uint8_t mask) {
   if (packet->transport_codes[0] == 0) return (wildcard.flags & mask) == 0 ? &wildcard : NULL;
+
+  // With an extra region: any region this node denies drops the packet, otherwise any allowed region matches.
+  // Regions not held here don't count either way.
+  uint16_t extra = packet->getExtraRegionCode();
+  RegionEntry* main_match = NULL;
+  RegionEntry* extra_match = NULL;
   for (int i = 0; i < num_regions; i++) {
     auto region = &regions[i];
-    if ((region->flags & mask) == 0) {   // does region allow this? (per 'mask' param)
-      TransportKey keys[4];
-      int num = getTransportKeysFor(*region, keys, 4);
-      for (int j = 0; j < num; j++) {
-        uint16_t code = keys[j].calcTransportCode(packet);
-        if (packet->transport_codes[0] == code) {   // a match!!
-          return region;
-        }
+    bool denied = (region->flags & mask) != 0;   // does region allow this? (per 'mask' param)
+    if (denied && !extra) continue;   // one region: same as before, a denied region just isn't a match
+
+    TransportKey keys[4];
+    int num = getTransportKeysFor(*region, keys, 4);
+    for (int j = 0; j < num; j++) {
+      uint16_t code = keys[j].calcTransportCode(packet);
+      bool is_main = packet->transport_codes[0] == code;
+      if (!is_main && (!extra || TransportKey::toExtraCode(code) != extra)) continue;
+
+      if (denied) return NULL;   // packet names a region this node denies
+      if (is_main) {
+        if (!main_match) main_match = region;
+      } else if (!extra_match) {
+        extra_match = region;
       }
+      break;
     }
+    if (main_match && !extra) return main_match;   // one region: first match wins, as before
   }
-  return NULL;  // no matches
+  return main_match ? main_match : extra_match;
 }
 
 RegionEntry* RegionMap::findByName(const char* name) {
