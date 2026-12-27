@@ -1,24 +1,8 @@
 #include "CommonRadioPrefs.h"
+#include "ArgParser.h"
 #include "TxtDataHelpers.h"
 #include "Utils.h"
 #include "target.h"
-#include <ctype.h>
-
-namespace {
-
-// strtof() and atof() also read "nan" and "inf". A NaN cannot be refused by a
-// range check: no ordered comparison is true for it, and under -ffast-math,
-// which nRF52 builds use, the compiler may assume it never occurs and fold any
-// test on the parsed value away. So the text is checked before it is parsed:
-// after optional white space and sign, a number starts with a digit or a '.'.
-bool looksLikeANumber(const char* s) {
-  while (isspace((unsigned char)*s)) s++;
-  if (*s == '+' || *s == '-') s++;
-  return isdigit((unsigned char)*s) || *s == '.';
-}
-
-}  // namespace
-
 bool CommonRadioPrefs::getByKey(const char* key, char* value, size_t max_len) {
   if (strcmp(key, "fem_rxgain") == 0) {
     snprintf(value, max_len, "%d", (uint32_t)getFEMRxGain());
@@ -53,15 +37,11 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set radio ", 10) == 0) {
-    char tmp[132];
-    strcpy(tmp, &command[10]);
-    const char *parts[4];
-    int num = mesh::Utils::parseTextParts(tmp, parts, 4);
-    float freq  = num > 0 ? strtof(parts[0], nullptr) : 0.0f;
-    float bw    = num > 1 ? strtof(parts[1], nullptr) : 0.0f;
-    uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
-    uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
-    if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f) {
+    float freq, bw;
+    uint8_t sf, cr;
+    ArgParser::List args(&command[10]);
+    if (args.nextFloat(150.0f, 2500.0f, freq) && args.nextFloat(7.0f, 500.0f, bw) &&
+        args.nextUInt(5, 12, sf) && args.nextUInt(5, 8, cr) && args.atEnd()) {
       setSpreadFactor(sf);
       setCodingRate(cr);
       setFreq(freq);
@@ -83,9 +63,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set af ", 7) == 0) {
-    char* end;
-    float af = strtof(&command[7], &end);
-    if (end == &command[7] || !looksLikeANumber(&command[7]) || af < 0 || af > 9) {
+    float af;
+    if (!ArgParser::parseFloat(&command[7], 0, 9, af)) {
       strcpy(reply, "ERROR: af must be 0-9");
     } else {
       setAirtimeFactor(af);
@@ -102,8 +81,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set dutycycle ", 14) == 0) {
-    float dc = atof(&command[14]);
-    if (!looksLikeANumber(&command[14]) || dc < 1 || dc > 100) {
+    float dc;
+    if (!ArgParser::parseFloat(&command[14], 1, 100, dc)) {
       strcpy(reply, "ERROR: dutycycle must be 1-100");
     } else {
       setAirtimeFactor((100.0f / dc) - 1.0f);
@@ -120,8 +99,13 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set int.thresh ", 15) == 0) {
-    setIntThresh(atoi(&command[15]));
-    strcpy(reply, "OK");
+    uint8_t thresh;
+    if (ArgParser::parseUInt(&command[15], 0, 255, thresh)) {
+      setIntThresh(thresh);
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error, must be 0-255");
+    }
     return true;
   }
 
@@ -130,8 +114,13 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set cad ", 8) == 0) {
-    setCadEnabled(memcmp(&command[8], "on", 2) == 0);
-    strcpy(reply, "OK");
+    bool enabled;
+    if (ArgParser::parseOnOff(&command[8], enabled)) {
+      setCadEnabled(enabled);
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error: state must be on or off");
+    }
     return true;
   }
 
@@ -140,7 +129,11 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set radio.rxgain ", 17) == 0) {
-    bool enabled = memcmp(&command[17], "on", 2) == 0;
+    bool enabled;
+    if (!ArgParser::parseOnOff(&command[17], enabled)) {
+      strcpy(reply, "Error: state must be on or off");
+      return true;
+    }
     setRxGain(enabled);
     if (radio_driver.setRxBoostedGainMode(enabled)) {
       strcpy(reply, "OK");
@@ -155,9 +148,14 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set tx ", 7) == 0) {
-    setTxPower(atoi(&command[7]));
-    radio_driver.setTxPower(getTxPower());
-    strcpy(reply, "OK");
+    int8_t dbm;
+    if (ArgParser::parseInt(&command[7], -9, 30, dbm)) {   // same range as when prefs are loaded
+      setTxPower(dbm);
+      radio_driver.setTxPower(getTxPower());
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error, must be from -9 to 30");
+    }
     return true;
   }
 
@@ -166,8 +164,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set rxdelay ", 12) == 0) {
-    float db = atof(&command[12]);
-    if (db >= 0 && db <= 20.0f) {
+    float db;
+    if (ArgParser::parseFloat(&command[12], 0, 20.0f, db)) {
       setRxDelay(db);
       strcpy(reply, "OK");
     } else {
@@ -181,7 +179,11 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set agc.reset.interval ", 23) == 0) {
-    int secs = atoi(&command[23]);
+    int32_t secs;
+    if (!ArgParser::parseInt32(&command[23], INT32_MIN, INT32_MAX, secs)) {
+      strcpy(reply, "Error, must be 0-1020");
+      return true;
+    }
     secs = constrain(secs, 0, 255 * 4);
     setAgcResetInt((uint16_t) secs);
     sprintf(reply, "OK - interval rounded to %d", (uint32_t) getAgcResetInt());
@@ -193,9 +195,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set path.hash.mode ", 19) == 0) {
-    const char* config = command + 19;
-    uint8_t mode = atoi(config);
-    if (mode < 3) {
+    uint8_t mode;
+    if (ArgParser::parseUInt(&command[19], 0, 2, mode)) {
       setHashMode(mode);
       strcpy(reply, "OK");
     } else {
@@ -209,8 +210,13 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set multi.acks ", 15) == 0) {
-    setMultiAcks(atoi(&command[15]));
-    strcpy(reply, "OK");
+    uint8_t acks;
+    if (ArgParser::parse01(&command[15], acks)) {
+      setMultiAcks(acks);
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error, must be 0 or 1");
+    }
     return true;
   }
 
@@ -219,8 +225,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set txdelay ", 12) == 0) {
-    float f = atof(&command[12]);
-    if (f >= 0 && f <= 2.0f) {
+    float f;
+    if (ArgParser::parseFloat(&command[12], 0, 2.0f, f)) {
       setFloodTxDelay(f);
       strcpy(reply, "OK");
     } else {
@@ -234,8 +240,8 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
   if (memcmp(command, "set direct.txdelay ", 19) == 0) {
-    float f = atof(&command[19]);
-    if (f >= 0 && f <= 2.0f) {
+    float f;
+    if (ArgParser::parseFloat(&command[19], 0, 2.0f, f)) {
       setDirectTxDelay(f);
       strcpy(reply, "OK");
     } else {

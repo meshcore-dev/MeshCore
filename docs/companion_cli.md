@@ -12,6 +12,8 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
   - [Wifi](#wifi)
   - [UI](#ui)
 
+**Note:** Numbers and `on`/`off` states must be complete and in range, otherwise the command replies with an error and the setting is unchanged. Spaces before and after them are ignored.
+
 ## Operational
 
 ### Reboot the node
@@ -62,7 +64,7 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 - `get tz.offset`
 
 **Parameters:**
-- `offset`: float value of the offset in hours
+- `offset`: float value of the offset in hours (-12 to 14)
 
 ---
 
@@ -123,7 +125,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `set tx <dbm>`
 
 **Parameters:**
-- `dbm`: Power level in dBm (1-22)
+- `dbm`: Power level in dBm, typically 1-22. Values from -9 to 30 are accepted, but the limits of the radio chip still apply.
 
 **Set by build flag:** `LORA_TX_POWER`
 
@@ -173,7 +175,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `gps period <value>`
 
 **Parameters:**
-- `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
+- `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default). At most `24d`.
 
 **Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period.
 
@@ -313,9 +315,9 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `set int.thresh <value>`
 
 **Parameters:**
-- `value`: Interference threshold value
+- `value`: Interference threshold value, 0-255 (whole number). 0 to disable.
 
-**Default:** `0.0`
+**Default:** `0`
 
 ---
 
@@ -341,7 +343,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 **Parameters:**
 - `value`: Interval in seconds, 0-1020, rounded down to a multiple of 4 (17 becomes 16). 0 to disable.
 
-**Default:** `0.0`
+**Default:** `0`
 
 ---
 
@@ -421,7 +423,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `set pin <pin>`
 
 **Parameters:**
-- `pin`: New BLE PIN
+- `pin`: New BLE PIN, 6 digits (100000-999999), or `0` for the default
 
 **Set by build flag:** `BLE_PIN_CODE`
 
@@ -612,7 +614,7 @@ Only has an effect when `ui.auto_off_blank` is enabled. If the message preview s
 - `get ui.max_partial`
 
 **Parmeters:**
-- `value`: max partial refreshes before doing a full refresh
+- `value`: max partial refreshes before doing a full refresh (0-255)
 
 **Default:** 0 (no partial refresh or set by `EINK_MAX_PARTIAL_REFRESH` build flag)
 
