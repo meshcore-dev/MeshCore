@@ -89,6 +89,15 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   uint8_t reply_path[MAX_PATH_SIZE];
   uint8_t reply_path_len;
+#if defined(ESP32_PLATFORM)
+  bool pending_wifi_scan_reply;
+  uint8_t pending_wifi_scan_pubkey[PUB_KEY_SIZE];
+  uint32_t pending_wifi_scan_timestamp;
+  uint8_t pending_wifi_scan_hash_size;
+  uint16_t pending_wifi_scan_region_id;
+  bool pending_wifi_scan_region_present;
+  char pending_wifi_scan_prefix[4];
+#endif
   TransportKeyStore key_store;
   RegionMap region_map, temp_map;
   RegionEntry* load_stack[8];
@@ -183,6 +192,11 @@ protected:
   void onControlDataRecv(mesh::Packet* packet) override;
 
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
+  void sendCliReply(ClientInfo* client, uint32_t sender_timestamp, uint8_t path_hash_size,
+                    const uint8_t* secret, uint8_t* temp, size_t text_len);
+#if defined(ESP32_PLATFORM)
+  void pollWifiScanReply();
+#endif
 
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
@@ -243,6 +257,7 @@ public:
     if (enable == bridge.isRunning()) return;
     if (enable)
     {
+      _cli.stopWifiTime();
       bridge.begin();
     }
     else 

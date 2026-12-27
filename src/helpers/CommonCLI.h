@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mesh.h"
+#include "WifiBeaconTime.h"
 #include <helpers/IdentityStore.h>
 #include <helpers/SensorManager.h>
 #include <helpers/ClientACL.h>
@@ -78,6 +79,12 @@ public:
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t extra_sf[4];
+#if defined(ESP32_PLATFORM)
+  char wifi_time_source[18] = "off"; // off, any, or a pinned BSSID
+  uint8_t wifi_time_hours = 24;
+  int32_t wifi_time_offset_seconds = 0; // signed correction for the pinned BSSID only
+  int16_t wifi_time_ppm = 0;
+#endif
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -261,6 +268,12 @@ protected:
     def("room", room);
     def("power", power);
     def("custom", custom);
+#if defined(ESP32_PLATFORM)
+    def("wifi_time", wifi_time_source, sizeof(wifi_time_source));
+    def("wifi_hours", wifi_time_hours);
+    def("wifi_offset", wifi_time_offset_seconds);
+    def("wifi_ppm", wifi_time_ppm);
+#endif
   }
 
 public:
@@ -345,6 +358,10 @@ class CommonCLI {
   RegionMap* _region_map;
   ClientACL* _acl;
   char tmp[PRV_KEY_SIZE*2 + 4];
+#if defined(ESP32_PLATFORM)
+  uint32_t _wifi_time_due_ms = 0;
+  const char* _wifi_time_status = "disabled";
+#endif
 
   mesh::RTCClock* getRTCClock() { return _rtc; }
   void savePrefs();
@@ -361,5 +378,14 @@ public:
   void loadPrefs(FILESYSTEM* _fs);
   bool savePrefs(FILESYSTEM* _fs);
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
+#if defined(ESP32_PLATFORM)
+  void loop();
+  bool hasWifiTimeWork() const { return wifiTimeRunning(); }
+  void stopWifiTime();
+#else
+  void loop() {}
+  bool hasWifiTimeWork() const { return false; }
+  void stopWifiTime() {}
+#endif
   uint8_t buildAdvertData(uint8_t node_type, uint8_t* app_data);
 };
