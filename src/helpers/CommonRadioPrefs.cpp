@@ -129,6 +129,17 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     sprintf(reply, "> %s", isCadEnabled() ? "on" : "off");
     return true;
   }
+  if (strcmp(command, "get cad.calib") == 0) {
+    uint8_t peak_offset, hits, count;
+    if (!radio_driver.getCADCalibState(peak_offset, hits, count)) {
+      strcpy(reply, "Error: unsupported");
+    } else if (!isCadEnabled()) {
+      strcpy(reply, "> off");
+    } else {
+      sprintf(reply, "> detPeak +%d, ambient %d/%d", (uint32_t)peak_offset, (uint32_t)hits, (uint32_t)count);
+    }
+    return true;
+  }
   if (memcmp(command, "set cad ", 8) == 0) {
     setCadEnabled(memcmp(&command[8], "on", 2) == 0);
     strcpy(reply, "OK");

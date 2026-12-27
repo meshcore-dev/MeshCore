@@ -693,6 +693,14 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View the CAD calibration state
+**Usage:**
+- `get cad.calib`
+
+**Description:** While CAD is on, the radio measures how often CAD triggers on an idle channel, and raises `detPeak` above the radio's default when that happens too often. Shows the current offset, and the detections/probes of the last measurement. Not supported on SX127x and ESP-NOW.
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`
