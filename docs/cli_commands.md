@@ -838,6 +838,8 @@ adverts running, set an explicit value in the 60-240 range.
 
 **Note:** `region load` with an empty name will not work remotely (it's interactive)
 
+**Note:** A `*` line in the list is ignored and the wildcard keeps its current setting. Use `region allowf *` or `region denyf *` to change it
+
 ---
 
 #### Save any changes to regions made since reboot
