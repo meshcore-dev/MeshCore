@@ -46,15 +46,32 @@ void RadioLibWrapper::begin() {
   _noise_floor = 0;
   _threshold = 0;
   _cad_enabled = false;
-  _cad_peak_offset = 0;
-  _cad_probe_count = _cad_probe_hits = 0;
-  _cad_last_count = _cad_last_hits = 0;
-  _last_cad_probe = 0;
-  _cad_probe_interval = CAD_PROBE_INTERVAL;
+  resetCADCalib();
 
   // start average out some samples
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+}
+
+void RadioLibWrapper::resetCADCalib() {
+  _cad_peak_offset = 0;
+  _cad_probe_count = _cad_probe_hits = 0;
+  _cad_last_count = _cad_last_hits = 0;
+  _last_cad_probe = millis();
+  _cad_probe_interval = CAD_PROBE_INTERVAL;
+}
+
+void RadioLibWrapper::setCADEnabled(bool enable) {
+  if (enable != _cad_enabled) {   // NOTE: Dispatcher calls this periodically
+    _cad_enabled = enable;
+    resetCADCalib();
+  }
+}
+
+void RadioLibWrapper::updatePreamble(uint8_t sf) {
+  _preamble_sf = sf;
+  _radio->setPreambleLength(preambleLengthForSF(sf));
+  resetCADCalib();   // called on every setParams(), old CAD measurements no longer apply
 }
 
 uint32_t RadioLibWrapper::getRngSeed() {
