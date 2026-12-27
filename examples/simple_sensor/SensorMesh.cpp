@@ -953,6 +953,7 @@ void SensorMesh::begin(FILESYSTEM* fs) {
 
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
+  radio_driver.setCADParams(_prefs.cad_det_peak, _prefs.cad_det_min);
 
   board.attachDynamicPrefs(_prefs.getCustom());
 

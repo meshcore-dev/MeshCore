@@ -16,6 +16,14 @@ public:
   virtual unsigned long getMillis() = 0;
 };
 
+struct CADCalibState {
+  bool is_auto;          // false if detPeak/detMin were set manually
+  bool calibrating;
+  uint8_t det_peak;      // currently in use
+  uint8_t peak_offset;   // auto-tuned offset above the radio's default
+  uint8_t hits, count;   // CAD detections/probes in the last evaluated window
+};
+
 /**
  * \brief  Abstraction of this device's packet radio.
 */
@@ -68,12 +76,22 @@ public:
   virtual void setCADEnabled(bool enable) { }
 
   /**
-   * \brief  query CAD auto-calibration state.
-   * \param  peak_offset  current detPeak offset above the radio's default
-   * \param  hits/count   ambient CAD detections in the last evaluated probe window
-   * \returns false if this radio doesn't support CAD detPeak tuning.
+   * \brief  override CAD detection thresholds. Any non-zero value turns auto-calibration off.
+   * \param  det_peak/det_min   0 = auto / radio's default
+   * \returns false if this radio doesn't support CAD tuning.
   */
-  virtual bool getCADCalibState(uint8_t& peak_offset, uint8_t& hits, uint8_t& count) const { return false; }
+  virtual bool setCADParams(uint8_t det_peak, uint8_t det_min) { return false; }
+
+  /**
+   * \brief  restart CAD auto-calibration from scratch.
+   * \returns false if CAD is off, set manually, or tuning isn't supported.
+  */
+  virtual bool calibrateCAD() { return false; }
+
+  /**
+   * \returns false if this radio doesn't support CAD tuning.
+  */
+  virtual bool getCADCalibState(CADCalibState& dest) const { return false; }
 
   virtual void resetAGC() { }
 

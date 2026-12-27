@@ -24,12 +24,15 @@ protected:
   uint8_t _cad_peak_offset;
   uint8_t _cad_probe_count, _cad_probe_hits;
   uint8_t _cad_last_count, _cad_last_hits;
-  uint16_t _cad_probe_interval;
+  uint8_t _cad_det_peak, _cad_det_min;   // manual overrides, 0 = auto
+  bool _cad_calibrating, _cad_calib_raised;
   unsigned long _last_cad_probe;
 
   void idle();
   void startRecv();
+  void startCADCalib();
   void resetCADCalib();
+  void probeCAD();
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
@@ -37,7 +40,7 @@ protected:
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
-    : _radio(&radio), _board(&board), _preamble_sf(0) {
+    : _radio(&radio), _board(&board), _preamble_sf(0), _cad_det_peak(0), _cad_det_min(0) {
     n_recv = n_sent = n_recv_errors = 0;
   }
 
@@ -69,16 +72,10 @@ public:
   virtual int16_t performChannelScan();
   virtual uint8_t getCADDetPeakBase() const { return 0; }   // 0 = CAD detPeak tuning not supported
 
-  bool getCADCalibState(uint8_t& peak_offset, uint8_t& hits, uint8_t& count) const override {
-    if (getCADDetPeakBase() == 0) return false;
-    peak_offset = _cad_peak_offset;
-    if (_cad_last_count > 0) {
-      hits = _cad_last_hits; count = _cad_last_count;
-    } else {   // no probe window evaluated yet, report the one in progress
-      hits = _cad_probe_hits; count = _cad_probe_count;
-    }
-    return true;
-  }
+  bool isCADAutoTuned() const { return getCADDetPeakBase() > 0 && _cad_det_peak == 0 && _cad_det_min == 0; }
+  bool setCADParams(uint8_t det_peak, uint8_t det_min) override;
+  bool calibrateCAD() override;
+  bool getCADCalibState(mesh::CADCalibState& dest) const override;
 
   int getNoiseFloor() const override { return _noise_floor; }
   void triggerNoiseFloorCalibrate(int threshold) override;
