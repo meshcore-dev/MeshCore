@@ -84,6 +84,10 @@
   #define PACKET_LOG_MAX_BYTES  8192
 #endif
 
+// Upper bound for one record: timestamp (~23 bytes) + longest RX line with
+// worst-case 32-bit integers (~109 bytes) + path suffix and newline (12 bytes).
+#define PACKET_LOG_LINE_MAX_BYTES  160
+
 #define MAX_POST_TEXT_LEN    (160-9)
 
 struct PostInfo {

@@ -151,7 +151,8 @@ File MyMesh::openAppend(const char *fname) {
 }
 
 bool MyMesh::logHasRoom(File& f) {
-  if (f.size() < PACKET_LOG_MAX_BYTES) return true;
+  // Reserve room for a whole record so an append cannot take the file past the cap.
+  if (f.size() + PACKET_LOG_LINE_MAX_BYTES <= (size_t)PACKET_LOG_MAX_BYTES) return true;
   f.close();
   _logging = false;   // log is full: "log erase" then "log start" to resume
   return false;
