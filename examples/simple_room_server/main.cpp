@@ -168,7 +168,9 @@ void loop() {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #else
-    if (millis() > POWERSAVING_FIRSTSLEEP_SECS * 1000) { // To check if it is time to sleep (not millisHasNowPassed(), that turns false after 24.9 days)
+    // To check if it is time to sleep (not millisHasNowPassed(), that turns false after 24.9 days).
+    // Only while receiving: tempradio leaves the radio in standby until the next loop(), so we would sleep without hearing anything
+    if (millis() > POWERSAVING_FIRSTSLEEP_SECS * 1000 && radio_driver.isInRecvMode()) {
       board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
     }
 #endif
