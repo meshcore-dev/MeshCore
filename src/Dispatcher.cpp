@@ -195,12 +195,16 @@ void Dispatcher::checkRecv() {
   uint32_t air_time;
   {
     uint8_t raw[MAX_TRANS_UNIT+1];
-    int len = _radio->recvRaw(raw, MAX_TRANS_UNIT);
+    int len = 0;
+    if (_mgr->getFreeCount() > 0) {
+      len = _radio->recvRaw(raw, MAX_TRANS_UNIT);
+    }
     if (len > 0) {
       logRxRaw(_radio->getLastSNR(), _radio->getLastRSSI(), raw, len);
 
       pkt = _mgr->allocNew();
       if (pkt == NULL) {
+        _err_flags |= ERR_EVENT_FULL;
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): WARNING: received data, no unused packets available!", getLogDateTime());
       } else {
         if (tryParsePacket(pkt, raw, len)) {
