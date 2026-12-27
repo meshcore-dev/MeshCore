@@ -1092,3 +1092,16 @@ void MyMesh::loop() {
   // update uptime
   uptime.update();
 }
+
+// To check if there is pending work
+bool MyMesh::hasPendingWork() {
+  if (_mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0) return true;
+
+  // stay awake while a client still has posts to get (see loop()), or an ACK is due
+  for (int i = 0; i < acl.getNumClients(); i++) {
+    auto client = acl.getClientByIdx(i);
+    if (client->extra.room.pending_ack) return true;
+    if (client->last_activity != 0 && client->extra.room.push_failures < 3 && getUnsyncedCount(client) > 0) return true;
+  }
+  return false;
+}
