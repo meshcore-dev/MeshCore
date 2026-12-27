@@ -19,7 +19,7 @@
 #define CAD_PROBE_WINDOW         16   // probes per evaluation window
 #define CAD_PROBE_RAISE_HITS      5   // >= ~30% ambient detect rate -> desensitize
 #define CAD_PROBE_LOWER_HITS      2   // <= ~12% ambient detect rate -> re-sensitize
-#define CAD_PEAK_OFFSET_MAX       6
+#define CAD_PEAK_MAX_STEPS        6   // max detPeak offset, in getCADDetPeakStep() units
 
 static volatile uint8_t state = STATE_IDLE;
 
@@ -200,14 +200,15 @@ void RadioLibWrapper::probeCAD() {
   }
   _cad_probe_count++;
 
+  uint8_t step = getCADDetPeakStep();
   bool too_high = _cad_probe_hits >= CAD_PROBE_RAISE_HITS;   // don't wait out the window
   if (!too_high && _cad_probe_count < CAD_PROBE_WINDOW) return;
 
-  if (too_high && _cad_peak_offset < CAD_PEAK_OFFSET_MAX) {
-    _cad_peak_offset++;
+  if (too_high && _cad_peak_offset < CAD_PEAK_MAX_STEPS*step) {
+    _cad_peak_offset += step;
     _cad_calib_raised = true;
   } else if (_cad_probe_hits <= CAD_PROBE_LOWER_HITS && _cad_peak_offset > 0 && !_cad_calib_raised) {
-    _cad_peak_offset--;   // never after a raise, so that calibration always ends
+    _cad_peak_offset -= step;   // never after a raise, so that calibration always ends
   } else {
     _cad_calibrating = false;   // settled
   }

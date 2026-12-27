@@ -71,6 +71,7 @@ public:
   PacketMillis calcMaxPacketMillis(uint8_t sf, float bw, uint8_t cr, uint8_t preambleSymbols);
   virtual int16_t performChannelScan();
   virtual uint8_t getCADDetPeakBase() const { return 0; }   // 0 = CAD detPeak tuning not supported
+  virtual uint8_t getCADDetPeakStep() const { return 1; }   // calibration step, in the radio's detPeak scale
 
   bool isCADAutoTuned() const { return getCADDetPeakBase() > 0 && _cad_det_peak == 0 && _cad_det_min == 0; }
   bool setCADParams(uint8_t det_peak, uint8_t det_min) override;

@@ -49,6 +49,7 @@ public:
   float getLastSNR() const override { return ((CustomLR1121 *)_radio)->getSNR(); }
 
   uint8_t getSpreadingFactor() const override { return ((CustomLR1121 *)_radio)->getSpreadingFactor(); }
+  uint8_t getCADDetPeakStep() const override { return 2; }   // detPeak scale is coarser than on SX126x
   uint8_t getCADDetPeakBase() const override {
     // RadioLib LR11x0 default detPeak per SF5..12 (different scale than SX126x)
     static const uint8_t detPeakValues[8] = { 48, 48, 50, 55, 55, 59, 61, 65 };
