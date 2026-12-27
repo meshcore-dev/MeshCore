@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 
 #define LPP_DIGITAL_INPUT 0         // 1 byte
 #define LPP_DIGITAL_OUTPUT 1        // 1 byte
@@ -97,6 +98,16 @@ public:
         return 2;
     }
     return 1;
+  }
+
+  // walks the records in buf[0..len), checks that each one (at its full data size) ends within max_size
+  static bool recordsFit(const uint8_t* buf, uint8_t len, size_t max_size) {
+    size_t i = 0;
+    while (i + 2 < len) {
+      i += 2 + getDataSize(buf[i + 1]);   // channel, type, data
+      if (i > max_size) return false;
+    }
+    return true;
   }
 
   static uint32_t getMultiplier(uint8_t type) {
