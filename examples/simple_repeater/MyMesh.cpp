@@ -1530,5 +1530,7 @@ bool MyMesh::hasPendingWork() const {
 #if defined(WITH_BRIDGE)
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
+  mesh::CADCalibState cad;
+  if (_radio->getCADCalibState(cad) && cad.calibrating) return true;  // probes must be evenly spaced, not just when awake for a repeat
   return _mgr->getOutboundTotal() > 0;
 }

@@ -698,7 +698,7 @@ Refer to the node's manual for the correct settings to use.
 - `get cad.calib`
 - `cad.calibrate`
 
-**Description:** With CAD on, the radio measures how often CAD triggers on an idle channel, and raises `detPeak` above the radio's default (by up to 6, or 12 on LR1110/LR1121/LR2021) when that happens too often. It probes every 2 seconds until the value settles, which takes from about 30 seconds to a few minutes. This happens at boot, when CAD is turned on, when radio params change, and on `cad.calibrate`. After that it re-checks every 30 minutes.
+**Description:** With CAD on, the radio measures how often CAD triggers on an idle channel, and raises `detPeak` above the radio's default (by up to 6, or 12 on LR1110/LR1121/LR2021) when that happens too often. It probes every 2 seconds until the value settles, which takes from about 30 seconds to a few minutes. This happens at boot, when CAD is turned on, when radio params change, and on `cad.calibrate`. After that it re-checks every 30 minutes, starting from the default again. The previous value stays in use until the re-check settles. A repeater with power saving on stays awake while calibrating.
 
 `get cad.calib` shows the state, the `detPeak` in use, the offset, and the detections/probes of the last measurement, eg. `> done, detPeak 23 (+2), ambient 3/16`.
 

@@ -21,11 +21,12 @@ protected:
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
-  uint8_t _cad_peak_offset;
+  uint8_t _cad_peak_offset;    // in use for LBT
+  uint8_t _cad_probe_offset;   // being tried by the running calibration
   uint8_t _cad_probe_count, _cad_probe_hits;
   uint8_t _cad_last_count, _cad_last_hits;
   uint8_t _cad_det_peak, _cad_det_min;   // manual overrides, 0 = auto
-  bool _cad_calibrating, _cad_calib_raised;
+  bool _cad_calibrating;
   unsigned long _last_cad_probe;
 
   void idle();
@@ -33,6 +34,7 @@ protected:
   void startCADCalib();
   void resetCADCalib();
   void probeCAD();
+  int16_t scanChannelWithOffset(uint8_t peak_offset);
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
