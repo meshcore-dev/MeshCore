@@ -57,6 +57,11 @@ void MyMesh::storePost(const mesh::Identity &author, const char *postData) {
   // TODO: suggested postData format: <title>/<descrption>
   posts[idx].author = author; // add to cyclic queue
   StrHelper::strncpy(posts[idx].text, postData, MAX_POST_TEXT_LEN);
+  if (strlen(postData) >= MAX_POST_TEXT_LEN) {   // was cut, don't leave half a character (clients would reject the post)
+    int len = MAX_POST_TEXT_LEN - 1;
+    while (len > 0 && (postData[len] & 0xC0) == 0x80) len--;
+    posts[idx].text[len] = 0;
+  }
 
   posts[idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
   MESH_DEBUG_PRINTLN("room.post: storePost idx=%d text=%s", idx, posts[idx].text);
