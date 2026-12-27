@@ -1,4 +1,5 @@
 #include "StationG3Board.h"
+#include <helpers/ArgParser.h>
 
 void StationG3Board::powerOff() {
   loRaFEMControl.setSleepModeEnable();
@@ -63,14 +64,14 @@ bool StationG3Board::handleCommand(const char* command, uint32_t sender_timestam
   if (memcmp(command, "set radio.fem.rxgain ", 21) == 0) {
     if (!loRaFEMControl.canControlLNA()) {
       strcpy(reply, "Error: unsupported");
-    } else if (memcmp(&command[21], "on", 2) == 0) {
+    } else if (ArgParser::isWord(&command[21], "on")) {
       if (setLoRaFemLnaEnabled(true)) {
         if (_prefs) _prefs->setByKey("fem_rxgain", "1");
         strcpy(reply, "OK - LoRa FEM RX gain on");
       } else {
         strcpy(reply, "Error: failed to apply LoRa FEM RX gain");
       }
-    } else if (memcmp(&command[21], "off", 3) == 0) {
+    } else if (ArgParser::isWord(&command[21], "off")) {
       if (setLoRaFemLnaEnabled(false)) {
         if (_prefs) _prefs->setByKey("fem_rxgain", "0");
         strcpy(reply, "OK - LoRa FEM RX gain off");
@@ -94,14 +95,14 @@ bool StationG3Board::handleCommand(const char* command, uint32_t sender_timestam
   if (memcmp(command, "set radio.fem.txgain ", 21) == 0) {
     if (!loRaFEMControl.canControlPAGain()) {
       strcpy(reply, "Error: unsupported");
-    } else if (memcmp(&command[21], "on", 2) == 0) {
+    } else if (ArgParser::isWord(&command[21], "on")) {
       if (setLoRaFemPaGainEnabled(true)) {
         if (_prefs) _prefs->setByKey("fem_txgain", "1");
         strcpy(reply, "OK - LoRa FEM TX gain on");
       } else {
         strcpy(reply, "Error: failed to apply LoRa FEM TX gain");
       }
-    } else if (memcmp(&command[21], "off", 3) == 0) {
+    } else if (ArgParser::isWord(&command[21], "off")) {
       if (setLoRaFemPaGainEnabled(false)) {
         if (_prefs) _prefs->setByKey("fem_txgain", "0");
         strcpy(reply, "OK - LoRa FEM TX gain off");

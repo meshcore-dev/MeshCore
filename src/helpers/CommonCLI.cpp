@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "CommonCLI.h"
+#include "ArgParser.h"
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
 #include "TxtDataHelpers.h"
@@ -9,15 +10,16 @@
 #define BRIDGE_MAX_BAUD 115200
 #endif
 
-// Believe it or not, this std C function is busted on some platforms!
-static uint32_t _atoi(const char* sp) {
-  uint32_t n = 0;
-  while (*sp && *sp >= '0' && *sp <= '9') {
-    n *= 10;
-    n += (*sp++ - '0');
-  }
-  return n;
-}
+// Temp radio params are reverted by futureMillis(int), after 2 seconds more
+#define MAX_TEMP_RADIO_MINS   ((INT32_MAX - 2000) / 60000)
+
+#define TO_STRING_(x)   #x
+#define TO_STRING(x)    TO_STRING_(x)
+
+#define ADVERT_LOC_NAMES     "none|share|prefs"   // in the order of ADVERT_LOC_*
+#define FLOOD_ADVERT_RANGE   "Error: interval range is 3-168 hours"
+#define LOCAL_ADVERT_RANGE   "Error: interval range is " TO_STRING(MIN_LOCAL_ADVERT_INTERVAL) "-240 minutes"
+#define MISSING_VALUE        "Error, missing value"
 
 static bool isValidName(const char *n) {
   while (*n) {
@@ -191,23 +193,28 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       return;
     }
 
-    if (memcmp(command, "poweroff", 8) == 0 || memcmp(command, "shutdown", 8) == 0) {
+    CliCommand cmd(command, reply, 160);
+    if (cmd.isGet() || cmd.isSet()) {
+      if (!handleVar(sender_timestamp, cmd)) {
+        cmd.replyf(cmd.isGet() ? "??: %s" : "unknown config: %s", &command[4]);
+      }
+    } else if (cmd.is("poweroff") || cmd.is("shutdown")) {
       _board->powerOff();  // doesn't return
-    } else if (memcmp(command, "reboot", 6) == 0) {
+    } else if (cmd.is("reboot")) {
       _board->reboot();  // doesn't return
-    } else if (memcmp(command, "clkreboot", 9) == 0) {
+    } else if (cmd.is("clkreboot")) {
       // Reset clock
       getRTCClock()->setCurrentTime(1715770351);  // 15 May 2024, 8:50pm
       _board->reboot();  // doesn't return
-     } else if (memcmp(command, "advert.zerohop", 14) == 0 && (command[14] == 0 || command[14] == ' ')) {
+    } else if (cmd.isCommand("advert.zerohop")) {
       // send zerohop advert
       _callbacks->sendSelfAdvertisement(1500, false);  // longer delay, give CLI response time to be sent first
       strcpy(reply, "OK - zerohop advert sent");
-    } else if (memcmp(command, "advert", 6) == 0) {
+    } else if (cmd.is("advert")) {
       // send flood advert
       _callbacks->sendSelfAdvertisement(1500, true);  // longer delay, give CLI response time to be sent first
       strcpy(reply, "OK - Advert sent");
-    } else if (memcmp(command, "clock sync", 10) == 0) {
+    } else if (cmd.is("clock sync")) {
       uint32_t curr = getRTCClock()->getCurrentTime();
       if (sender_timestamp > curr) {
         getRTCClock()->setCurrentTime(sender_timestamp + 1);
@@ -218,18 +225,20 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       } else {
         strcpy(reply, "ERR: clock cannot go backwards");
       }
-    } else if (memcmp(command, "start ota", 9) == 0) {
+    } else if (cmd.is("start ota")) {
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
       }
-    } else if (memcmp(command, "clock", 5) == 0) {
+    } else if (cmd.is("clock")) {
       uint32_t now = getRTCClock()->getCurrentTime();
       DateTime dt = DateTime(now);
       sprintf(reply, "%02d:%02d - %d/%d/%d UTC", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
-    } else if (memcmp(command, "time ", 5) == 0) {  // set time (to epoch seconds)
-      uint32_t secs = _atoi(&command[5]);
+    } else if (cmd.isCommand("time")) {  // set time (to epoch seconds)
+      uint32_t secs;
       uint32_t curr = getRTCClock()->getCurrentTime();
-      if (secs > curr) {
+      if (!ArgParser::parseUInt32(cmd.arg(), 0, UINT32_MAX, secs)) {
+        strcpy(reply, "(ERR: invalid epoch seconds)");
+      } else if (secs > curr) {
         getRTCClock()->setCurrentTime(secs);
         CommonGpsPrefs::onClockSetManually(*_sensors);
         uint32_t now = getRTCClock()->getCurrentTime();
@@ -238,61 +247,53 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       } else {
         strcpy(reply, "(ERR: clock cannot go backwards)");
       }
-    } else if (memcmp(command, "neighbors", 9) == 0) {
+    } else if (cmd.is("neighbors")) {
       _callbacks->formatNeighborsReply(reply);
-    } else if (memcmp(command, "neighbor.remove ", 16) == 0) {
-      const char* hex = &command[16];
+    } else if (cmd.isCommand("neighbor.remove")) {
       uint8_t pubkey[PUB_KEY_SIZE];
-      int hex_len = min((int)strlen(hex), PUB_KEY_SIZE*2);
-      int pubkey_len = hex_len / 2;
-      if (mesh::Utils::fromHex(pubkey, pubkey_len, hex)) {
+      size_t pubkey_len;
+      if (cmd.text() != NULL && ArgParser::parseHexBytes(cmd.arg(), pubkey, sizeof(pubkey), pubkey_len)) {   // blank prefix matches all
         _callbacks->removeNeighbor(pubkey, pubkey_len);
         strcpy(reply, "OK");
       } else {
         strcpy(reply, "ERR: bad pubkey");
       }
-    } else if (memcmp(command, "tempradio ", 10) == 0) {
-      strcpy(tmp, &command[10]);
-      const char *parts[5];
-      int num = mesh::Utils::parseTextParts(tmp, parts, 5);
-      float freq  = num > 0 ? strtof(parts[0], nullptr) : 0.0f;
-      float bw    = num > 1 ? strtof(parts[1], nullptr) : 0.0f;
-      uint8_t sf  = num > 2 ? atoi(parts[2]) : 0;
-      uint8_t cr  = num > 3 ? atoi(parts[3]) : 0;
-      int temp_timeout_mins  = num > 4 ? atoi(parts[4]) : 0;
-      if (freq >= 150.0f && freq <= 2500.0f && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7.0f && bw <= 500.0f && temp_timeout_mins > 0) {
+    } else if (cmd.isCommand("tempradio")) {
+      float freq, bw;
+      uint8_t sf, cr;
+      uint32_t temp_timeout_mins;
+      ArgParser::List args(cmd.arg());
+      if (args.nextFloat(150.0f, 2500.0f, freq) && args.nextFloat(7.0f, 500.0f, bw) &&
+          args.nextUInt(5, 12, sf) && args.nextUInt(5, 8, cr) &&
+          args.nextUInt(1, MAX_TEMP_RADIO_MINS, temp_timeout_mins) && args.atEnd()) {
         _callbacks->applyTempRadioParams(freq, bw, sf, cr, temp_timeout_mins);
-        sprintf(reply, "OK - temp params for %d mins", temp_timeout_mins);
+        sprintf(reply, "OK - temp params for %d mins", (int)temp_timeout_mins);
       } else {
         strcpy(reply, "Error, invalid params");
       }
-    } else if (memcmp(command, "password ", 9) == 0) {
+    } else if (cmd.isCommand("password") && cmd.text() == NULL) {
+      cmd.fail(MISSING_VALUE);
+    } else if (cmd.isCommand("password")) {
       // change admin password
       char pw[sizeof(_prefs->password)];
-      StrHelper::strncpy(pw, &command[9], sizeof(pw));
+      StrHelper::strncpy(pw, cmd.text(), sizeof(pw));
       if (strcmp(pw, _prefs->guest_password) == 0 || (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
         strcpy(reply, "Error, must differ from guest and ro passwords");
       } else {
         strcpy(_prefs->password, pw);
-        savePrefs();
-        sprintf(reply, "password now: ");
-        StrHelper::strncpy(&reply[14], _prefs->password, 160-15);   // echo back just to let admin know for sure!!
+        cmd.ok("password now: %s", _prefs->password);   // echo back just to let admin know for sure!!
       }
-    } else if (memcmp(command, "clear stats", 11) == 0) {
+    } else if (cmd.is("clear stats")) {
       _callbacks->clearStats();
       strcpy(reply, "(OK - stats reset)");
-    } else if (memcmp(command, "get ", 4) == 0) {
-      handleGetCmd(sender_timestamp, command, reply);
-    } else if (memcmp(command, "set ", 4) == 0) {
-      handleSetCmd(sender_timestamp, command, reply);
-    } else if (sender_timestamp == 0 && strcmp(command, "erase") == 0) {
+    } else if (sender_timestamp == 0 && cmd.is("erase")) {
       bool s = _callbacks->formatFileSystem();
       sprintf(reply, "File system erase: %s", s ? "OK" : "Err");
-    } else if (memcmp(command, "ver", 3) == 0) {
+    } else if (cmd.is("ver")) {
       sprintf(reply, "%s (Build: %s)", _callbacks->getFirmwareVer(), _callbacks->getBuildDate());
-    } else if (memcmp(command, "board", 5) == 0) {
+    } else if (cmd.is("board")) {
       sprintf(reply, "%s", _board->getManufacturerName());
-    } else if (strcmp(command, "power") == 0) {
+    } else if (cmd.is("power")) {
       const char* usb_state = _board->hasUsbPowerDetect()
                                   ? (_board->isUsbPowered() ? "yes" : "no")
                                   : "n/a";
@@ -305,16 +306,17 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
               solar_state,
               _board->isExternalPowered() ? "yes" : "no",
               _board->isChargerActive() ? "yes" : "no");
-    } else if (memcmp(command, "sensor get ", 11) == 0) {
-      const char* key = command + 11;
-      const char* val = _sensors->getSettingByKey(key);
+    } else if (cmd.isCommand("sensor get")) {
+      const char* val = _sensors->getSettingByKey(cmd.arg());
       if (val != NULL) {
-        sprintf(reply, "> %s", val);
+        cmd.replyf("> %s", val);
       } else {
         strcpy(reply, "null");
       }
-    } else if (memcmp(command, "sensor set ", 11) == 0) {
-      strcpy(tmp, &command[11]);
+    } else if (cmd.isCommand("sensor set") && strlen(cmd.arg()) >= sizeof(tmp)) {
+      strcpy(reply, "can't find custom var");   // would not fit tmp
+    } else if (cmd.isCommand("sensor set")) {
+      strcpy(tmp, cmd.arg());
       const char *parts[2];
       int num = mesh::Utils::parseTextParts(tmp, parts, 2, ' ');
       const char *key = (num > 0) ? parts[0] : "";
@@ -324,14 +326,13 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       } else {
         strcpy(reply, "can't find custom var");
       }
-    } else if (memcmp(command, "sensor list", 11) == 0) {
+    } else if (cmd.isCommand("sensor list")) {
       char* dp = reply;
-      int start = 0;
+      int32_t start = 0;
       int end = _sensors->getNumSettings();
-      if (strlen(command) > 11) {
-        start = _atoi(command+12);
-      }
-      if (start >= end) {
+      if (*cmd.arg() && !ArgParser::parseInt32(cmd.arg(), 0, INT32_MAX, start)) {
+        strcpy(reply, "Error, invalid start index");
+      } else if (start >= end) {
         strcpy(reply, "no custom var");
       } else {
         const int reply_max = 160;    // callers pass a 160-byte reply buffer
@@ -359,492 +360,395 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       }
     } else if (_prefs->getGpsPrefs()->handleCommand(command, *_sensors, reply)) {
       if (_prefs->getGpsPrefs()->isDirty()) savePrefs();
-    } else if (memcmp(command, "region", 6) == 0) {
+    } else if (cmd.isCommand("region")) {
       handleRegionCmd(command, reply);
 #if ENV_INCLUDE_GPS == 1
-    } else if (memcmp(command, "gps setloc", 10) == 0) {
+    } else if (cmd.is("gps setloc")) {
       _prefs->node_lat = _sensors->node_lat;
       _prefs->node_lon = _sensors->node_lon;
       _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
-      savePrefs();
-      strcpy(reply, "OK");
-    } else if (memcmp(command, "gps advert", 10) == 0) {
-      if (strlen(command) == 10) {
-        switch (_prefs->advert_loc_policy) {
-          case ADVERT_LOC_NONE:
-            strcpy(reply, "> none");
-            break;
-          case ADVERT_LOC_PREFS:
-            strcpy(reply, "> prefs");
-            break;
-          case ADVERT_LOC_SHARE:
-            strcpy(reply, "> share");
-            break;
-          default:
-            strcpy(reply, "Error, invalid policy");
-        }
-      } else if (memcmp(command+11, "none", 4) == 0) {
-        _prefs->advert_loc_policy = ADVERT_LOC_NONE;
-        savePrefs();
-        strcpy(reply, "OK");
-      } else if (memcmp(command+11, "share", 5) == 0) {
-        _prefs->advert_loc_policy = ADVERT_LOC_SHARE;
-        savePrefs();
-        strcpy(reply, "OK");
-      } else if (memcmp(command+11, "prefs", 5) == 0) {
-        _prefs->advert_loc_policy = ADVERT_LOC_PREFS;
-        savePrefs();
-        strcpy(reply, "OK");
+      cmd.ok();
+    } else if (cmd.isCommand("gps advert")) {   // same as get/set advert.loc
+      if (*cmd.arg() == 0) {
+        cmd.showOption(_prefs->advert_loc_policy, ADVERT_LOC_NAMES, "Error, invalid policy");
       } else {
-        strcpy(reply, "Error, invalid policy");
+        cmd.parseOption(_prefs->advert_loc_policy, ADVERT_LOC_NAMES, "Error, invalid policy");
       }
 #endif
-    } else if (memcmp(command, "powersaving on", 14) == 0) {
+    } else if (cmd.isCommand("powersaving")) {
+      bool enable;
+      if (*cmd.arg() == 0) {
+        strcpy(reply, _prefs->powersaving_enabled ? "on" : "off");
+      } else if (!ArgParser::parseOnOff(cmd.arg(), enable)) {
+        strcpy(reply, "Error: state must be on or off");
+      } else if (!enable) {
+        _prefs->powersaving_enabled = 0;
+        cmd.ok("off");
+      } else {
 #if defined(NRF52_PLATFORM)
-      _prefs->powersaving_enabled = 1;
-      savePrefs();
-      strcpy(reply, "on - Immediate effect");
+        _prefs->powersaving_enabled = 1;
+        cmd.ok("on - Immediate effect");
 #elif defined(ESP32) && !defined(WITH_BRIDGE)
-      _prefs->powersaving_enabled = 1;
-      savePrefs();
-      strcpy(reply, "on - After 2 minutes");
+        _prefs->powersaving_enabled = 1;
+        cmd.ok("on - After 2 minutes");
 #elif defined(WITH_BRIDGE)
-      strcpy(reply, "Bridge not supported");
+        strcpy(reply, "Bridge not supported");
 #else
-      strcpy(reply, "Board not supported");
+        strcpy(reply, "Board not supported");
 #endif
-    } else if (memcmp(command, "powersaving off", 15) == 0) {
-      _prefs->powersaving_enabled = 0;
-      savePrefs();
-      strcpy(reply, "off");
-    } else if (memcmp(command, "powersaving", 11) == 0) {
-      if (_prefs->powersaving_enabled) {
-        strcpy(reply, "on");
-      } else {
-        strcpy(reply, "off");
       }
-    } else if (memcmp(command, "log start", 9) == 0) {
+    } else if (cmd.is("log start")) {
       _callbacks->setLoggingOn(true);
       strcpy(reply, "   logging on");
-    } else if (memcmp(command, "log stop", 8) == 0) {
+    } else if (cmd.is("log stop")) {
       _callbacks->setLoggingOn(false);
       strcpy(reply, "   logging off");
-    } else if (memcmp(command, "log erase", 9) == 0) {
+    } else if (cmd.is("log erase")) {
       _callbacks->eraseLogFile();
       strcpy(reply, "   log erased");
-    } else if (sender_timestamp == 0 && memcmp(command, "log", 3) == 0) {
+    } else if (sender_timestamp == 0 && cmd.is("log")) {
       _callbacks->dumpLogFile();
       strcpy(reply, "   EOF");
-    } else if (sender_timestamp == 0 && memcmp(command, "stats-packets", 13) == 0 && (command[13] == 0 || command[13] == ' ')) {
+    } else if (sender_timestamp == 0 && cmd.isCommand("stats-packets")) {
       _callbacks->formatPacketStatsReply(reply);
-    } else if (sender_timestamp == 0 && memcmp(command, "stats-radio", 11) == 0 && (command[11] == 0 || command[11] == ' ')) {
+    } else if (sender_timestamp == 0 && cmd.isCommand("stats-radio")) {
       _callbacks->formatRadioStatsReply(reply);
-    } else if (sender_timestamp == 0 && memcmp(command, "stats-core", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
+    } else if (sender_timestamp == 0 && cmd.isCommand("stats-core")) {
       _callbacks->formatStatsReply(reply);
     } else {
       strcpy(reply, "Unknown command");
     }
+    if (cmd.isChanged()) savePrefs();
 }
 
-void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* reply) {
-  const char* config = &command[4];
+// Handles 'get' and 'set'. The caller saves the prefs if they were changed.
+bool CommonCLI::handleVar(uint32_t sender_timestamp, CliCommand& cmd) {
+  bool enabled;
 
-  if (memcmp(config, "allow.read.only ", 16) == 0) {
-    _prefs->allow_read_only = memcmp(&config[16], "on", 2) == 0;
-    savePrefs();
-    strcpy(reply, "OK");
-  } else if (memcmp(config, "flood.advert.interval ", 22) == 0) {
-    int hours = _atoi(&config[22]);
-    if ((hours > 0 && hours < 3) || (hours > 168)) {
-      strcpy(reply, "Error: interval range is 3-168 hours");
-    } else {
-      _prefs->flood_advert_interval = (uint8_t)(hours);
+  enabled = _prefs->allow_read_only;
+  if (cmd.var("allow.read.only", enabled)) {
+    if (cmd.isChanged()) _prefs->allow_read_only = enabled;
+    return true;
+  }
+
+  uint32_t interval = _prefs->flood_advert_interval;   // hours
+  if (cmd.var("flood.advert.interval", interval, 0, 168, FLOOD_ADVERT_RANGE)) {
+    if (cmd.isChanged() && interval > 0 && interval < 3) {
+      cmd.fail(FLOOD_ADVERT_RANGE);
+    } else if (cmd.isChanged()) {
+      _prefs->flood_advert_interval = interval;
       _callbacks->updateFloodAdvertTimer();
-      savePrefs();
-      strcpy(reply, "OK");
     }
-  } else if (memcmp(config, "advert.interval ", 16) == 0) {
-    int mins = _atoi(&config[16]);
-    if ((mins > 0 && mins < MIN_LOCAL_ADVERT_INTERVAL) || (mins > 240)) {
-      sprintf(reply, "Error: interval range is %d-240 minutes", MIN_LOCAL_ADVERT_INTERVAL);
-    } else {
-      _prefs->advert_interval = (uint8_t)(mins / 2);
+    return true;
+  }
+
+  interval = _prefs->advert_interval * 2;   // minutes
+  if (cmd.var("advert.interval", interval, 0, 240, LOCAL_ADVERT_RANGE)) {
+    if (cmd.isChanged() && interval > 0 && interval < MIN_LOCAL_ADVERT_INTERVAL) {
+      cmd.fail(LOCAL_ADVERT_RANGE);
+    } else if (cmd.isChanged()) {
+      _prefs->advert_interval = interval / 2;
       _callbacks->updateAdvertTimer();
-      savePrefs();
-      strcpy(reply, "OK");
     }
-  } else if (memcmp(config, "advert.loc ", 11) == 0) {
-    if (memcmp(config+11, "none", 4) == 0) {
-      _prefs->advert_loc_policy = ADVERT_LOC_NONE;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else if (memcmp(config+11, "share", 5) == 0) {
-      _prefs->advert_loc_policy = ADVERT_LOC_SHARE;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else if (memcmp(config+11, "prefs", 5) == 0) {
-      _prefs->advert_loc_policy = ADVERT_LOC_PREFS;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, invalid policy");
-    }    
-  } else if (memcmp(config, "guest.password ", 15) == 0) {
+    return true;
+  }
+
+  if (cmd.option("advert.loc", _prefs->advert_loc_policy, ADVERT_LOC_NAMES, "Error, invalid policy")) return true;
+
+  if (cmd.isGet("guest.password")) {
+    cmd.replyf("> %s", _prefs->guest_password);
+    return true;
+  }
+  if (cmd.isSet("guest.password")) {
+    if (cmd.text() == NULL) {
+      cmd.fail(MISSING_VALUE);
+      return true;
+    }
     char pw[sizeof(_prefs->guest_password)];
-    StrHelper::strncpy(pw, &config[15], sizeof(pw));
+    StrHelper::strncpy(pw, cmd.text(), sizeof(pw));
     if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
-      strcpy(reply, "Error, must differ from admin and ro passwords");
+      cmd.fail("Error, must differ from admin and ro passwords");
     } else {
       strcpy(_prefs->guest_password, pw);
-      savePrefs();
-      strcpy(reply, "OK");
+      cmd.ok();
     }
-  } else if (memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')) {
+    return true;
+  }
+
+  if (cmd.isGet("ro.password")) {
+    cmd.replyf("> %s", _prefs->ro_password);
+    return true;
+  }
+  if (cmd.isSet("ro.password")) {
     char pw[sizeof(_prefs->ro_password)];
-    StrHelper::strncpy(pw, config[11] ? &config[12] : "", sizeof(pw));   // no value clears it
+    StrHelper::strncpy(pw, cmd.text() ? cmd.text() : "", sizeof(pw));   // no value clears it
     if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
-      strcpy(reply, "Error, must differ from admin and guest passwords");
+      cmd.fail("Error, must differ from admin and guest passwords");
     } else {
       strcpy(_prefs->ro_password, pw);   // blank disables read-only logins
-      savePrefs();
-      strcpy(reply, "OK");
+      cmd.ok();
     }
-  } else if (memcmp(config, "prv.key ", 8) == 0) {
-    uint8_t prv_key[PRV_KEY_SIZE];
-    bool success = mesh::Utils::fromHex(prv_key, PRV_KEY_SIZE, &config[8]);
-    // only allow rekey if key is valid
-    if (success && mesh::LocalIdentity::validatePrivateKey(prv_key)) {
-      mesh::LocalIdentity new_id;
-      new_id.readFrom(prv_key, PRV_KEY_SIZE);
-      _callbacks->saveIdentity(new_id);
-      strcpy(reply, "OK, reboot to apply! New pubkey: ");
-      mesh::Utils::toHex(&reply[33], new_id.pub_key, PUB_KEY_SIZE);
-    } else {
-      strcpy(reply, "Error, bad key");
-    }
-  } else if (memcmp(config, "name ", 5) == 0) {
-    if (isValidName(&config[5])) {
-      StrHelper::strncpy(_prefs->node_name, &config[5], sizeof(_prefs->node_name));
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, bad chars");
-    }
-  } else if (memcmp(config, "repeat ", 7) == 0) {
-    _prefs->disable_fwd = memcmp(&config[7], "off", 3) == 0;
-    savePrefs();
-    strcpy(reply, _prefs->disable_fwd ? "OK - repeat is now OFF" : "OK - repeat is now ON");
-  } else if (memcmp(config, "lat ", 4) == 0) {
-    _prefs->node_lat = atof(&config[4]);
-    _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
-    savePrefs();
-    strcpy(reply, "OK");
-  } else if (memcmp(config, "lon ", 4) == 0) {
-    _prefs->node_lon = atof(&config[4]);
-    _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
-    savePrefs();
-    strcpy(reply, "OK");
-  } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
-    uint8_t m = atoi(&config[19]);
-    if (m <= 64) {
-      _prefs->flood_max_unscoped = m;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, max 64");
-    } 
-  } else if (memcmp(config, "flood.max.advert ", 17) == 0) {
-    uint8_t m = atoi(&config[17]);
-    if (m <= 64) {
-      _prefs->flood_max_advert = m;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, max 64");
-    }
-  } else if (memcmp(config, "flood.max ", 10) == 0) {
-    uint8_t m = atoi(&config[10]);
-    if (m <= 64) {
-      _prefs->flood_max = m;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error, max 64");
-    }
-  } else if (memcmp(config, "owner.info ", 11) == 0) {
-    config += 11;
-    char *dp = _prefs->owner_info;
-    while (*config && dp - _prefs->owner_info < sizeof(_prefs->owner_info)-1) {
-      *dp++ = (*config == '|') ? '\n' : *config;    // translate '|' to newline chars
-      config++;
-    }
-    *dp = 0;
-    savePrefs();
-    strcpy(reply, "OK");
-  } else if (memcmp(config, "loop.detect ", 12) == 0) {
-    config += 12;
-    uint8_t mode;
-    if (memcmp(config, "off", 3) == 0) {
-      mode = LOOP_DETECT_OFF;
-    } else if (memcmp(config, "minimal", 7) == 0) {
-      mode = LOOP_DETECT_MINIMAL;
-    } else if (memcmp(config, "moderate", 8) == 0) {
-      mode = LOOP_DETECT_MODERATE;
-    } else if (memcmp(config, "strict", 6) == 0) {
-      mode = LOOP_DETECT_STRICT;
-    } else {
-      mode = 0xFF;
-      strcpy(reply, "Error, must be: off, minimal, moderate, or strict");
-    }
-    if (mode != 0xFF) {
-      _prefs->loop_detect = mode;
-      savePrefs();
-      strcpy(reply, "OK");
-    }
-  } else if (sender_timestamp == 0 && memcmp(config, "freq ", 5) == 0) {
-    _prefs->freq = atof(&config[5]);
-    savePrefs();
-    strcpy(reply, "OK - reboot to apply");
-#ifdef WITH_BRIDGE
-  } else if (memcmp(config, "bridge.enabled ", 15) == 0) {
-    _prefs->bridge_enabled = memcmp(&config[15], "on", 2) == 0;
-    _callbacks->setBridgeState(_prefs->bridge_enabled);
-    savePrefs();
-    strcpy(reply, "OK");
-  } else if (memcmp(config, "bridge.delay ", 13) == 0) {
-    int delay = _atoi(&config[13]);
-    if (delay >= 0 && delay <= 10000) {
-      _prefs->bridge_delay = (uint16_t)delay;
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: delay must be between 0-10000 ms");
-    }
-  } else if (memcmp(config, "bridge.source ", 14) == 0) {
-    _prefs->bridge_pkt_src = memcmp(&config[14], "rx", 2) == 0;
-    savePrefs();
-    strcpy(reply, "OK");
-#endif
-#ifdef WITH_RS232_BRIDGE
-  } else if (memcmp(config, "bridge.baud ", 12) == 0) {
-    uint32_t baud = atoi(&config[12]);
-    if (baud >= 9600 && baud <= BRIDGE_MAX_BAUD) {
-      _prefs->bridge_baud = (uint32_t)baud;
-      _callbacks->restartBridge();
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      sprintf(reply, "Error: baud rate must be between 9600-%d",BRIDGE_MAX_BAUD);
-    }
-#endif
-#ifdef WITH_ESPNOW_BRIDGE
-  } else if (memcmp(config, "bridge.channel ", 15) == 0) {
-    int ch = atoi(&config[15]);
-    if (ch > 0 && ch < 15) {
-      _prefs->bridge_channel = (uint8_t)ch;
-      _callbacks->restartBridge();
-      savePrefs();
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: channel must be between 1-14");
-    }
-  } else if (memcmp(config, "bridge.secret ", 14) == 0) {
-    StrHelper::strncpy(_prefs->bridge_secret, &config[14], sizeof(_prefs->bridge_secret));
-    _callbacks->restartBridge();
-    savePrefs();
-    strcpy(reply, "OK");
-#endif
-  } else if (memcmp(config, "adc.multiplier ", 15) == 0) {
-    _prefs->adc_multiplier = atof(&config[15]);
-    if (_board->setAdcMultiplier(_prefs->adc_multiplier)) {
-      savePrefs();
-      if (_prefs->adc_multiplier == 0.0f) {
-        strcpy(reply, "OK - using default board multiplier");
-      } else {
-        sprintf(reply, "OK - multiplier set to %.3f", _prefs->adc_multiplier);
-      }
-    } else {
-      _prefs->adc_multiplier = 0.0f;
-      strcpy(reply, "Error: unsupported");
-    };
-  #if defined(USE_LR2021)
-  } else if (memcmp(config, "extra.sf ", 9) == 0) {
-    strcpy(tmp, &config[9]);
-    const char *parts[4];
-    uint8_t sideDetSFs[4];
-    int num = mesh::Utils::parseTextParts(tmp, parts, 4);
-    if (num > 3) {
-      sprintf(reply, "Invalid extra SF config");
-    } else {
-      for (int i = 0; i < num; i++) {
-        sideDetSFs[i] = atoi(parts[i]);
-      }
-      sideDetSFs[num] = 0;
-      if (_callbacks->configSideDetectors(sideDetSFs, num, _prefs->bw)) {
-        for (int i = 0; i <= num; i++) _prefs->extra_sf[i] = sideDetSFs[i];
-        savePrefs();
-        sprintf(reply, "OK - extra SFs set");
-      } else {
-        sprintf(reply, "Invalid extra SF config");
-      }
-    }
-  #endif
-  } else {
-    strcpy(reply, "unknown config: ");
-    StrHelper::strncpy(&reply[16], config, 160-17);
+    return true;
   }
-}
 
-void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* reply) {
-  const char* config = &command[4];
-  if (memcmp(config, "allow.read.only", 15) == 0) {
-    sprintf(reply, "> %s", _prefs->allow_read_only ? "on" : "off");
-  } else if (memcmp(config, "flood.advert.interval", 21) == 0) {
-    sprintf(reply, "> %d", ((uint32_t) _prefs->flood_advert_interval));
-  } else if (memcmp(config, "advert.interval", 15) == 0) {
-    sprintf(reply, "> %d", ((uint32_t) _prefs->advert_interval) * 2);
-  } else if (memcmp(config, "advert.loc", 10) == 0) {
-    switch (_prefs->advert_loc_policy) {
-      case ADVERT_LOC_NONE:
-        strcpy(reply, "> none");
-        break;
-      case ADVERT_LOC_PREFS:
-        strcpy(reply, "> prefs");
-        break;
-      case ADVERT_LOC_SHARE:
-        strcpy(reply, "> share");
-        break;
-      default:
-        strcpy(reply, "Error, invalid policy");
-    }    
-  } else if (memcmp(config, "guest.password", 14) == 0) {
-    sprintf(reply, "> %s", _prefs->guest_password);
-  } else if (memcmp(config, "ro.password", 11) == 0) {
-    sprintf(reply, "> %s", _prefs->ro_password);
-  } else if (sender_timestamp == 0 && memcmp(config, "prv.key", 7) == 0) {  // from serial command line only
+  if (sender_timestamp == 0 && cmd.isGet("prv.key")) {  // from serial command line only
     uint8_t prv_key[PRV_KEY_SIZE];
     int len = _callbacks->getSelfId().writeTo(prv_key, PRV_KEY_SIZE);
     mesh::Utils::toHex(tmp, prv_key, len);
-    sprintf(reply, "> %s", tmp);
-  } else if (memcmp(config, "name", 4) == 0) {
-    sprintf(reply, "> %s", _prefs->node_name);
-  } else if (memcmp(config, "repeat", 6) == 0) {
-    sprintf(reply, "> %s", _prefs->disable_fwd ? "off" : "on");
-  } else if (memcmp(config, "lat", 3) == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lat));
-  } else if (memcmp(config, "lon", 3) == 0) {
-    sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lon));
-  } else if (memcmp(config, "flood.max.advert", 16) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
-  } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
-  } else if (memcmp(config, "flood.max", 9) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
-  } else if (memcmp(config, "owner.info", 10) == 0) {
-    auto start = reply;
-    *reply++ = '>';
-    *reply++ = ' ';
-    const char* sp = _prefs->owner_info;
-    while (*sp && reply - start < 159) {
-      *reply++ = (*sp == '\n') ? '|' : *sp;    // translate newline back to orig '|'
-      sp++;
-    }
-    *reply = 0;  // set null terminator
-  } else if (memcmp(config, "loop.detect", 11) == 0) {
-    if (_prefs->loop_detect == LOOP_DETECT_OFF) {
-      strcpy(reply, "> off");
-    } else if (_prefs->loop_detect == LOOP_DETECT_MINIMAL) {
-      strcpy(reply, "> minimal");
-    } else if (_prefs->loop_detect == LOOP_DETECT_MODERATE) {
-      strcpy(reply, "> moderate");
+    cmd.replyf("> %s", tmp);
+    return true;
+  }
+  if (cmd.isSet("prv.key")) {
+    uint8_t prv_key[PRV_KEY_SIZE];
+    size_t len;
+    bool success = ArgParser::parseHexBytes(cmd.arg(), prv_key, sizeof(prv_key), len);
+    // only allow rekey if key is valid
+    if (success && len == PRV_KEY_SIZE && mesh::LocalIdentity::validatePrivateKey(prv_key)) {
+      mesh::LocalIdentity new_id;
+      new_id.readFrom(prv_key, PRV_KEY_SIZE);
+      _callbacks->saveIdentity(new_id);
+      mesh::Utils::toHex(tmp, new_id.pub_key, PUB_KEY_SIZE);
+      cmd.replyf("OK, reboot to apply! New pubkey: %s", tmp);
     } else {
-      strcpy(reply, "> strict");
+      cmd.fail("Error, bad key");
     }
-  } else if (memcmp(config, "public.key", 10) == 0) {
-    strcpy(reply, "> ");
-    mesh::Utils::toHex(&reply[2], _callbacks->getSelfId().pub_key, PUB_KEY_SIZE);
-  } else if (memcmp(config, "role", 4) == 0) {
-    sprintf(reply, "> %s", _callbacks->getRole());
-  } else if (memcmp(config, "bridge.type", 11) == 0) {
-    sprintf(reply, "> %s",
+    return true;
+  }
+
+  if (cmd.isGet("name")) {
+    cmd.replyf("> %s", _prefs->node_name);
+    return true;
+  }
+  if (cmd.isSet("name")) {
+    if (cmd.text() == NULL) {
+      cmd.fail(MISSING_VALUE);
+    } else if (isValidName(cmd.text())) {
+      StrHelper::strncpy(_prefs->node_name, cmd.text(), sizeof(_prefs->node_name));
+      cmd.ok();
+    } else {
+      cmd.fail("Error, bad chars");
+    }
+    return true;
+  }
+
+  enabled = !_prefs->disable_fwd;
+  if (cmd.var("repeat", enabled)) {
+    if (cmd.isChanged()) {
+      _prefs->disable_fwd = !enabled;
+      cmd.ok(enabled ? "OK - repeat is now ON" : "OK - repeat is now OFF");
+    }
+    return true;
+  }
+
+  if (cmd.var("lat", _prefs->node_lat, -90, 90) || cmd.var("lon", _prefs->node_lon, -180, 180)) {
+    if (cmd.isChanged()) _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
+    return true;
+  }
+
+  if (cmd.var("flood.max", _prefs->flood_max, 0, 64, "Error, max 64")) return true;
+  if (cmd.var("flood.max.unscoped", _prefs->flood_max_unscoped, 0, 64, "Error, max 64")) return true;
+  if (cmd.var("flood.max.advert", _prefs->flood_max_advert, 0, 64, "Error, max 64")) return true;
+
+  if (cmd.isGet("owner.info")) {
+    char info[sizeof(_prefs->owner_info)];
+    strcpy(info, _prefs->owner_info);
+    for (char* sp = info; *sp; sp++) {
+      if (*sp == '\n') *sp = '|';    // translate newline back to orig '|'
+    }
+    cmd.replyf("> %s", info);
+    return true;
+  }
+  if (cmd.isSet("owner.info")) {
+    if (cmd.text() == NULL) {
+      cmd.fail(MISSING_VALUE);
+      return true;
+    }
+    StrHelper::strncpy(_prefs->owner_info, cmd.text(), sizeof(_prefs->owner_info));
+    for (char* sp = _prefs->owner_info; *sp; sp++) {
+      if (*sp == '|') *sp = '\n';    // translate '|' to newline chars
+    }
+    cmd.ok();
+    return true;
+  }
+
+  if (cmd.option("loop.detect", _prefs->loop_detect, "off|minimal|moderate|strict",
+                 "Error, must be: off, minimal, moderate, or strict")) return true;
+
+  if (cmd.isGet("public.key")) {
+    mesh::Utils::toHex(tmp, _callbacks->getSelfId().pub_key, PUB_KEY_SIZE);
+    cmd.replyf("> %s", tmp);
+    return true;
+  }
+  if (cmd.isGet("role")) {
+    cmd.replyf("> %s", _callbacks->getRole());
+    return true;
+  }
+
+  if (sender_timestamp == 0 && cmd.isSet("freq")) {   // 'get freq' is a radio command
+    if (ArgParser::parseFloat(cmd.arg(), 150.0f, 2500.0f, _prefs->freq)) {
+      cmd.ok("OK - reboot to apply");
+    } else {
+      cmd.fail("Error, must be 150-2500");
+    }
+    return true;
+  }
+
+  if (cmd.isGet("bridge.type")) {
 #ifdef WITH_RS232_BRIDGE
-            "rs232"
+    cmd.replyf("> rs232");
 #elif WITH_ESPNOW_BRIDGE
-            "espnow"
+    cmd.replyf("> espnow");
 #else
-            "none"
+    cmd.replyf("> none");
 #endif
-    );
+    return true;
+  }
 #ifdef WITH_BRIDGE
-  } else if (memcmp(config, "bridge.enabled", 14) == 0) {
-    sprintf(reply, "> %s", _prefs->bridge_enabled ? "on" : "off");
-  } else if (memcmp(config, "bridge.delay", 12) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->bridge_delay);
-  } else if (memcmp(config, "bridge.source", 13) == 0) {
-    sprintf(reply, "> %s", _prefs->bridge_pkt_src ? "logRx" : "logTx");
+  enabled = _prefs->bridge_enabled;
+  if (cmd.var("bridge.enabled", enabled)) {
+    if (cmd.isChanged()) {
+      _prefs->bridge_enabled = enabled;
+      _callbacks->setBridgeState(enabled);
+    }
+    return true;
+  }
+  if (cmd.var("bridge.delay", _prefs->bridge_delay, 0, 10000, "Error: delay must be between 0-10000 ms")) return true;
+
+  uint8_t source = _prefs->bridge_pkt_src ? 1 : 0;
+  if (cmd.option("bridge.source", source, "logTx|logRx|tx|rx", "Error: source must be logRx or logTx")) {
+    if (cmd.isChanged()) _prefs->bridge_pkt_src = source & 1;   // tx and rx are aliases
+    return true;
+  }
 #endif
 #ifdef WITH_RS232_BRIDGE
-  } else if (memcmp(config, "bridge.baud", 11) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->bridge_baud);
+  if (cmd.var("bridge.baud", _prefs->bridge_baud, 9600, BRIDGE_MAX_BAUD,
+              "Error: baud rate must be between 9600-" TO_STRING(BRIDGE_MAX_BAUD))) {
+    if (cmd.isChanged()) _callbacks->restartBridge();
+    return true;
+  }
 #endif
 #ifdef WITH_ESPNOW_BRIDGE
-  } else if (memcmp(config, "bridge.channel", 14) == 0) {
-    sprintf(reply, "> %d", (uint32_t)_prefs->bridge_channel);
-  } else if (memcmp(config, "bridge.secret", 13) == 0) {
-    sprintf(reply, "> %s", _prefs->bridge_secret);
+  if (cmd.var("bridge.channel", _prefs->bridge_channel, 1, 14, "Error: channel must be between 1-14")) {
+    if (cmd.isChanged()) _callbacks->restartBridge();
+    return true;
+  }
+  if (cmd.isGet("bridge.secret")) {
+    cmd.replyf("> %s", _prefs->bridge_secret);
+    return true;
+  }
+  if (cmd.isSet("bridge.secret")) {
+    if (cmd.text() == NULL) {
+      cmd.fail(MISSING_VALUE);
+    } else {
+      StrHelper::strncpy(_prefs->bridge_secret, cmd.text(), sizeof(_prefs->bridge_secret));
+      _callbacks->restartBridge();
+      cmd.ok();
+    }
+    return true;
+  }
 #endif
-  } else if (memcmp(config, "bootloader.ver", 14) == 0) {
-  #ifdef NRF52_PLATFORM
-      char ver[32];
-      if (_board->getBootloaderVersion(ver, sizeof(ver))) {
-          sprintf(reply, "> %s", ver);
-      } else {
-          strcpy(reply, "> unknown");
-      }
-  #else
-      strcpy(reply, "Error: unsupported");
-  #endif
-  } else if (memcmp(config, "adc.multiplier", 14) == 0) {
+
+  if (cmd.isGet("bootloader.ver")) {
+#ifdef NRF52_PLATFORM
+    char ver[32];
+    cmd.replyf("> %s", _board->getBootloaderVersion(ver, sizeof(ver)) ? ver : "unknown");
+#else
+    cmd.fail("Error: unsupported");
+#endif
+    return true;
+  }
+
+  if (cmd.isGet("adc.multiplier")) {
     float adc_mult = _board->getAdcMultiplier();
     if (adc_mult == 0.0f) {
-      strcpy(reply, "Error: unsupported");
+      cmd.fail("Error: unsupported");
     } else {
-      sprintf(reply, "> %.3f", adc_mult);
+      cmd.replyf("> %.3f", adc_mult);
     }
+    return true;
+  }
+  if (cmd.isSet("adc.multiplier")) {
+    float mult;
+    if (!ArgParser::parseFloat(cmd.arg(), 0, 10, mult)) {
+      cmd.fail("Error, must be from 0 to 10");
+    } else if (!_board->setAdcMultiplier(mult)) {
+      _prefs->adc_multiplier = 0.0f;
+      cmd.fail("Error: unsupported");
+    } else {
+      _prefs->adc_multiplier = mult;
+      if (mult == 0.0f) {
+        cmd.ok("OK - using default board multiplier");
+      } else {
+        cmd.ok("OK - multiplier set to %.3f", mult);
+      }
+    }
+    return true;
+  }
+
   // Power management commands
-  } else if (memcmp(config, "pwrmgt.support", 14) == 0) {
+  if (cmd.isGet("pwrmgt.support")) {
 #ifdef NRF52_POWER_MANAGEMENT
-    strcpy(reply, "> supported");
+    cmd.replyf("> supported");
 #else
-    strcpy(reply, "> unsupported");
+    cmd.replyf("> unsupported");
 #endif
-  } else if (memcmp(config, "pwrmgt.source", 13) == 0) {
+    return true;
+  }
+  if (cmd.isGet("pwrmgt.source")) {
 #ifdef NRF52_POWER_MANAGEMENT
-    strcpy(reply, _board->isExternalPowered() ? "> external" : "> battery");
+    cmd.replyf(_board->isExternalPowered() ? "> external" : "> battery");
 #else
-    strcpy(reply, "ERROR: Power management not supported");
+    cmd.fail("ERROR: Power management not supported");
 #endif
-  } else if (memcmp(config, "pwrmgt.bootreason", 17) == 0) {
-    sprintf(reply, "> Reset: %s; Shutdown: %s",
+    return true;
+  }
+  if (cmd.isGet("pwrmgt.bootreason")) {
+    cmd.replyf("> Reset: %s; Shutdown: %s",
       _board->getResetReasonString(_board->getResetReason()),
       _board->getShutdownReasonString(_board->getShutdownReason()));
-  } else if (memcmp(config, "pwrmgt.bootmv", 13) == 0) {
-#ifdef NRF52_POWER_MANAGEMENT
-    sprintf(reply, "> %u mV", _board->getBootVoltage());
-#else
-    strcpy(reply, "ERROR: Power management not supported");
-#endif
-  } else if (memcmp(config, "extra.sf", 8) == 0) {
-    char* tmp = reply;
-    for (int i = 0; i < 3 && _prefs->extra_sf[i] != 0; i++) {
-      tmp += sprintf(tmp, "%s%d", (i == 0) ? "" : ",", _prefs->extra_sf[i]);
-    } 
-    if (tmp == reply) {
-      sprintf(reply, "No extra SF configured");
-    }
-  } else {
-    sprintf(reply, "??: %s", config);
+    return true;
   }
+  if (cmd.isGet("pwrmgt.bootmv")) {
+#ifdef NRF52_POWER_MANAGEMENT
+    cmd.replyf("> %u mV", _board->getBootVoltage());
+#else
+    cmd.fail("ERROR: Power management not supported");
+#endif
+    return true;
+  }
+
+  if (cmd.isGet("extra.sf")) {
+    const uint8_t* sf = _prefs->extra_sf;
+    if (sf[0] == 0) {
+      cmd.replyf("No extra SF configured");
+    } else if (sf[1] == 0) {
+      cmd.replyf("%d", sf[0]);
+    } else if (sf[2] == 0) {
+      cmd.replyf("%d,%d", sf[0], sf[1]);
+    } else {
+      cmd.replyf("%d,%d,%d", sf[0], sf[1], sf[2]);
+    }
+    return true;
+  }
+#if defined(USE_LR2021)
+  if (cmd.isSet("extra.sf")) {
+    // separated by commas (as shown by 'get'), or by spaces. No SFs turns the side detectors off
+    ArgParser::List args(cmd.arg(), strchr(cmd.arg(), ',') ? ',' : ' ');
+    uint8_t sideDetSFs[4];
+    int num = 0;
+    while (num < 3 && args.nextUInt(5, 12, sideDetSFs[num])) num++;
+    sideDetSFs[num] = 0;
+    if (cmd.text() != NULL && args.atEnd() && _callbacks->configSideDetectors(sideDetSFs, num, _prefs->bw)) {
+      for (int i = 0; i <= num; i++) _prefs->extra_sf[i] = sideDetSFs[i];
+      cmd.ok("OK - extra SFs set");
+    } else {
+      cmd.fail("Invalid extra SF config");
+    }
+    return true;
+  }
+#endif
+
+  return false;
 }
 
 static char* skipSpaces(char* s) {
