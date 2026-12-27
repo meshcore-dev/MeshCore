@@ -63,6 +63,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     unsigned long _last_nmea_ms = 0;
     bool _uart_seen = false;
     bool _nmea_seen = false;
+    bool _inSentence = false;       // bytes received since the last CR, LF or NUL
     uint8_t _gsa_fix_mode = 0;      // fix mode from the last GSA: 1 = none, 2 = 2D, 3 = 3D
     unsigned long _gsa_ms = 0;
 
@@ -86,6 +87,19 @@ class MicroNMEALocationProvider : public LocationProvider {
 #ifdef GPS_GUARD
     GpsGuard _guard;
 #endif
+
+    // MicroNMEA ends a sentence only at CR, LF or NUL, not at '$': stray bytes (binary output,
+    // a partial line at power-on, noise) would take the next sentence with them. So end the
+    // fragment first. It counts as bad, unless it is a whole sentence that lost its CR LF.
+    bool feedParser(char c) {
+        if (c == '$' && _inSentence) {
+            nmea.process('\n');
+            if (MicroNMEA::testChecksum(nmea.getSentence())) _nmea_checksum_ok++;
+            else _nmea_checksum_bad++;
+        }
+        _inSentence = !(c == '\0' || c == '\r' || c == '\n');
+        return nmea.process(c);
+    }
 
     static uint32_t ageMs(unsigned long timestamp) {
         return (uint32_t)(millis() - timestamp);
@@ -343,7 +357,7 @@ public:
 #ifdef GPS_NMEA_DEBUG
                 Serial.print(c);
 #endif
-                if (nmea.process(c) && strncmp(nmea.getSentence(), prefix, prefixLength) == 0) {
+                if (feedParser(c) && strncmp(nmea.getSentence(), prefix, prefixLength) == 0) {
                     return true;
                 }
             } else {
@@ -384,7 +398,7 @@ public:
 #ifdef GPS_NMEA_DEBUG
             Serial.print(c);
 #endif
-            const bool parsed = nmea.process(c);
+            const bool parsed = feedParser(c);
 
             if ((c == '\0' || c == '\r' || c == '\n') && nmea.getSentence()[0] != '\0') {
                 if (MicroNMEA::testChecksum(nmea.getSentence())) {
