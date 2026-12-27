@@ -224,6 +224,29 @@ TEST(EmptyContactSlots, PopulatedTransientAnonSlotStillMatchesEvenWhenLastmodIsZ
   EXPECT_NE(nullptr, fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE));
 }
 
+TEST(EmptyContactSlots, RemovingAnonContactKeepsRealContacts) {
+  MeshFixture fx;
+
+  ContactInfo peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.type = ADV_TYPE_CHAT;
+  peer.id.pub_key[0] = 0xA1;
+  ASSERT_TRUE(fx.chat.addContact(peer));
+
+  ContactInfo anon;
+  memset(&anon, 0, sizeof(anon));
+  anon.type = ADV_TYPE_NONE;
+  anon.id.pub_key[0] = 0xCC;
+  ASSERT_TRUE(fx.chat.addContact(anon));
+
+  ContactInfo* found = fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE);
+  ASSERT_NE(nullptr, found);
+  EXPECT_TRUE(fx.chat.removeContact(*found));
+
+  EXPECT_EQ(nullptr, fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE));
+  EXPECT_EQ(1, fx.chat.getNumContacts());
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
