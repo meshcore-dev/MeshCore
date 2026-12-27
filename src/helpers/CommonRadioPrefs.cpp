@@ -195,7 +195,7 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
   if (memcmp(command, "set path.hash.mode ", 19) == 0) {
     char* end;
     unsigned long mode = strtoul(command + 19, &end, 10);
-    if (command[19] == '\0' || *end != '\0' || mode > 2) {
+    if (command[19] < '0' || command[19] > '9' || *end != '\0' || mode > 2) {
       strcpy(reply, "Error, must be 0,1, or 2");
     } else {
       setHashMode((uint8_t)mode);
