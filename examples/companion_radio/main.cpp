@@ -66,6 +66,7 @@ MultiSerialInterface interface_manager;
     SerialWifiInterface wifi_interface;
     #if defined(WIFI_MANAGER) && defined(ESP32)
       #include <WiFiManager.h> // https://github.com/tzapu/WiFiManager
+      #include <Preferences.h>
       #include <helpers/TxtDataHelpers.h>
       WiFiManager wifiManager;
     #endif
@@ -135,6 +136,22 @@ void halt() {
   char wifi_pwd[64] = WIFI_PWD;
   bool wifi_was_connected = false;
   bool wifi_enabled = false;   // set at boot from prefs; false also when the effective SSID is blank
+#endif
+
+#if defined(ENABLE_WIFI_INTERFACE) && defined(WIFI_MANAGER) && defined(ESP32)
+// keep the network in prefs too, so the wifi.* CLI commands show and change the same settings
+static void saveWifiToPrefs(const String& ssid, const String& pwd) {
+  if (ssid.length() == 0) return;
+  StrHelper::strncpy(wifi_ssid, ssid.c_str(), sizeof(wifi_ssid));
+  StrHelper::strncpy(wifi_pwd, pwd.c_str(), sizeof(wifi_pwd));
+
+  NodePrefs* prefs = the_mesh.getNodePrefs();
+  if (strcmp(prefs->wifi_ssid, wifi_ssid) != 0 || strcmp(prefs->wifi_pwd, wifi_pwd) != 0) {
+    strcpy(prefs->wifi_ssid, wifi_ssid);
+    strcpy(prefs->wifi_pwd, wifi_pwd);
+    the_mesh.savePrefs();
+  }
+}
 #endif
 
 #if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
@@ -236,11 +253,24 @@ void setup() {
   wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled;
 #if defined(WIFI_MANAGER) && defined(ESP32)
   if (wifi_enabled) {
-    if (wifi_ssid[0]) {
-      wifiManager.preloadWiFi(wifi_ssid, wifi_pwd);   // try the network from prefs first
-    } else {
-      wifiManager.resetSettings();   // no network in prefs, so don't use one left in the ESP32's own storage
+    // 'set wifi.clear' was used: also forget the network saved by the ESP32 itself
+    Preferences flags;
+    flags.begin("companion", false);
+    if (flags.getBool("wifi_clear", false)) {
+      flags.remove("wifi_clear");
+      flags.end();
+      wifiManager.resetSettings();
+      ESP.restart();   // resetSettings() leaves WiFi in a mode where new networks aren't saved
     }
+    flags.end();
+
+    // try the network from prefs first. If there is none, WiFiManager uses the one saved by the ESP32
+    if (wifi_ssid[0]) wifiManager.preloadWiFi(wifi_ssid, wifi_pwd);
+
+    // save what was entered in the hotspot right away, even if the first connection attempt fails
+    wifiManager.setPreSaveConfigCallback([]() {
+      saveWifiToPrefs(wifiManager.server->arg("s"), wifiManager.server->arg("p"));
+    });
 
     // AP password must have a minimum 8 characters
     String ap_passwd = WIFI_PWD;
@@ -254,15 +284,7 @@ void setup() {
       ESP.restart();
     }
 
-    // keep the network in prefs, so the wifi.* CLI commands show and change the same settings
-    StrHelper::strncpy(wifi_ssid, WiFi.SSID().c_str(), sizeof(wifi_ssid));
-    StrHelper::strncpy(wifi_pwd, WiFi.psk().c_str(), sizeof(wifi_pwd));
-    NodePrefs* prefs = the_mesh.getNodePrefs();
-    if (strcmp(prefs->wifi_ssid, wifi_ssid) != 0 || strcmp(prefs->wifi_pwd, wifi_pwd) != 0) {
-      strcpy(prefs->wifi_ssid, wifi_ssid);
-      strcpy(prefs->wifi_pwd, wifi_pwd);
-      the_mesh.savePrefs();
-    }
+    saveWifiToPrefs(wifiManager.getWiFiSSID(true), wifiManager.getWiFiPass(true));
   }
 #endif
   if (wifi_enabled && wifi_ssid[0]) {
