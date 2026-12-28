@@ -246,6 +246,20 @@ void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
   }
 }
 
+// is this contact message still waiting in the queue? (sender missed our ACK and sent it again)
+bool MyMesh::isInOfflineQueue(const uint8_t frame[], int len) const {
+  int ofs = frame[0] == RESP_CODE_CONTACT_MSG_RECV_V3 ? 4 : 1;   // skip SNR, it differs between attempts
+  for (int i = 0; i < offline_queue_len; i++) {
+    const Frame& f = offline_queue[i];
+    if (f.len == len && f.buf[0] == frame[0]
+        && memcmp(&f.buf[ofs], &frame[ofs], 6) == 0    // sender
+        && memcmp(&f.buf[ofs + 7], &frame[ofs + 7], len - (ofs + 7)) == 0) {   // type, timestamp, text (not path_len)
+      return true;
+    }
+  }
+  return false;
+}
+
 int MyMesh::getFromOfflineQueue(uint8_t frame[]) {
   if (offline_queue_len > 0) {         // check offline queue
     size_t len = offline_queue[0].len; // take from top of queue
@@ -451,7 +465,8 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
   memcpy(&out_frame[i], text, tlen);
   i += tlen;
-  addToOfflineQueue(out_frame, i);
+  bool is_retry = isInOfflineQueue(out_frame, i);
+  if (!is_retry) addToOfflineQueue(out_frame, i);
 
   if (_serial->isConnected()) {
     uint8_t frame[1];
@@ -459,7 +474,7 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
     _serial->writeFrame(frame, 1);
   }
 
-  if (_listener) {
+  if (_listener && !is_retry) {
     _listener->onMessageRecv(pkt, from, txt_type, sender_timestamp, text);
     _listener->onQueueSizeChanged(offline_queue_len);
   }
