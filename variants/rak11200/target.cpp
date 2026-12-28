@@ -4,17 +4,9 @@
 
 RAK11200Board board;
 
-#ifndef PIN_USER_BTN
-  #define PIN_USER_BTN (-1)
-#endif
-
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display;
-  MomentaryButton user_btn(PIN_USER_BTN, 1000, true, true);
-
-  #if defined(PIN_USER_BTN_ANA)
-  MomentaryButton analog_btn(PIN_USER_BTN_ANA, 1000, 20);
-  #endif
+  UITask ui_task(&board, &display);
 #endif
 
 #if defined(P_LORA_SCLK)

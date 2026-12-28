@@ -10,15 +10,18 @@
 
 #ifdef DISPLAY_CLASS
   #include <helpers/ui/NullDisplayDriver.h>
-  extern DISPLAY_CLASS display;
-  #include <helpers/ui/MomentaryButton.h>
-  extern MomentaryButton user_btn;
+  #include <UITask.h>   // needs -I(nclude) path setting
 #endif
 
 extern RAK11200Board board;
 extern WRAPPER_CLASS radio_driver;
 extern AutoDiscoverRTCClock rtc_clock;
 extern EnvironmentSensorManager sensors;
+
+#ifdef DISPLAY_CLASS
+  extern DISPLAY_CLASS display;
+  extern UITask ui_task;
+#endif
 
 bool radio_init();
 uint32_t radio_get_rng_seed();
