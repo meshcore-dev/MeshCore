@@ -998,11 +998,9 @@ region save
 
 ---
 
-**Example 2: Using Wildcard with F Flag**
+**Example 2: Allow the Wildcard**
 ```
-region load 
-* F
-<blank line to end region load>
+region allowf *
 region save
 ```
 
@@ -1013,17 +1011,15 @@ region save
 
 ---
 
-**Example 3: Using Wildcard Without F Flag**
+**Example 3: Block the Wildcard**
 ```
-region load 
-*
-<blank line to end region load>
+region denyf *
 region save
 ```
 **Explanation:**
-- Creates a wildcard region `*` without flooding
-- This region exists but doesn't affect packet distribution
-- Used as a default/empty region
+- Turns flooding off for the wildcard region `*`
+- Floods without transport codes are no longer forwarded
+- Named regions keep their own setting
 
 ---
 
