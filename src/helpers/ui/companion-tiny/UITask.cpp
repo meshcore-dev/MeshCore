@@ -90,7 +90,7 @@ public:
 
 struct AdvertPath {
   char    name[32];
-  uint32_t recv_timestamp;
+  uint32_t recv_millis;
 };
 
 class HomeScreen : public UIScreen {
@@ -111,7 +111,6 @@ class HomeScreen : public UIScreen {
   };
 
   UITask* _task;
-  mesh::RTCClock* _rtc;
   SensorManager* _sensors;
   NodePrefs* _node_prefs;
   uint8_t _page;
@@ -147,8 +146,8 @@ class HomeScreen : public UIScreen {
   }
 
 public:
-  HomeScreen(UITask* task, mesh::RTCClock* rtc, SensorManager* sensors, NodePrefs* node_prefs)
-     : _task(task), _rtc(rtc), _sensors(sensors), _node_prefs(node_prefs), _page(0),
+  HomeScreen(UITask* task, SensorManager* sensors, NodePrefs* node_prefs)
+     : _task(task), _sensors(sensors), _node_prefs(node_prefs), _page(0),
        _shutdown_init(false), sensors_lpp(200)
   {
     memset(recent, 0, sizeof(recent));
@@ -160,7 +159,7 @@ public:
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
 
     StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
-    p->recv_timestamp = _rtc->getCurrentTime();
+    p->recv_millis = millis();   // not RTC time: the clock can be set later
   }
 
   void poll() override {
@@ -215,7 +214,7 @@ public:
       for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, y += 11, k = (k + 1) % UI_RECENT_LIST_SIZE) {
         auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
-        int secs = _rtc->getCurrentTime() - a->recv_timestamp;
+        int secs = (uint32_t)(millis() - a->recv_millis) / 1000;
         if (secs < 60) {
           sprintf(tmp, "%ds", secs);
         } else if (secs < 60*60) {
@@ -493,7 +492,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   _alert_expiry = 0;
 
   splash = new SplashScreen(this, ver, build_date);
-  home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
+  home = new HomeScreen(this, sensors, node_prefs);
   setCurrScreen(splash);
 }
 

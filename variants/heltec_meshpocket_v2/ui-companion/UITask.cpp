@@ -119,7 +119,7 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 
 struct AdvertPath {
   char    name[32];
-  uint32_t recv_timestamp;
+  uint32_t recv_millis;
 };
 
 class HomeScreen : public UIScreen {
@@ -257,7 +257,7 @@ public:
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
 
     strcpy(p->name, contact.name);
-    p->recv_timestamp = _rtc->getCurrentTime();
+    p->recv_millis = millis();   // not RTC time: the clock can be set later
   }
 
 #if UI_DISCOVER_SCREEN
@@ -405,7 +405,7 @@ public:
       for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, y += 11, k = (k + 1) % UI_RECENT_LIST_SIZE) {
         auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
-        int secs = _rtc->getCurrentTime() - a->recv_timestamp;
+        int secs = (uint32_t)(millis() - a->recv_millis) / 1000;
         if (secs < 60) {
           sprintf(tmp, "%ds", secs);
         } else if (secs < 60*60) {
@@ -728,10 +728,9 @@ public:
 
 class MsgPreviewScreen : public UIScreen {
   UITask* _task;
-  mesh::RTCClock* _rtc;
 
   struct MsgEntry {
-    uint32_t timestamp;
+    uint32_t recv_millis;
     char origin[62];
     char msg[UI_MSG_PREVIEW_SIZE];
   };
@@ -741,14 +740,14 @@ class MsgPreviewScreen : public UIScreen {
   MsgEntry unread[MAX_UNREAD_MSGS];
 
 public:
-  MsgPreviewScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { num_unread = 0; }
+  MsgPreviewScreen(UITask* task) : _task(task) { num_unread = 0; }
 
   void addPreview(uint8_t path_len, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
 
     auto p = &unread[head];
-    p->timestamp = _rtc->getCurrentTime();
+    p->recv_millis = millis();
     if (path_len == 0xFF) {
       sprintf(p->origin, "(D) %s:", from_name);
     } else {
@@ -767,7 +766,7 @@ public:
 
     auto p = &unread[head];
 
-    int secs = _rtc->getCurrentTime() - p->timestamp;
+    int secs = (uint32_t)(millis() - p->recv_millis) / 1000;
     if (secs < 60) {
       sprintf(tmp, "%ds", secs);
     } else if (secs < 60*60) {
@@ -856,7 +855,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 
   splash = new SplashScreen(this, ver, build_date);
   home = new HomeScreen(this, powerUi, &rtc_clock, sensors, node_prefs);
-  msg_preview = new MsgPreviewScreen(this, &rtc_clock);
+  msg_preview = new MsgPreviewScreen(this);
   setCurrScreen(splash);
 }
 
