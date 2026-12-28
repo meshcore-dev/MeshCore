@@ -3,6 +3,8 @@
 #include "NmeaGpsDriver.h"
 
 class AirohaGpsDriver : public NmeaGpsDriver {
+    UART_TYPE& _uart;
+
     bool waitFor(const char* prefix, uint32_t timeout_ms) { // TODO: Refactor so it doesn't block the loop !
         char sentence[100];
         size_t length = 0;
@@ -47,7 +49,7 @@ class AirohaGpsDriver : public NmeaGpsDriver {
 
 public:
     AirohaGpsDriver(UART_TYPE& serial)
-        : NmeaGpsDriver(serial, -1, -1, -1, -1, nullptr, HIGH, LOW, GPS_BAUD_RATE) {} 
+        : NmeaGpsDriver(serial, -1, -1, -1, -1, nullptr, HIGH, LOW, GPS_BAUD_RATE), _uart(serial) {} 
 
     void initialize() {
         NmeaGpsDriver::begin();
@@ -70,10 +72,13 @@ public:
     }
 
     void stop() override {
+        if (!NmeaGpsDriver::isActive()) return;  // already stopped: the UART is closed, writing to it would crash
         digitalWrite(GPS_VRTC_EN, HIGH);
         digitalWrite(GPS_RTC_INT, LOW);
         enterBackupSleep();
         digitalWrite(GPS_EN, LOW);
+        delay(2);     // let a last byte arrive, end() needs the receiver running
+        _uart.end();  // an open UART keeps drawing current; begin() opens it again
         NmeaGpsDriver::stop();
     }
 
