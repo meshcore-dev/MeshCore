@@ -131,6 +131,10 @@ void MyMesh::loadPosts() {
 #endif
   if (!file) return;
 
+  // a post stamped by a clock running far ahead would move the clock there again on every boot, even
+  // after 'clkreboot', so ignore posts from more than 4 years after this firmware was built
+  const uint32_t max_time = DateTime(__DATE__, __TIME__).unixtime() + 4UL * 365 * 86400;
+
   uint32_t latest = 0;
   while (true) {
     PostInfo p;
@@ -142,6 +146,7 @@ void MyMesh::loadPosts() {
     success = success && (file.read((uint8_t *)p.text, text_len) == text_len);
 
     if (!success) break; // EOF
+    if (p.post_timestamp >= max_time) continue;
 
     p.text[text_len] = 0;
     posts[next_post_idx] = p; // file is oldest first, so the newest MAX_UNSYNCED_POSTS are kept
