@@ -119,7 +119,7 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 
 struct AdvertPath {
   char    name[32];
-  uint32_t recv_millis;
+  uint32_t recv_uptime;   // seconds
 };
 
 class HomeScreen : public UIScreen {
@@ -257,7 +257,7 @@ public:
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
 
     strcpy(p->name, contact.name);
-    p->recv_millis = millis();   // not RTC time: the clock can be set later
+    p->recv_uptime = _task->getUptimeSecs();   // not RTC time: the clock can be set later
   }
 
 #if UI_DISCOVER_SCREEN
@@ -405,7 +405,7 @@ public:
       for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, y += 11, k = (k + 1) % UI_RECENT_LIST_SIZE) {
         auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
-        int secs = (uint32_t)(millis() - a->recv_millis) / 1000;
+        int secs = _task->getUptimeSecs() - a->recv_uptime;
         if (secs < 60) {
           sprintf(tmp, "%ds", secs);
         } else if (secs < 60*60) {
@@ -730,7 +730,7 @@ class MsgPreviewScreen : public UIScreen {
   UITask* _task;
 
   struct MsgEntry {
-    uint32_t recv_millis;
+    uint32_t recv_uptime;   // seconds
     char origin[62];
     char msg[UI_MSG_PREVIEW_SIZE];
   };
@@ -747,7 +747,7 @@ public:
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
 
     auto p = &unread[head];
-    p->recv_millis = millis();
+    p->recv_uptime = _task->getUptimeSecs();
     if (path_len == 0xFF) {
       sprintf(p->origin, "(D) %s:", from_name);
     } else {
@@ -766,7 +766,7 @@ public:
 
     auto p = &unread[head];
 
-    int secs = (uint32_t)(millis() - p->recv_millis) / 1000;
+    int secs = _task->getUptimeSecs() - p->recv_uptime;
     if (secs < 60) {
       sprintf(tmp, "%ds", secs);
     } else if (secs < 60*60) {
@@ -1034,6 +1034,8 @@ void UITask::handlePowerPageFocus(uint8_t events, bool handlingInput) {
 }
 
 void UITask::loop() {
+  _uptime.update();   // has to run at least once per millis() wrap
+
   char c = 0;
   bool powerInputHandled = false;
 #if UI_HAS_JOYSTICK

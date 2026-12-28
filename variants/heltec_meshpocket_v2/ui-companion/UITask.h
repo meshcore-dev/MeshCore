@@ -8,6 +8,7 @@
 #include <helpers/BaseChatMesh.h>
 #include <helpers/MultiSerialInterface.h>
 #include <Arduino.h>
+#include <helpers/ArduinoHelpers.h>
 #include <helpers/sensors/LPPDataHelpers.h>
 
 #ifndef LED_STATE_ON
@@ -68,6 +69,7 @@ class UITask : public AbstractUITask {
   unsigned long _alert_expiry;
   int _msgcount;
   unsigned long ui_started_at, next_batt_chck;
+  MonotonicMillis _uptime;
   unsigned long next_backlight_btn_check = 0;
   unsigned long _backlight_off = 0;
 #ifdef PIN_STATUS_LED
@@ -113,6 +115,7 @@ public:
   int  getMsgCount() const { return _msgcount; }
   bool hasDisplay() const { return _display != NULL; }
   bool isButtonPressed() const;
+  uint32_t getUptimeSecs() { _uptime.update(); return _uptime.getMillis() / 1000; }
 
   BaseChatMesh* getMesh() const { return the_mesh; }
   uint32_t getBLEPin() const  { return _ble_pin; }

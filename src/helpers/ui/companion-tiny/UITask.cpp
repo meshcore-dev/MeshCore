@@ -90,7 +90,7 @@ public:
 
 struct AdvertPath {
   char    name[32];
-  uint32_t recv_millis;
+  uint32_t recv_uptime;   // seconds
 };
 
 class HomeScreen : public UIScreen {
@@ -159,7 +159,7 @@ public:
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
 
     StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
-    p->recv_millis = millis();   // not RTC time: the clock can be set later
+    p->recv_uptime = _task->getUptimeSecs();   // not RTC time: the clock can be set later
   }
 
   void poll() override {
@@ -214,7 +214,7 @@ public:
       for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, y += 11, k = (k + 1) % UI_RECENT_LIST_SIZE) {
         auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
-        int secs = (uint32_t)(millis() - a->recv_millis) / 1000;
+        int secs = _task->getUptimeSecs() - a->recv_uptime;
         if (secs < 60) {
           sprintf(tmp, "%ds", secs);
         } else if (secs < 60*60) {
@@ -639,6 +639,8 @@ bool UITask::isButtonPressed() const {
 }
 
 void UITask::loop() {
+  _uptime.update();   // has to run at least once per millis() wrap
+
   char c = 0;
 #if UI_HAS_JOYSTICK
   int ev = user_btn.check();
