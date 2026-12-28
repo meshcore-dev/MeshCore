@@ -68,7 +68,7 @@ struct RepeaterStats {
 struct NeighbourInfo {
   mesh::Identity id;
   uint32_t advert_timestamp;
-  uint32_t heard_timestamp;
+  uint32_t heard_timestamp;   // uptime, in seconds
   int8_t snr; // multiplied by 4, user should divide to get float value
 };
 
