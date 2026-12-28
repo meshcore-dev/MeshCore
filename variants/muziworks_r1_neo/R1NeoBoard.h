@@ -6,8 +6,6 @@
 #include "NullDisplayDriver.h"
 #include "MomentaryButton.h"
 
-#define DISPLAY_CLASS NullDisplayDriver
-
 class R1NeoBoard : public NRF52BoardDCDC {
 protected:
 #ifdef NRF52_POWER_MANAGEMENT
@@ -17,6 +15,12 @@ protected:
 public:
   R1NeoBoard() : NRF52Board("R1NEO_OTA") {}
   void begin();
+
+#ifdef NRF52_POWER_MANAGEMENT
+  void powerOff() override {
+    initiateShutdown(SHUTDOWN_REASON_USER);
+  }
+#endif
 
 #if defined(P_LORA_TX_LED)
   void onBeforeTransmit() override {

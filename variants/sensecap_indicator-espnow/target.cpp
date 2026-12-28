@@ -8,7 +8,8 @@ ESPNOWRadio radio_driver;
 
 ESP32RTCClock rtc_clock;
 #if defined(ENV_INCLUDE_GPS)
-MicroNMEALocationProvider nmea = MicroNMEALocationProvider(Serial1, (mesh::RTCClock*)&rtc_clock);
+NmeaGpsDriver gps_driver(Serial1);
+MicroNMEALocationProvider nmea(gps_driver, (mesh::RTCClock*)&rtc_clock);
 EnvironmentSensorManager sensors = EnvironmentSensorManager(nmea);
 #else
 EnvironmentSensorManager sensors = EnvironmentSensorManager();
@@ -19,6 +20,7 @@ EnvironmentSensorManager sensors = EnvironmentSensorManager();
   #ifdef PIN_USER_BTN
   MomentaryButton user_btn(PIN_USER_BTN, 1000, true, true);
   #endif
+  UITask ui_task(&board, &display);
 #endif
 
 bool radio_init() {
@@ -27,18 +29,6 @@ bool radio_init() {
   radio_driver.init();
 
   return true;  // success
-}
-
-uint32_t radio_get_rng_seed() {
-  return millis() + radio_driver.intID();  // TODO: where to get some entropy?
-}
-
-void radio_set_params(float freq, float bw, uint8_t sf, uint8_t cr) {
-  // no-op
-}
-
-void radio_set_tx_power(int8_t dbm) {
-  radio_driver.setTxPower(dbm);
 }
 
 // NOTE: as we are using the WiFi radio, the ESP_IDF will have enabled hardware RNG:
