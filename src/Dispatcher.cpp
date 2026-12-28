@@ -41,10 +41,11 @@ void Dispatcher::updateTxBudget() {
 
   float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
   unsigned long max_budget = (unsigned long)(getDutyCycleWindowMs() * duty_cycle);
-  unsigned long refill = (unsigned long)(elapsed * duty_cycle);
-  
-  if (refill > 0) {
-    tx_budget_ms += refill;
+  float refill = elapsed * duty_cycle + tx_budget_carry;   // keep the fraction, truncating it lost up to 1 ms per call
+
+  if (refill >= 1.0f) {
+    tx_budget_ms += (unsigned long)refill;
+    tx_budget_carry = refill - (unsigned long)refill;
     if (tx_budget_ms > max_budget) {
       tx_budget_ms = max_budget;
     }
@@ -148,7 +149,6 @@ void Dispatcher::loop() {
 
 bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   int i = 0;
-  if (len < 2) return false;  // header + path_len
 
   pkt->header = raw[i++];
   if (pkt->getPayloadVer() > PAYLOAD_VER_1) {
@@ -157,12 +157,10 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   }
 
   if (pkt->hasTransportCodes()) {
-    if (i + 4 + 1 > len) return false;
     memcpy(&pkt->transport_codes[0], &raw[i], 2); i += 2;
     memcpy(&pkt->transport_codes[1], &raw[i], 2); i += 2;
   } else {
     pkt->transport_codes[0] = pkt->transport_codes[1] = 0;
-    if (i + 1 > len) return false;
   }
 
   pkt->path_len = raw[i++];
@@ -357,14 +355,12 @@ void Dispatcher::checkSend() {
 }
 
 Packet* Dispatcher::obtainNewPacket() {
-  auto pkt = _mgr->allocNew();
+  auto pkt = _mgr->allocNew();  // TODO: zero out all fields
   if (pkt == NULL) {
     _err_flags |= ERR_EVENT_FULL;
   } else {
-    pkt->header = 0;
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
-    pkt->transport_codes[0] = pkt->transport_codes[1] = 0;
   }
   return pkt;
 }

@@ -19,6 +19,7 @@ SensorManager sensors;
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display;
   MomentaryButton user_btn(PIN_USER_BTN, 1000, true);
+  UITask ui_task(&board, &display);
 #endif
 
 #ifndef LORA_CR
@@ -61,6 +62,7 @@ bool radio_init() {
   radio.setRxBoostedGainMode(SX126X_RX_BOOSTED_GAIN);
 #endif
 
+  radio.applyAgcLockupFix();
   return true;  // success
 }
 

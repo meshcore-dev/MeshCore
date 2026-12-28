@@ -53,4 +53,50 @@ inline size_t validUtf8PrefixLength(const char* text, size_t max_bytes) {
   return offset;
 }
 
+inline bool isValidUtf8TextAndPadding(const uint8_t* data, size_t len) {
+  size_t offset = 0;
+  bool seen_null = false;
+  size_t null_pos = 0;
+  while (offset < len) {
+    const uint8_t first = static_cast<uint8_t>(data[offset]);
+    if (seen_null) {
+      if (first == 0) {   // OK, is zero padding
+        offset++;
+      } else if (offset == null_pos + 1 && first >= 4 && first != 0xFF) {   // OK, extended attempt byte (see composeMsgPacket)
+        offset++;
+      } else {
+        return false;   // Error, non-zero padding encountered
+      }
+    } else {
+      if (first == 0) {
+        seen_null = true;
+        null_pos = offset;
+        offset++;
+      } else {
+        size_t sequence_length = 0;
+
+        if (first < 0x20 && first != '\t' && first != '\n' && first != '\r') {
+          return false; // control character
+        } else if (first <= 0x7F) {
+          sequence_length = 1;
+        } else if (first >= 0xC2 && first <= 0xDF) {
+          sequence_length = 2;
+        } else if (first >= 0xE0 && first <= 0xEF) {
+          sequence_length = 3;
+        } else if (first >= 0xF0 && first <= 0xF4) {
+          sequence_length = 4;
+        } else {
+          return false; // unsupported UTF-8 encoding 
+        }
+        if (offset + sequence_length > len) return false;   // invalid UTF-8 encoding
+        for (size_t i = 1; i < sequence_length; i++) {
+          if (!isUtf8Continuation(data[offset + i])) return false;   // invalid UTF-8 encoding
+        }
+        offset += sequence_length;
+      }
+    }
+  }
+  return true;  // is OK
+}
+
 }  // namespace mesh
