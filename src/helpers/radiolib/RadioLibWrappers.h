@@ -27,6 +27,7 @@ protected:
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
+  virtual bool isRxDonePending() { return false; }  // Rx interrupt line still high
   virtual void doResetAGC();
 
 public:

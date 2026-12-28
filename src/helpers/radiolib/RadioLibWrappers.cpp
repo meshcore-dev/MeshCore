@@ -127,6 +127,9 @@ bool RadioLibWrapper::isInRecvMode() const {
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   int len = 0;
+  // The interrupt is edge triggered. If a packet ends while Rx is being restarted, state = STATE_RX
+  // below erases its flag: the line stays high, no edge follows and the radio is deaf until the next Tx.
+  if (state == STATE_RX && isRxDonePending()) setFlag();
   if (state & STATE_INT_READY) {
     len = _radio->getPacketLength();
     if (len > 0) {
