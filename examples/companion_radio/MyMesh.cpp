@@ -1324,8 +1324,8 @@ void MyMesh::handleCmdFrame(size_t len) {
   } else if (cmd_frame[0] == CMD_ADD_UPDATE_CONTACT && len >= 1 + 32 + 2 + 1) {
     uint8_t *pub_key = &cmd_frame[1];
     ContactInfo *recipient = lookupContactByPubKey(pub_key, PUB_KEY_SIZE);
-    if (recipient && recipient->type == ADV_TYPE_NONE) {   // only a temporary ANON_REQ slot, which is not listed
-      memset(recipient, 0, sizeof(*recipient));  // clear the anon/temp slot
+    if (recipient && isAnonSlot(*recipient)) {   // only a temporary ANON_REQ slot, which is not listed
+      removeContact(*recipient);  // clear the anon/temp slot
       recipient = NULL;  // do normal 'add' flow
     }
     uint32_t last_mod = getRTCClock()->getCurrentTime();  // fallback value if not present in cmd_frame

@@ -171,6 +171,7 @@ public:
   void scanRecentContacts(int last_n, ContactVisitor* visitor);
   ContactInfo* searchContactsByPrefix(const char* name_prefix);
   ContactInfo* lookupContactByPubKey(const uint8_t* pub_key, int prefix_len);
+  bool  isAnonSlot(const ContactInfo& contact) const { return &contact < &contacts[MAX_ANON_CONTACTS]; }  // reserved slot (not listed), NOTE: must be a ref into contacts[]
   bool  removeContact(ContactInfo& contact);
   bool  addContact(const ContactInfo& contact);
   int getTotalContactSlots() const { return num_contacts; }

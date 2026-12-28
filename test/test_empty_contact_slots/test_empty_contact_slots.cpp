@@ -241,6 +241,8 @@ TEST(EmptyContactSlots, RemovingAnonContactKeepsRealContacts) {
 
   ContactInfo* found = fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE);
   ASSERT_NE(nullptr, found);
+  EXPECT_TRUE(fx.chat.isAnonSlot(*found));
+  EXPECT_FALSE(fx.chat.isAnonSlot(*fx.chat.lookupContactByPubKey(peer.id.pub_key, PUB_KEY_SIZE)));
   EXPECT_TRUE(fx.chat.removeContact(*found));
 
   EXPECT_EQ(nullptr, fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE));
