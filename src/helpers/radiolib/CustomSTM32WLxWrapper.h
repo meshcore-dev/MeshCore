@@ -10,6 +10,7 @@ public:
   CustomSTM32WLxWrapper(CustomSTM32WLx& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomSTM32WLx *)_radio)->setFrequency(freq);
     ((CustomSTM32WLx *)_radio)->setSpreadingFactor(sf);
     ((CustomSTM32WLx *)_radio)->setBandwidth(bw);
@@ -20,6 +21,11 @@ public:
     ((CustomSTM32WLx *)_radio)->setMaxPayloadMillis(pm.payloadMillis);
   }
 
+  bool lastRxHadCRC() override {
+    bool crc = true;
+    ((CustomSTM32WLx *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);
+    return crc;
+  }
   bool isReceivingPacket() override { 
     return ((CustomSTM32WLx *)_radio)->isReceiving();
   }
