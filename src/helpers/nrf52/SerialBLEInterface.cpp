@@ -1,4 +1,5 @@
 #include "SerialBLEInterface.h"
+#include <helpers/UTF8Helpers.h>
 #include <stdio.h>
 #include <string.h>
 #include "ble_gap.h"
@@ -138,7 +139,7 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
   Bluefruit.begin();
  
-  char dev_name[32+16];
+  char dev_name[BLE_GAP_ADV_SET_DATA_SIZE_MAX - 2 + 1];  // must fit in the scan response
   if (strcmp(name, "@@MAC") == 0) {
     ble_gap_addr_t addr;
     if (sd_ble_gap_addr_get(&addr) == NRF_SUCCESS) {
@@ -146,7 +147,9 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
           addr.addr[5], addr.addr[4], addr.addr[3], addr.addr[2], addr.addr[1], addr.addr[0]);
     }
   }
-  sprintf(dev_name, "%s%s", prefix, name);
+  // The SoftDevice refuses a longer name and would advertise the USB product name.
+  snprintf(dev_name, sizeof(dev_name), "%s%s", prefix, name);
+  dev_name[mesh::validUtf8PrefixLength(dev_name, sizeof(dev_name) - 1)] = 0;  // no split character
 
   // Connection interval units: 1.25ms, supervision timeout units: 10ms
   ble_gap_conn_params_t ppcp_params;
