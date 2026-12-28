@@ -34,6 +34,7 @@ static int8_t ntc_temp2[136] = {
 static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt) {
   int i = 0;
   float Vout = 0, Rt = 0, temp = 0;
+  if (!ntc_volt) return ntc_temp2[0];
   Vout = ntc_volt;
 
   Rt = (HEATER_NTC_RP * vcc_volt) / Vout - HEATER_NTC_RP;
@@ -44,9 +45,11 @@ static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt
     }
   }
 
+  if (i == 0) return ntc_temp2[0];
+  if (i == 136) return ntc_temp2[i - 1];
+
   temp = ntc_temp2[i - 1] + 1 * (ntc_res2[i - 1] - Rt) / (float)(ntc_res2[i - 1] - ntc_res2[i]);
 
-  temp = (temp * 100 + 5) / 100;
   return temp;
 }
 
