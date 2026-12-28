@@ -14,6 +14,7 @@ public:
    #ifdef PIN_3V3_EN
     digitalWrite(PIN_3V3_EN, HIGH);
    #endif
+    analogSampleTime(40);  // Seeed SDK acquisition time for the battery divider
     analogReference(AR_INTERNAL_3_0);
     analogReadResolution(12);
     delay(10);
@@ -22,6 +23,7 @@ public:
     digitalWrite(PIN_3V3_EN, LOW);
    #endif
 
+    analogSampleTime(3);  // restore nRF52 core default
     analogReference(AR_DEFAULT);  // put back to default
     analogReadResolution(10);
 
