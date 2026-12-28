@@ -97,6 +97,16 @@ TEST(SimpleMeshTables, Clear_RemovesSeenPacket) {
     EXPECT_FALSE(t.wasSeen(&p));
 }
 
+// a shared contact's advert is marked when received and again when sent
+TEST(SimpleMeshTables, Clear_RemovesPacketMarkedTwice) {
+    SimpleMeshTables t;
+    Packet p = makeFloodPacket(0x01);
+    t.markSeen(&p);
+    t.markSeen(&p);
+    t.clear(&p);
+    EXPECT_FALSE(t.wasSeen(&p));
+}
+
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
