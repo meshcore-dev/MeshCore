@@ -806,8 +806,15 @@ Where `&type` is:
 
 ### 7.6. Q: How do I connect to the companion via Wi-Fi, e.g. using a Heltec V3?
 **A:**
-Wi-Fi firmware requires you to compile it yourself, as you need to set the Wi-Fi SSID and password.
-Edit WIFI_SSID and WIFI_PWD in `./variants/heltec_v3/platformio.ini` and then flash it to your device.
+The Wi-Fi firmware uses WiFiManager. When it has no saved network, or can't connect to it, it opens a hotspot called `MC-AP` with the password `mypwd000`. Join it and pick your Wi-Fi network. If the setup page does not open by itself, browse to <http://192.168.4.1>.
+
+The radio does not run while the hotspot is open. It starts once Wi-Fi is connected.
+
+To change the hotspot name and password, edit WIFI_MANAGER and WIFI_PWD in `./variants/heltec_v3/platformio.ini` and then flash it to your device. A password with fewer than 8 characters is padded with zeros to a length of 8.
+
+You can also change the network later with the `set wifi.ssid` and `set wifi.pwd` [companion CLI commands](./companion_cli.md#wifi). `set wifi.clear` followed by a reboot forgets the network and opens the hotspot again.
+
+Some boards don't have the hotspot. For those, edit WIFI_SSID and WIFI_PWD in the board's `platformio.ini` before building.
 
 ### 7.7. Q: I have a Station G2, or a Heltec V4, or an Ikoka Stick, or a radio with an EByte E22-900M30S or an EByte E22-900M33S module, what should their transmit power be set to?
 **A:**

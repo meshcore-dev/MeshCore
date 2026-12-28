@@ -64,6 +64,11 @@ MultiSerialInterface interface_manager;
   #if defined(ESP32) || defined(RP2040_PLATFORM)
     #include <helpers/wifi/SerialWifiInterface.h>
     SerialWifiInterface wifi_interface;
+    #if defined(WIFI_MANAGER) && defined(ESP32)
+      #include <WiFiManager.h> // https://github.com/tzapu/WiFiManager
+      #include <helpers/TxtDataHelpers.h>
+      WiFiManager wifiManager;
+    #endif
   #else
     #error "SerialWifiInterface is not defined for this platform"
   #endif
@@ -229,6 +234,37 @@ void setup() {
   }
   // only start wifi if enabled and ssid is not empty
   wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled;
+#if defined(WIFI_MANAGER) && defined(ESP32)
+  if (wifi_enabled) {
+    if (wifi_ssid[0]) {
+      wifiManager.preloadWiFi(wifi_ssid, wifi_pwd);   // try the network from prefs first
+    } else {
+      wifiManager.resetSettings();   // no network in prefs, so don't use one left in the ESP32's own storage
+    }
+
+    // AP password must have a minimum 8 characters
+    String ap_passwd = WIFI_PWD;
+    while (ap_passwd.length() < 8) {
+      ap_passwd += "0";
+    }
+    // blocks while the hotspot is open
+    if (!wifiManager.autoConnect(WIFI_MANAGER, ap_passwd.c_str())) {
+      MESH_DEBUG_PRINTLN("WifiManager failed to connect. Restarting.");
+      delay(2000);
+      ESP.restart();
+    }
+
+    // keep the network in prefs, so the wifi.* CLI commands show and change the same settings
+    StrHelper::strncpy(wifi_ssid, WiFi.SSID().c_str(), sizeof(wifi_ssid));
+    StrHelper::strncpy(wifi_pwd, WiFi.psk().c_str(), sizeof(wifi_pwd));
+    NodePrefs* prefs = the_mesh.getNodePrefs();
+    if (strcmp(prefs->wifi_ssid, wifi_ssid) != 0 || strcmp(prefs->wifi_pwd, wifi_pwd) != 0) {
+      strcpy(prefs->wifi_ssid, wifi_ssid);
+      strcpy(prefs->wifi_pwd, wifi_pwd);
+      the_mesh.savePrefs();
+    }
+  }
+#endif
   if (wifi_enabled && wifi_ssid[0]) {
 #if defined(ESP32)
     board.setInhibitSleep(true);   // prevent sleep when WiFi is active
@@ -254,7 +290,7 @@ void setup() {
     // extra DHCP wait. Give the first connect a full window, then bound the retries below.
     WiFi.beginNoBlock(wifi_ssid, wifi_pwd);
     last_wifi_reconnect_attempt = millis();   // let DHCP finish before the poll can retry
-#else
+#elif !defined(WIFI_MANAGER)   // WiFiManager has already connected
     WiFi.begin(wifi_ssid, wifi_pwd);
 #endif
     wifi_interface.begin(TCP_PORT);
