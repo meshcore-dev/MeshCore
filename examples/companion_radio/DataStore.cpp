@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "DataStore.h"
+#include "AtomicFileCommit.h"
 
 #if defined(EXTRAFS) || defined(QSPIFLASH)
   #define MAX_BLOBRECS 100
@@ -47,25 +48,50 @@ static File openWrite(FILESYSTEM* fs, const char* filename) {
 static const size_t CONTACT_RECORD_SIZE = 152;
 static const size_t CHANNEL_RECORD_SIZE = 68;
 
-// Write the new file under tmpName, and only then swap it into place.
-// The previous file is kept as bakName so a reset during the swap can still load it.
-static bool commitReplacingFile(FILESYSTEM* fs, const char* finalName, const char* tmpName, const char* bakName) {
-  if (fs->exists(bakName)) {
-    fs->remove(bakName);
-  }
-  if (fs->exists(finalName)) {
-    if (!fs->rename(finalName, bakName)) {
-      fs->remove(tmpName);
-      return false;
+static bool writeContactsToFile(File& file, DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
+  uint32_t idx = 0;
+  ContactInfo c;
+  uint8_t unused = 0;
+  bool success = true;
+
+  while (success && host->getContactForSave(idx, c)) {
+    if (filter && !filter(c)) {
+      idx++;
+      continue;
     }
+    success = (file.write(c.id.pub_key, 32) == 32);
+    success = success && (file.write((uint8_t *)&c.name, 32) == 32);
+    success = success && (file.write(&c.type, 1) == 1);
+    success = success && (file.write(&c.flags, 1) == 1);
+    success = success && (file.write(&unused, 1) == 1);
+    success = success && (file.write((uint8_t *)&c.sync_since, 4) == 4);
+    success = success && (file.write(&c.out_path_len, 1) == 1);
+    success = success && (file.write((uint8_t *)&c.last_advert_timestamp, 4) == 4);
+    success = success && (file.write(c.out_path, 64) == 64);
+    success = success && (file.write((uint8_t *)&c.lastmod, 4) == 4);
+    success = success && (file.write((uint8_t *)&c.gps_lat, 4) == 4);
+    success = success && (file.write((uint8_t *)&c.gps_lon, 4) == 4);
+
+    if (success) idx++;
   }
-  if (!fs->rename(tmpName, finalName)) {
-    if (fs->exists(bakName)) {
-      fs->rename(bakName, finalName);
-    }
-    return false;
+  return success;
+}
+
+static bool writeChannelsToFile(File& file, DataStoreHost* host) {
+  uint8_t channel_idx = 0;
+  ChannelDetails ch;
+  uint8_t unused[4];
+  memset(unused, 0, 4);
+  bool success = true;
+
+  while (success && host->getChannelForSave(channel_idx, ch)) {
+    success = (file.write(unused, 4) == 4);
+    success = success && (file.write((uint8_t *)ch.name, 32) == 32);
+    success = success && (file.write((uint8_t *)ch.channel.secret, 32) == 32);
+
+    if (success) channel_idx++;
   }
-  return true;
+  return success;
 }
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -288,7 +314,7 @@ static bool loadContactsFile(DataStore* store, FILESYSTEM* fs, const char* filen
   if (!file) return false;
   // A short file is a save that died mid-record. Leave it unread so the caller
   // can fall back to the previous complete copy.
-  if ((file.size() % CONTACT_RECORD_SIZE) != 0) {
+  if (!isWholeRecordFile(file.size(), CONTACT_RECORD_SIZE)) {
     file.close();
     return false;
   }
@@ -329,45 +355,17 @@ void DataStore::loadContacts(DataStoreHost* host) {
 
 void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
   FILESYSTEM* fs = _getContactsChannelsFS();
-  File file = openWrite(fs, "/contacts3.tmp");
-  if (file) {
-    uint32_t idx = 0;
-    ContactInfo c;
-    uint8_t unused = 0;
-    bool success = true;
-
-    while (success && host->getContactForSave(idx, c)) {
-      if (filter && !filter(c)) {
-        idx++;  // advance to next contact
-        continue;
-      }
-      success = (file.write(c.id.pub_key, 32) == 32);
-      success = success && (file.write((uint8_t *)&c.name, 32) == 32);
-      success = success && (file.write(&c.type, 1) == 1);
-      success = success && (file.write(&c.flags, 1) == 1);
-      success = success && (file.write(&unused, 1) == 1);
-      success = success && (file.write((uint8_t *)&c.sync_since, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.out_path_len, 1) == 1);
-      success = success && (file.write((uint8_t *)&c.last_advert_timestamp, 4) == 4);
-      success = success && (file.write(c.out_path, 64) == 64);
-      success = success && (file.write((uint8_t *)&c.lastmod, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.gps_lat, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.gps_lon, 4) == 4);
-
-      if (success) idx++;  // advance to next contact
-    }
-    file.close();
-    if (!success || !commitReplacingFile(fs, "/contacts3", "/contacts3.tmp", "/contacts3.bak")) {
-      fs->remove("/contacts3.tmp");
-    }
-  }
+  saveReplacingOrInPlace(
+      fs, "/contacts3", "/contacts3.tmp", "/contacts3.bak",
+      [](FILESYSTEM* dest, const char* name) { return openWrite(dest, name); },
+      [&](File& file) { return writeContactsToFile(file, host, filter); });
 }
 
 static bool loadChannelsFile(DataStore* store, FILESYSTEM* fs, const char* filename, DataStoreHost* host) {
   if (!fs->exists(filename)) return false;
   File file = store->openRead(fs, filename);
   if (!file) return false;
-  if ((file.size() % CHANNEL_RECORD_SIZE) != 0) {
+  if (!isWholeRecordFile(file.size(), CHANNEL_RECORD_SIZE)) {
     file.close();
     return false;
   }
@@ -402,26 +400,10 @@ void DataStore::loadChannels(DataStoreHost* host) {
 
 void DataStore::saveChannels(DataStoreHost* host) {
   FILESYSTEM* fs = _getContactsChannelsFS();
-  File file = openWrite(fs, "/channels2.tmp");
-  if (file) {
-    uint8_t channel_idx = 0;
-    ChannelDetails ch;
-    uint8_t unused[4];
-    memset(unused, 0, 4);
-    bool success = true;
-
-    while (success && host->getChannelForSave(channel_idx, ch)) {
-      success = (file.write(unused, 4) == 4);
-      success = success && (file.write((uint8_t *)ch.name, 32) == 32);
-      success = success && (file.write((uint8_t *)ch.channel.secret, 32) == 32);
-
-      if (success) channel_idx++;
-    }
-    file.close();
-    if (!success || !commitReplacingFile(fs, "/channels2", "/channels2.tmp", "/channels2.bak")) {
-      fs->remove("/channels2.tmp");
-    }
-  }
+  saveReplacingOrInPlace(
+      fs, "/channels2", "/channels2.tmp", "/channels2.bak",
+      [](FILESYSTEM* dest, const char* name) { return openWrite(dest, name); },
+      [&](File& file) { return writeChannelsToFile(file, host); });
 }
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
