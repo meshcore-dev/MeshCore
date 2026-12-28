@@ -312,7 +312,7 @@ void NRF52RadioBridge::serviceTx() {
   }
 
   if (_tx_tail == _tx_head) return; // nothing queued
-  if ((int32_t)(millis() - _tx_next_attempt) < 0) return; // backing off
+  if (_tx_attempts > 0 && (int32_t)(millis() - _tx_next_attempt) < 0) return; // backing off
 
   if (_tx_attempts < MAX_LBT_ATTEMPTS && !isChannelClear()) {
     _tx_attempts++;
