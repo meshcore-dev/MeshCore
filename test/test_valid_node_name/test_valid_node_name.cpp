@@ -104,17 +104,28 @@ TEST(ValidNodeName, AllowsTrademarkAndPlainNames) {
   EXPECT_TRUE(AdvertDataParser::isValidName("a"));
 }
 
-TEST(ValidNodeName, AllowsPrefsAndMarkupPunctuation) {
-  EXPECT_TRUE(AdvertDataParser::isValidName("A[B]"));
-  EXPECT_TRUE(AdvertDataParser::isValidName("back\\slash"));
-  EXPECT_TRUE(AdvertDataParser::isValidName("foo:bar"));
-  EXPECT_TRUE(AdvertDataParser::isValidName("foo,bar"));
-  EXPECT_TRUE(AdvertDataParser::isValidName("what?"));
-  EXPECT_TRUE(AdvertDataParser::isValidName("star*"));
+TEST(ValidNodeName, AllowsExtraPunctuation) {
   EXPECT_TRUE(AdvertDataParser::isValidName("pipe|name"));
   EXPECT_TRUE(AdvertDataParser::isValidName("a<b>c"));
   EXPECT_TRUE(AdvertDataParser::isValidName("say \"hi\""));
   EXPECT_TRUE(AdvertDataParser::isValidName("{braces}"));
+  EXPECT_TRUE(AdvertDataParser::isValidName("path/name"));
+}
+
+TEST(ValidNodeName, RejectsStockPunctuation) {
+  EXPECT_FALSE(AdvertDataParser::isValidName("A[B]"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("back\\slash"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("foo:bar"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("foo,bar"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("what?"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("star*"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("["));
+  EXPECT_FALSE(AdvertDataParser::isValidName("]"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("\\"));
+  EXPECT_FALSE(AdvertDataParser::isValidName(":"));
+  EXPECT_FALSE(AdvertDataParser::isValidName(","));
+  EXPECT_FALSE(AdvertDataParser::isValidName("?"));
+  EXPECT_FALSE(AdvertDataParser::isValidName("*"));
 }
 
 TEST(ValidNodeName, RejectsNullOverlengthInvalidUtf8AndControls) {
@@ -150,18 +161,14 @@ TEST(ValidNodeName, PrefsRoundTripGooglarzExamples) {
   roundTripName("TestNode");
 }
 
-TEST(ValidNodeName, PrefsRoundTripPunctuationThatUsedToBeBlocked) {
-  roundTripName("A[B]");
-  roundTripName("back\\slash");
-  roundTripName("foo:bar");
-  roundTripName("foo,bar");
-  roundTripName("what?");
-  roundTripName("star*");
+TEST(ValidNodeName, PrefsRoundTripAllowedPunctuation) {
+  roundTripName("Dave's Repeater");
+  roundTripName("Tom & Jerry");
+  roundTripName("Röhn/Nord");
   roundTripName("pipe|name");
   roundTripName("a<b>c");
   roundTripName("say \"hi\"");
-  roundTripName("{braces}");
-  roundTripName("path/name");
+  roundTripName("Soon™");
 }
 
 int main(int argc, char** argv) {

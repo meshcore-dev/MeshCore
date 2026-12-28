@@ -38,15 +38,16 @@ bool AdvertDataParser::isValidName(const char *n) {
   if (len > 31) return false;
   if (mesh::validUtf8PrefixLength(n, len) != len) return false;
 
-  // Control characters are the ones that actually break the serial CLI and the
-  // web configurator. Prefs store the name as a quoted ConfigSerializer
-  // string, which round-trips punctuation and UTF-8 (including ' / & ™ and
-  // symbols). Serial replies are a single line ("  -> " ... "\r\n"), and
-  // owner-info packets use newline as a field separator, so CR/LF/other
-  // controls cannot be allowed.
+  // Keep the punctuation that firmware already rejected on set name:
+  // [ ] \ : , ? *. Control characters split serial CLI replies ("  -> " ...
+  // "\r\n") and owner-info packets, which use newline as a field separator.
+  // Prefs store the name as a quoted ConfigSerializer string, so apostrophes,
+  // slashes, ampersands, quotes and UTF-8 symbols (including ™) are allowed.
   for (size_t i = 0; i < len; i++) {
     uint8_t c = (uint8_t)n[i];
     if (c < 0x20 || c == 0x7F) return false;
+    if (c == '[' || c == ']' || c == '\\' || c == ':' || c == ',' ||
+        c == '?' || c == '*') return false;
   }
   return true;
 }
