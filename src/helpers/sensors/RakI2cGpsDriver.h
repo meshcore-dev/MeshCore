@@ -12,7 +12,7 @@ class RakI2cGpsDriver : public GpsDriver {
     uint8_t _powerPin = 0;
     bool _detected = false;
     bool _started = false;
-    bool _pvtSeen = false;   // a NAV-PVT has been received since boot
+    bool _pvtSeen = false;   // a NAV-PVT has been received since the last stop()
 
     bool probeRak12500(uint8_t powerPin) {
 #if defined(ETHERNET_ENABLED) && defined(RAK_BOARD)
@@ -78,6 +78,7 @@ public:
 #endif
         }
         _started = false;
+        _pvtSeen = false;   // the next hasFix() must not report the cached fix
     }
 
     bool isActive() const override {
