@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include <helpers/AclLogin.h>
 #include <helpers/UTF8Helpers.h>
 #include <algorithm>
 
@@ -350,15 +351,9 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       }
     }
     if (client == NULL) {
-      uint8_t perm;
-      if (strcmp((char *)&data[8], _prefs.password) == 0) { // check for valid admin password
-        perm = PERM_ACL_ADMIN;
-      } else if (_prefs.guest_password[0] != 0 &&
-                 strcmp((char *)&data[8], _prefs.guest_password) == 0) {   // empty guest password is not a match
-        perm = PERM_ACL_READ_WRITE;
-      } else if (_prefs.allow_read_only) {
-        perm = PERM_ACL_GUEST;
-      } else {
+      uint8_t perm = resolveRoomLoginPerm((char *)&data[8], _prefs.password, _prefs.guest_password,
+                                          _prefs.allow_read_only);
+      if (perm == ACL_LOGIN_REJECTED) {
         MESH_DEBUG_PRINTLN("Incorrect room password");
         return; // no response. Client will timeout
       }
@@ -366,14 +361,13 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       client = acl.putClient(sender, 0);  // add to known clients (if not already known)
       if (client == NULL) return;
 
-      if (sender_timestamp <= client->last_timestamp) {
+      if (isLoginReplay(sender_timestamp, client->last_timestamp)) {
         MESH_DEBUG_PRINTLN("possible replay attack!");
         return;
       }
 
       MESH_DEBUG_PRINTLN("Login success!");
-      uint8_t existing = client->permissions & PERM_ACL_ROLE_MASK;
-      if (existing > perm) perm = existing;  // never demote (e.g. admin logging in with guest password)
+      perm = mergeLoginPerm(client->permissions, perm);
 
       client->last_timestamp = sender_timestamp;
       client->extra.room.sync_since = sender_sync_since;
@@ -386,7 +380,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 
       dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
     } else {
-      if (sender_timestamp <= client->last_timestamp) {
+      if (isLoginReplay(sender_timestamp, client->last_timestamp)) {
         MESH_DEBUG_PRINTLN("possible replay attack!");
         return;
       }
@@ -505,7 +499,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
           send_ack = false; // and no ACK...  user shoudn't be sending these
         }
       } else { // TXT_TYPE_PLAIN
-        if ((client->permissions & PERM_ACL_ROLE_MASK) < PERM_ACL_READ_WRITE) {
+        if (!canPostToRoom(client->permissions)) {
           temp[5] = 0;      // no reply
           send_ack = false; // no ACK; GUEST and READ_ONLY cannot post
         } else {
