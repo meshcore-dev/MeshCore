@@ -201,7 +201,13 @@ int16_t RadioLibWrapper::performChannelScan() {
 
 bool RadioLibWrapper::isChannelActive() {
   // int.thresh: RSSI-based interference detection (relative to noise floor)
-  if (_threshold != 0 && getCurrentRSSI() > _noise_floor + _threshold) return true;
+  // one read can land in a dip of the interferer, so any of three reads marks the channel busy
+  if (_threshold != 0) {
+    for (int i = 0; i < 3; i++) {
+      if (i > 0) delay(4);
+      if (getCurrentRSSI() > _noise_floor + _threshold) return true;
+    }
+  }
 
   // cad: hardware channel activity detection
   if (_cad_enabled) {
