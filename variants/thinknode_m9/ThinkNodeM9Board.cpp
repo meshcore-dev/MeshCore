@@ -15,7 +15,7 @@ void ThinkNodeM9Board::powerOff()  {
 }
 
 uint32_t ThinkNodeM9Board::getIRQGpio() {
-  return LORA_DIO0;
+  return P_LORA_DIO_1;
 }
 
 const char* ThinkNodeM9Board::getManufacturerName() const {
