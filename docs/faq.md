@@ -17,6 +17,7 @@ A list of frequently-asked questions and answers for MeshCore
     - [2.3. Q: What frequencies are supported by MeshCore?](#23-q-what-frequencies-are-supported-by-meshcore)
     - [2.4. Q: What is an "advert" in MeshCore?](#24-q-what-is-an-advert-in-meshcore)
     - [2.5. Q: Is there a hop limit?](#25-q-is-there-a-hop-limit)
+    - [2.6. Q: How do I find a good spot for a repeater?](#26-q-how-do-i-find-a-good-spot-for-a-repeater)
 - [3. Server Administration](#3-server-administration)
     - [3.1. Q: How do you configure a repeater or a room server?](#31-q-how-do-you-configure-a-repeater-or-a-room-server)
     - [3.2. Q: Do I need to set the location for a repeater?](#32-q-do-i-need-to-set-the-location-for-a-repeater)
@@ -216,6 +217,12 @@ The separate `set advert.interval {minutes}` command controls the local zero-hop
 
 **A:** Internally the firmware has maximum limit of 64 hops. In real world settings it will be difficult to get close to the limit due to the environments and timing as packets travel further and further. We want to hear how far your MeshCore conversations go.
 
+### 2.6. Q: How do I find a good spot for a repeater?
+**A:** Look for height and a clear view first. Over open ground, doubling the antenna height can gain about 6 dB at longer distances, while doubling the power gains only 3 dB.
+
+Browser tools can show what a spot might reach before you climb anything. For example, [Waveshed](https://waveshed.io/simulate) and [HeyWhatsThat](https://www.heywhatsthat.com/) show which terrain is visible from a location. Waveshed also maps estimated radio coverage. More tools are in the [RF Planning list](https://github.com/samuk/awesome-meshcore/blob/main/README.md#rf-planning).
+
+Treat every prediction as an estimate and test on site.
 
 ---
 
