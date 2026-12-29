@@ -1034,9 +1034,9 @@ bool MyMesh::saveFilter(ClientInfo* client) {
 
 void MyMesh::checkClockJump() {
   uint32_t now = getRTCClock()->getCurrentTime();
-  unsigned long ms = millis();
+  uint64_t ms = uptime.getMillis();   // not millis(): on nRF52 that wraps at 48.5 days, not at 2^32
   if (clock_check_rtc != 0) {
-    int32_t diff = (int32_t)(now - (clock_check_rtc + (ms - clock_check_millis) / 1000));
+    int32_t diff = (int32_t)(now - (clock_check_rtc + (uint32_t)((ms - clock_check_millis) / 1000)));
     if (diff > CLOCK_JUMP_SECS || diff < -CLOCK_JUMP_SECS) {
       onClockJump(now - diff, now);
     }

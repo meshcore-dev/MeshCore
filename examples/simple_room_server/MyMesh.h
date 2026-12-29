@@ -92,7 +92,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
   MonotonicMillis uptime;
   uint32_t clock_check_rtc;            // for detecting jumps of our clock (GPS, 'clock sync', ...)
-  unsigned long clock_check_millis;
+  uint64_t clock_check_millis;
   uint32_t last_post_ts;               // newest post_timestamp handed out (post stamps must stay unique & increasing)
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
