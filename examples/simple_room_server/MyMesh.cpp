@@ -1095,13 +1095,11 @@ void MyMesh::loop() {
 
 // To check if there is pending work
 bool MyMesh::hasPendingWork() {
-  if (_mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0) return true;
-  if (set_radio_at != 0) return true;   // tempradio is due in 2 secs, don't sleep past it
+  if (_mgr->getOutboundTotal() > 0) return true;   // ACKs and replies are queued with a short delay
 
-  // stay awake while a client still has posts to get (see loop()), or an ACK is due
+  // stay awake while a client still has posts to get, loop() only serves one client per pass
   for (int i = 0; i < acl.getNumClients(); i++) {
     auto client = acl.getClientByIdx(i);
-    if (client->extra.room.pending_ack) return true;
     if (client->last_activity != 0 && client->extra.room.push_failures < 3 && getUnsyncedCount(client) > 0) return true;
   }
   return false;
