@@ -195,8 +195,8 @@ bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   // The valid range can change with the radio band even at the same drive.
   if (drive == PA_NO_DRIVE || _radio->checkOutputPower(drive, nullptr) != RADIOLIB_ERR_NONE) return false;
   if (drive != _appliedDrive) {
+    state = STATE_IDLE;  // Retry RX even if entering standby fails.
     if (_radio->standby() != RADIOLIB_ERR_NONE) return false;
-    state = STATE_IDLE;
     if (_radio->setOutputPower(drive) != RADIOLIB_ERR_NONE) {
       _appliedDrive = INT16_MIN;
       return false;
