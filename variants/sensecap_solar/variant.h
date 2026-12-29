@@ -42,6 +42,9 @@
 #define ADC_MULTIPLIER          (3.0F) // 1M, 512k divider bridge
 #define ADC_RESOLUTION          (12)
 
+// Battery ADC reference fix (issue #2783): use 3.0V full-scale reference
+#define VBAT_AR_INTERNAL AR_INTERNAL_3_0
+
 // nRF52 power management settings
 #define PWRMGT_VOLTAGE_BOOTLOCK (3300) // Won't boot below this voltage (mV)
 #define PWRMGT_LPCOMP_AIN       (7)    // AIN7 = P0.31 = BATTERY_PIN
