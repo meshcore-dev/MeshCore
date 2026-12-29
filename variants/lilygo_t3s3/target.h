@@ -13,7 +13,14 @@
   #include <UITask.h>
 #endif
 
-extern ESP32Board board;
+class LilyGoT3S3Board : public ESP32Board {
+public:
+  const char* getManufacturerName() const override {
+    return "LilyGo T3S3";
+  }
+};
+
+extern LilyGoT3S3Board board;
 extern WRAPPER_CLASS radio_driver;
 extern AutoDiscoverRTCClock rtc_clock;
 extern SensorManager sensors;
