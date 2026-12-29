@@ -94,7 +94,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 **Usage:**
 - `start otaip`
 
-Available on ESP32 companions built with `ENABLE_WIFI_INTERFACE` and WiFi OTA
+ESP32 companions require working PSRAM, `ENABLE_WIFI_INTERFACE` and WiFi OTA
 support. WiFi must already be connected and have an IP address. The command starts
 the OTA web server at the printed `http://<current-ip>/update` URL, preserving the
 existing WiFi connection. It does not create a hotspot or change WiFi settings.

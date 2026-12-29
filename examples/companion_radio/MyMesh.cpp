@@ -2211,6 +2211,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 #if defined(ESP32) && !defined(DISABLE_WIFI_OTA)
   if (strcmp(command, "start otaip") == 0) {
+    if (!psramFound()) {
+      strcpy(reply, "Error: OTA requires PSRAM");
+      return true;
+    }
     if (!board.startOTAUpdateIP(_prefs.node_name, reply)) {
       strcpy(reply, "Error: WiFi is not connected or has no IP address");
     }
