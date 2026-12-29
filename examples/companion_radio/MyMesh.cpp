@@ -6,6 +6,13 @@
 #endif
 #include <Mesh.h>
 
+#if defined(ESP32) && defined(ENABLE_WIFI_INTERFACE) && !defined(DISABLE_WIFI_OTA)
+#include <helpers/wifi/SerialWifiInterface.h>
+extern SerialWifiInterface wifi_interface;  // owned by main.cpp
+static enum { OTA_IDLE, OTA_SENDING, OTA_CLOSING, OTA_WAIT_FIN } ota_state = OTA_IDLE;
+static unsigned long ota_deadline;
+#endif
+
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
 #define CMD_SEND_CHANNEL_TXT_MSG      3
@@ -2072,6 +2079,23 @@ void MyMesh::enterCLIRescue() {
   Serial.println("========= CLI Rescue =========");
 }
 
+#if !defined(ESP32) || !defined(DISABLE_WIFI_OTA)
+static void startOTAHotspot(const char* name, char* reply) {
+#ifdef ESP32
+  // Leave the companion network without deleting saved WiFi credentials.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(true, false);
+  if (!WiFi.mode(WIFI_AP)) {
+    strcpy(reply, "Error: OTA WiFi failed to start");
+    return;
+  }
+#endif
+  if (!board.startOTAUpdate(name, reply)) {
+    strcpy(reply, "Error: OTA unavailable or failed to start");
+  }
+}
+#endif
+
 bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   while (*command == ' ') command++; // skip leading spaces
 
@@ -2105,17 +2129,22 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
       strcpy(reply, "Error: OTA requires PSRAM");
       return true;
     }
-    // Leave the companion network without deleting saved WiFi credentials.
-    WiFi.setAutoReconnect(false);
-    WiFi.disconnect(true, false);
-    if (!WiFi.mode(WIFI_AP)) {
-      strcpy(reply, "Error: OTA WiFi failed to start");
+#ifdef ENABLE_WIFI_INTERFACE
+    // The app queues its CLI reply only after handleCommand returns.
+    if (ota_state == OTA_IDLE) {
+      wifi_interface.stopListening();  // keep this client, reject replacements
+      if (wifi_interface.isConnected()) {
+        ota_state = OTA_SENDING;
+        ota_deadline = futureMillis(1000);
+      }
+    }
+    if (ota_state != OTA_IDLE) {
+      strcpy(reply, "Starting OTA. Join MeshCore-OTA and open http://192.168.4.1/update");
       return true;
     }
 #endif
-    if (!board.startOTAUpdate(_prefs.node_name, reply)) {
-      strcpy(reply, "Error: OTA unavailable or failed to start");
-    }
+#endif
+    startOTAHotspot(_prefs.node_name, reply);
     return true;
   }
 #endif
@@ -2631,6 +2660,22 @@ void MyMesh::loop() {
     checkCLIRescueCmd();
 #endif
   }
+
+#if defined(ESP32) && defined(ENABLE_WIFI_INTERFACE) && !defined(DISABLE_WIFI_OTA)
+  // Let the app display the reply, then give TCP time to close before leaving WiFi.
+  if (ota_state == OTA_SENDING && (!wifi_interface.hasPendingWrites() || millisHasNowPassed(ota_deadline))) {
+    ota_state = OTA_CLOSING;
+    ota_deadline = futureMillis(750);
+  } else if (ota_state == OTA_CLOSING && millisHasNowPassed(ota_deadline)) {
+    wifi_interface.closeClient();
+    ota_state = OTA_WAIT_FIN;
+    ota_deadline = futureMillis(250);
+  } else if (ota_state == OTA_WAIT_FIN && millisHasNowPassed(ota_deadline)) {
+    ota_state = OTA_IDLE;
+    startOTAHotspot(_prefs.node_name, reply_buf);
+    MESH_DEBUG_PRINTLN("%s", reply_buf);
+  }
+#endif
 
   // is there are pending dirty contacts write needed?
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
