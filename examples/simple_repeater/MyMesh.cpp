@@ -1352,6 +1352,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     if (StrHelper::isBlank(command)) {  // empty/blank line, signal to terminate 'load' operation
       region_map = temp_map;  // copy over the temp instance as new current map
       region_load_active = false;
+      onDefaultRegionChanged(region_map.getDefaultRegion());   // the default may not be in the new list
 
       sprintf(reply, "OK - loaded %d regions", region_map.getCount());
     } else {
