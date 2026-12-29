@@ -2101,6 +2101,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #if !defined(ESP32) || !defined(DISABLE_WIFI_OTA)
   if (strcmp(command, "start ota") == 0) {
 #ifdef ESP32
+    if (!psramFound()) {
+      strcpy(reply, "Error: OTA requires PSRAM");
+      return true;
+    }
     // Leave the companion network without deleting saved WiFi credentials.
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(true, false);
