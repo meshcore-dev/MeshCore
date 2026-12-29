@@ -243,6 +243,15 @@ private:
   };
   RoomPrefs room;
 
+  // The companion firmware keeps its settings in the same /prefs.json. Only its files have a "comp" object.
+  class CompanionMarker : public ConfigSerializer {
+  protected:
+    void structure() override { found = true; }
+  public:
+    bool found = false;
+  };
+  CompanionMarker companion;
+
   DynamicConfigSerializer custom;
 
 protected:
@@ -263,6 +272,7 @@ protected:
     def("room", room);
     def("power", power);
     def("custom", custom);
+    if (_context->op() == OP::READ) def("comp", companion);
   }
 
 public:
@@ -278,6 +288,7 @@ public:
   CommonRadioPrefs* getRadioPrefs() { return &radio; }
   CommonGpsPrefs* getGpsPrefs() { return &gps; }
   KeyValueStore* getCustom() { return &custom; }
+  bool isFromCompanion() const { return companion.found; }
 
   bool isDirty() const override { return ConfigSerializer::isDirty() || radio.isDirty() || gps.isDirty() || custom.isDirty(); }
   void clearDirty() override { ConfigSerializer::clearDirty(); radio.clearDirty(); gps.clearDirty(); custom.clearDirty(); }
