@@ -251,9 +251,11 @@ bool MyMesh::isInOfflineQueue(const uint8_t frame[], int len) const {
   int ofs = frame[0] == RESP_CODE_CONTACT_MSG_RECV_V3 ? 4 : 1;   // skip SNR, it differs between attempts
   for (int i = 0; i < offline_queue_len; i++) {
     const Frame& f = offline_queue[i];
-    if (f.len == len && f.buf[0] == frame[0]
-        && memcmp(&f.buf[ofs], &frame[ofs], 6) == 0    // sender
-        && memcmp(&f.buf[ofs + 7], &frame[ofs + 7], len - (ofs + 7)) == 0) {   // type, timestamp, text (not path_len)
+    if (f.buf[0] != RESP_CODE_CONTACT_MSG_RECV && f.buf[0] != RESP_CODE_CONTACT_MSG_RECV_V3) continue;
+    int f_ofs = f.buf[0] == RESP_CODE_CONTACT_MSG_RECV_V3 ? 4 : 1;   // may have been queued before the app asked for V3
+    if (f.len - f_ofs == len - ofs
+        && memcmp(&f.buf[f_ofs], &frame[ofs], 6) == 0    // sender
+        && memcmp(&f.buf[f_ofs + 7], &frame[ofs + 7], len - (ofs + 7)) == 0) {   // type, timestamp, text (not path_len)
       return true;
     }
   }
