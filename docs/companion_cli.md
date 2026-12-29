@@ -284,6 +284,8 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `set dutycycle 10` — 10% duty cycle
 - `set dutycycle 1` — 1% duty cycle (strictest EU requirement)
 
+The limit applies to the airtime sent in the last hour. A node that uses all of it stops sending until the oldest airtime is more than an hour old.
+
 > **Note:** Added in firmware v1.15.0
 
 ---
