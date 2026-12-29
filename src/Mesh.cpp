@@ -38,7 +38,28 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
   return 0;  // not found
 }
 
+// Senders always pad ciphertext to whole AES blocks, so any other size is a damaged packet.
+static bool isCipherLenValid(const Packet* pkt) {
+  int len = pkt->payload_len - CIPHER_MAC_SIZE;
+  switch (pkt->getPayloadType()) {
+    case PAYLOAD_TYPE_PATH:
+    case PAYLOAD_TYPE_REQ:
+    case PAYLOAD_TYPE_RESPONSE:
+    case PAYLOAD_TYPE_TXT_MSG:  len -= 2; break;                 // dest + src hash
+    case PAYLOAD_TYPE_ANON_REQ: len -= 1 + PUB_KEY_SIZE; break;  // dest hash + sender key
+    case PAYLOAD_TYPE_GRP_DATA:
+    case PAYLOAD_TYPE_GRP_TXT:  len -= 1; break;                 // channel hash
+    default: return true;   // not encrypted
+  }
+  return len > 0 && len % CIPHER_BLOCK_SIZE == 0;
+}
+
 DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+  if (!isCipherLenValid(pkt)) {   // check before forwarding, a repeater can't verify the MAC
+    MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): bad ciphertext length, payload_len=%d", getLogDateTime(), (int)pkt->payload_len);
+    return ACTION_RELEASE;
+  }
+
   if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
     if (pkt->path_len < MAX_PATH_SIZE && pkt->payload_len >= 9) {
       uint8_t i = 0;
