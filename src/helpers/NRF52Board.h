@@ -66,6 +66,8 @@ public:
 
 #ifdef NRF52_POWER_MANAGEMENT
   uint16_t getBootVoltage() override { return boot_voltage_mv; }
+  bool isBootLockEnabled() override;
+  bool setBootLockEnabled(bool enable) override;
   const char* getResetReasonString(uint32_t reason) override;
   const char* getShutdownReasonString(uint8_t reason) override;
   bool isPwrMgtInitialised() const override { return pwrmgt_initialised; }

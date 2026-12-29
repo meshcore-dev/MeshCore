@@ -1336,6 +1336,20 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
+#### View or change the low battery boot lock (nRF52 only)
+**Usage:**
+- `get pwrmgt.bootlock`
+- `set pwrmgt.bootlock <state>`
+
+**Parameters:**
+- `state`: `on`|`off`
+
+**Default:** `on`
+
+**Note:** Turn it off for LiFePO4, LTO or sodium-ion cells. If the board is already locked, connect USB first. Erasing the settings turns it back on.
+
+---
+
 ### Ethernet (when Ethernet support is compiled in)
 
 Ethernet support is available on RAK4631 boards with a RAK13800 (W5100S) Ethernet module. Use the `_ethernet` firmware variants (e.g. `RAK_4631_repeater_ethernet`) to enable this feature.

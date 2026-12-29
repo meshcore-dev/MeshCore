@@ -654,6 +654,19 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     savePrefs();
     strcpy(reply, "OK");
 #endif
+  } else if (memcmp(config, "pwrmgt.bootlock ", 16) == 0) {
+#ifdef NRF52_POWER_MANAGEMENT
+    bool on = strcmp(&config[16], "on") == 0;
+    if (!on && strcmp(&config[16], "off") != 0) {
+      strcpy(reply, "Error, must be on or off");
+    } else if (_board->setBootLockEnabled(on)) {
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error: could not save");
+    }
+#else
+    strcpy(reply, "ERROR: Power management not supported");
+#endif
   } else if (memcmp(config, "adc.multiplier ", 15) == 0) {
     _prefs->adc_multiplier = atof(&config[15]);
     if (_board->setAdcMultiplier(_prefs->adc_multiplier)) {
@@ -828,6 +841,12 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
     sprintf(reply, "> Reset: %s; Shutdown: %s",
       _board->getResetReasonString(_board->getResetReason()),
       _board->getShutdownReasonString(_board->getShutdownReason()));
+  } else if (memcmp(config, "pwrmgt.bootlock", 15) == 0) {
+#ifdef NRF52_POWER_MANAGEMENT
+    strcpy(reply, _board->isBootLockEnabled() ? "> on" : "> off");
+#else
+    strcpy(reply, "ERROR: Power management not supported");
+#endif
   } else if (memcmp(config, "pwrmgt.bootmv", 13) == 0) {
 #ifdef NRF52_POWER_MANAGEMENT
     sprintf(reply, "> %u mV", _board->getBootVoltage());
