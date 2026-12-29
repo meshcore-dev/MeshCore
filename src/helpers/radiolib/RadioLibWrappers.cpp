@@ -41,6 +41,7 @@ void RadioLibWrapper::begin() {
   // start average out some samples
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+  _floor_ring_idx = _floor_ring_n = 0;
 }
 
 uint32_t RadioLibWrapper::getRngSeed() {
@@ -85,6 +86,7 @@ void RadioLibWrapper::resetAGC() {
   _noise_floor = 0;
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+  _floor_ring_idx = _floor_ring_n = 0;
 }
 
 void RadioLibWrapper::loop() {
@@ -98,9 +100,23 @@ void RadioLibWrapper::loop() {
       }
     }
   } else if (_num_floor_samples >= NUM_NOISE_FLOOR_SAMPLES && _floor_sample_sum != 0) {
-    _noise_floor = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
-    if (_noise_floor < -120) {
-      _noise_floor = -120;    // clamp to lower bound of -120dBi
+    int mean = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
+    if (mean < -120) mean = -120;    // clamp to lower bound of -120dBi
+    if (_noise_floor == 0) {
+      // first window after begin()/resetAGC(): AGC is still settling, so keep it out of the ring
+      _noise_floor = mean;
+    } else {
+      // floor = median of the last window means, so a short interferer does not raise the floor to itself
+      _floor_ring[_floor_ring_idx] = mean;
+      _floor_ring_idx = (_floor_ring_idx + 1) % NOISE_FLOOR_RING;
+      if (_floor_ring_n < NOISE_FLOOR_RING) _floor_ring_n++;
+      int8_t sorted[NOISE_FLOOR_RING];
+      for (uint8_t i = 0; i < _floor_ring_n; i++) {   // insertion sort
+        uint8_t j = i;
+        while (j > 0 && sorted[j - 1] > _floor_ring[i]) { sorted[j] = sorted[j - 1]; j--; }
+        sorted[j] = _floor_ring[i];
+      }
+      _noise_floor = sorted[_floor_ring_n / 2];
     }
     _floor_sample_sum = 0;
 
