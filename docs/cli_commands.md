@@ -1362,7 +1362,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Default:** `on`
 
-**Note:** Turn it off for LiFePO4, LTO or sodium-ion cells. If the board is already locked, connect USB first. Erasing the settings turns it back on.
+**Note:** Changes apply at the next boot, as the battery is only checked then. Turn it off for LiFePO4, LTO or sodium-ion cells. If the board is already locked, connect USB first. Erasing the settings turns it back on.
 
 ---
 

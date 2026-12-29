@@ -695,7 +695,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     if (!on && strcmp(&config[16], "off") != 0) {
       strcpy(reply, "Error, must be on or off");
     } else if (_board->setBootLockEnabled(on)) {
-      strcpy(reply, "OK");
+      strcpy(reply, "OK - applies at next boot");
     } else {
       strcpy(reply, "Error: could not save");
     }
