@@ -104,6 +104,9 @@ extern "C"
 	static const uint8_t A7 = PIN_A7;
 #define ADC_RESOLUTION 14
 
+// Battery ADC reference fix (issue #2783): use 3.0V full-scale reference
+#define VBAT_AR_INTERNAL AR_INTERNAL_3_0
+
 // Power management boot protection threshold (millivolts)
 // Set to 0 to disable boot protection
 #define PWRMGT_VOLTAGE_BOOTLOCK 3300   // Won't boot below this voltage (mV)
