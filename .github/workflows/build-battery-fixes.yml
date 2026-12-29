@@ -28,6 +28,12 @@ jobs:
       - name: Build SenseCap Solar repeater
         run: pio run -e SenseCap_Solar_repeater
 
+      - name: Convert nRF52 firmware to UF2
+        run: |
+          python3 bin/uf2conv/uf2conv.py .pio/build/RAK_4631_repeater/firmware.hex -c -o .pio/build/RAK_4631_repeater/firmware.uf2 -f 0xADA52840
+          python3 bin/uf2conv/uf2conv.py .pio/build/RAK_3401_repeater/firmware.hex -c -o .pio/build/RAK_3401_repeater/firmware.uf2 -f 0xADA52840
+          python3 bin/uf2conv/uf2conv.py .pio/build/SenseCap_Solar_repeater/firmware.hex -c -o .pio/build/SenseCap_Solar_repeater/firmware.uf2 -f 0xADA52840
+
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
