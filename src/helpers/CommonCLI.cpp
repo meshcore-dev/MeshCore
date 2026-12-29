@@ -4,6 +4,9 @@
 #include "AdvertDataHelpers.h"
 #include "TxtDataHelpers.h"
 #include <RTClib.h>
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+#include "bridges/NRF52RadioBridge.h"
+#endif
 
 #ifndef BRIDGE_MAX_BAUD
 #define BRIDGE_MAX_BAUD 115200
@@ -171,7 +174,8 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
   if (_prefs->advert_loc_policy == ADVERT_LOC_NONE) {
     AdvertDataBuilder builder(node_type, _prefs->node_name);
     return builder.encodeTo(app_data);
-  } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE) {
+  } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE && (_sensors->node_lat != 0 || _sensors->node_lon != 0)) {
+    // No GPS fix yet (or no GPS in this build) leaves 0,0: fall back to the configured position.
     AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
     return builder.encodeTo(app_data);
   } else {
@@ -219,8 +223,14 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "ERR: clock cannot go backwards");
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+      _callbacks->setBridgeState(false);  // release RADIO before SoftDevice takes it over
+#endif
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+        _callbacks->setBridgeState(_prefs->bridge_enabled);  // no OTA, resume bridging
+#endif
       }
     } else if (memcmp(command, "clock", 5) == 0) {
       uint32_t now = getRTCClock()->getCurrentTime();
@@ -367,6 +377,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       _prefs->node_lon = _sensors->node_lon;
       _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
       savePrefs();
+      _callbacks->onNodeConfigChanged();
       strcpy(reply, "OK");
     } else if (memcmp(command, "gps advert", 10) == 0) {
       if (strlen(command) == 10) {
@@ -526,6 +537,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     if (isValidName(&config[5])) {
       StrHelper::strncpy(_prefs->node_name, &config[5], sizeof(_prefs->node_name));
       savePrefs();
+      _callbacks->onNodeConfigChanged();
       strcpy(reply, "OK");
     } else {
       strcpy(reply, "Error, bad chars");
@@ -538,11 +550,13 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     _prefs->node_lat = atof(&config[4]);
     _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
     savePrefs();
+    _callbacks->onNodeConfigChanged();
     strcpy(reply, "OK");
   } else if (memcmp(config, "lon ", 4) == 0) {
     _prefs->node_lon = atof(&config[4]);
     _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
     savePrefs();
+    _callbacks->onNodeConfigChanged();
     strcpy(reply, "OK");
   } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
     uint8_t m = atoi(&config[19]);
@@ -637,22 +651,43 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       sprintf(reply, "Error: baud rate must be between 9600-%d",BRIDGE_MAX_BAUD);
     }
 #endif
-#ifdef WITH_ESPNOW_BRIDGE
+#if defined(WITH_ESPNOW_BRIDGE) || defined(WITH_NRF52_WIRELESS_BRIDGE)
   } else if (memcmp(config, "bridge.channel ", 15) == 0) {
-    int ch = atoi(&config[15]);
-    if (ch > 0 && ch < 15) {
+    char* end;
+    long ch = strtol(&config[15], &end, 10);
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+    const int max_ch = NRF52RadioBridge::NUM_CHANNELS;
+#else
+    const int max_ch = 14;
+#endif
+    if (end != &config[15] && *end == 0 && ch > 0 && ch <= max_ch) {
       _prefs->bridge_channel = (uint8_t)ch;
       _callbacks->restartBridge();
       savePrefs();
       strcpy(reply, "OK");
     } else {
-      strcpy(reply, "Error: channel must be between 1-14");
+      sprintf(reply, "Error: channel must be between 1-%d", max_ch);
     }
   } else if (memcmp(config, "bridge.secret ", 14) == 0) {
     StrHelper::strncpy(_prefs->bridge_secret, &config[14], sizeof(_prefs->bridge_secret));
     _callbacks->restartBridge();
     savePrefs();
     strcpy(reply, "OK");
+#endif
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+  } else if (memcmp(config, "bridge.txpower ", 15) == 0) {
+    char* end;
+    long dbm = strtol(&config[15], &end, 10);
+    if (end != &config[15] && *end == 0 && dbm >= NRF52RadioBridge::MIN_TX_POWER &&
+        dbm <= NRF52RadioBridge::MAX_TX_POWER) {
+      _prefs->bridge_tx_power = (int8_t)dbm;
+      _callbacks->restartBridge();
+      savePrefs();
+      sprintf(reply, "OK - %d dBm", NRF52RadioBridge::supportedTxPower(_prefs->bridge_tx_power));
+    } else {
+      sprintf(reply, "Error: tx power must be between %d and %d dBm", NRF52RadioBridge::MIN_TX_POWER,
+              NRF52RadioBridge::MAX_TX_POWER);
+    }
 #endif
   } else if (memcmp(config, "pwrmgt.bootlock ", 16) == 0) {
 #ifdef NRF52_POWER_MANAGEMENT
@@ -784,6 +819,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
             "rs232"
 #elif WITH_ESPNOW_BRIDGE
             "espnow"
+#elif WITH_NRF52_WIRELESS_BRIDGE
+            "nrf52-wireless"
 #else
             "none"
 #endif
@@ -800,11 +837,15 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
   } else if (memcmp(config, "bridge.baud", 11) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->bridge_baud);
 #endif
-#ifdef WITH_ESPNOW_BRIDGE
+#if defined(WITH_ESPNOW_BRIDGE) || defined(WITH_NRF52_WIRELESS_BRIDGE)
   } else if (memcmp(config, "bridge.channel", 14) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->bridge_channel);
   } else if (memcmp(config, "bridge.secret", 13) == 0) {
     sprintf(reply, "> %s", _prefs->bridge_secret);
+#endif
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+  } else if (memcmp(config, "bridge.txpower", 14) == 0) {
+    sprintf(reply, "> %d", (int)NRF52RadioBridge::supportedTxPower(_prefs->bridge_tx_power));
 #endif
   } else if (memcmp(config, "bootloader.ver", 14) == 0) {
   #ifdef NRF52_PLATFORM

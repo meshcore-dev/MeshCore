@@ -222,12 +222,14 @@ void SerialBLEInterface::shiftSendQueueLeft() {
 }
 
 void SerialBLEInterface::shiftRecvQueueLeft() {
+  vTaskSuspendAll();   // onBleUartRX() appends from the higher priority callback task
   if (recv_queue_len > 0) {
     recv_queue_len--;
     for (uint8_t i = 0; i < recv_queue_len; i++) {
       recv_queue[i] = recv_queue[i + 1];
     }
   }
+  xTaskResumeAll();
 }
 
 bool SerialBLEInterface::isValidConnection(uint16_t handle, bool requireWaitingForSecurity) const {
@@ -374,7 +376,7 @@ void SerialBLEInterface::onBleUartRX(uint16_t conn_handle) {
   }
   
   while (instance->bleuart.available() > 0) {
-    if (instance->recv_queue_len >= FRAME_QUEUE_SIZE) {
+    if (instance->recv_queue_len >= BLE_RECV_QUEUE_SIZE) {
       while (instance->bleuart.available() > 0) {
         instance->bleuart.read();
       }

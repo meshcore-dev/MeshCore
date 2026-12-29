@@ -9,6 +9,8 @@ This document provides a comprehensive guide for communicating with MeshCore dev
 
 It is platform-agnostic and can be used for Android, iOS, Python, JavaScript, or any other platform that supports BLE.
 
+All nodes share one slow radio channel. Before writing an app, bot or bridge that sends packets, read [Sending packets on a MeshCore mesh](./agents/sending_packets.md).
+
 ## Official Libraries
 
 Please see the following repos for existing MeshCore Companion Protocol libraries.
