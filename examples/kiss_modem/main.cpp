@@ -92,7 +92,7 @@ bool onGetRxBoostedGain() {
 }
 
 void setup() {
-  // must come first: board.begin() waits for Serial on the Xiao S3 WIO
+  // must come first: board.begin() may already use Serial
   Serial.begin(115200);
   board.begin();
 
