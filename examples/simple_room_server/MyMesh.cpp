@@ -175,12 +175,18 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     stats.n_packets_recv = radio_driver.getPacketsRecv();
     stats.n_packets_sent = radio_driver.getPacketsSent();
     stats.total_air_time_secs = getTotalAirTime() / 1000;
-    stats.total_up_time_secs = uptime_millis / 1000;
+    stats.total_up_time_secs = uptime.getMillis() / 1000;
     stats.n_sent_flood = getNumSentFlood();
     stats.n_sent_direct = getNumSentDirect();
     stats.n_recv_flood = getNumRecvFlood();
     stats.n_recv_direct = getNumRecvDirect();
     stats.err_events = _err_flags;
+ #ifdef NRF52_PLATFORM
+    // add error flag for watchdog reset on nrf52 boards
+    if(board.getResetReason() & POWER_RESETREAS_DOG_Msk){
+      stats.err_events |= ERR_EVENT_WATCHDOG_RESET;
+    }
+  #endif
     stats.last_snr = (int16_t)(radio_driver.getLastSNR() * 4);
     stats.n_direct_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumDirectDups(), 0xFFFF);
     stats.n_flood_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumFloodDups(), 0xFFFF);
@@ -658,8 +664,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       _cli(board, rtc, sensors, region_map, acl, &_prefs, this),
       telemetry(MAX_PACKET_PAYLOAD - 4)
 {
-  last_millis = 0;
-  uptime_millis = 0;
   clock_check_rtc = 0;
   clock_check_millis = 0;
   last_post_ts = 0;
@@ -1141,7 +1145,5 @@ void MyMesh::loop() {
   // TODO: periodically check for OLD/inactive entries in known_clients[], and evict
 
   // update uptime
-  uint32_t now = millis();
-  uptime_millis += now - last_millis;
-  last_millis = now;
+  uptime.update();
 }

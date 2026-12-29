@@ -311,18 +311,10 @@ public:
     IdentityStore store(fs, "/identity");
   #endif
     if (!store.load("_main", self_id, _prefs.node_name, sizeof(_prefs.node_name))) {  // legacy: node_name was from identity file
-      // Need way to get some entropy to seed RNG
-      Serial.println("Press ENTER to generate key:");
-      char c = 0;
-      while (c != '\n') {   // wait for ENTER to be pressed
-        if (Serial.available()) c = Serial.read();
-      }
-      ((StdRNG *)getRNG())->begin(millis());
-
-      self_id = mesh::LocalIdentity(getRNG());  // create new random identity
+      self_id = radio_new_identity();  // create new random identity
       int count = 0;
       while (count < 10 && (self_id.pub_key[0] == 0x00 || self_id.pub_key[0] == 0xFF)) {  // reserved id hashes
-        self_id = mesh::LocalIdentity(getRNG()); count++;
+        self_id = radio_new_identity(); count++;
       }
       store.save("_main", self_id);
     }
@@ -605,6 +597,7 @@ void setup() {
 }
 
 void loop() {
+  board.loop();
   the_mesh.loop();
   rtc_clock.tick();
 #ifdef HAS_EXTERNAL_WATCHDOG

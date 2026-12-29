@@ -110,6 +110,7 @@ typedef uint32_t  DispatcherAction;
 #define ERR_EVENT_FULL              (1 << 0)
 #define ERR_EVENT_CAD_TIMEOUT       (1 << 1)
 #define ERR_EVENT_STARTRX_TIMEOUT   (1 << 2)
+#define ERR_EVENT_WATCHDOG_RESET    (1 << 3)
 #define ERR_EVENT_DIAG1             (1 << 8)    // role-specific error flag
 
 /**
@@ -127,6 +128,7 @@ class Dispatcher {
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   unsigned long tx_budget_ms;
+  float tx_budget_carry;
   unsigned long last_budget_update;
   unsigned long duty_cycle_window_ms;
 
@@ -151,6 +153,7 @@ protected:
     radio_nonrx_start = 0;
     prev_isrecv_mode = true;
     tx_budget_ms = 0;
+    tx_budget_carry = 0;
     last_budget_update = 0;
     duty_cycle_window_ms = 3600000;
   }

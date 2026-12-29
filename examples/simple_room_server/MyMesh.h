@@ -29,11 +29,11 @@
 /* ------------------------------ Config -------------------------------- */
 
 #ifndef FIRMWARE_BUILD_DATE
-  #define FIRMWARE_BUILD_DATE   "15 Oct 2026"
+  #define FIRMWARE_BUILD_DATE   "3 Dec 2026"
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.18.0"
+  #define FIRMWARE_VERSION   "v1.19.0"
 #endif
 
 #ifndef LORA_FREQ
@@ -90,8 +90,7 @@ struct PostInfo {
 
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
-  uint32_t last_millis;
-  uint64_t uptime_millis;
+  MonotonicMillis uptime;
   uint32_t clock_check_rtc;            // for detecting jumps of our clock (GPS, 'clock sync', ...)
   unsigned long clock_check_millis;
   uint32_t last_post_ts;               // newest post_timestamp handed out (post stamps must stay unique & increasing)

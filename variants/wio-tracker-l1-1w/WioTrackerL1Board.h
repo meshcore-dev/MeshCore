@@ -4,20 +4,51 @@
 #include <Arduino.h>
 #include <helpers/NRF52Board.h>
 
+#ifndef WIO_L1_1W_TX_GUARD
+  #define WIO_L1_1W_TX_GUARD 0
+#endif
+
 class WioTrackerL1Board : public NRF52BoardDCDC {
+public:
+  // SX1262 command limit for the 1W board. RF output depends on the external PA.
+  static constexpr int8_t MAX_DRIVE = 2;
+
+  struct TxAttempt {
+    const char* result = "not attempted";
+    uint16_t mv = 0;
+    int8_t drive = INT8_MIN;
+    bool sampled = false;
+  };
+
+private:
+  TxAttempt _lastTx;
+  float _requestedMHz = 0;
+  float _tunedMHz = 0;
+  const char* _configError = "blocked: params";
+
+  void describeLastTx(char* reply) const;
+
 protected:
   uint8_t btn_prev_state;
-  bool _is_pa_enabled = false;
   KeyValueStore* _prefs = NULL;
-
-  bool setLoRaFemPaGainEnabled(bool enable);
-  bool isLoRaFemPaGainEnabled() const { return _is_pa_enabled; }
 
 public:
   WioTrackerL1Board() : NRF52Board("WioTrackerL1_OTA") {}
   void begin();
   void attachDynamicPrefs(KeyValueStore* prefs);
   bool handleCommand(const char* command, uint32_t sender_timestamp, char* reply) override;
+
+  void recordTune(float mhz) { _tunedMHz = mhz; }
+  void beginRadioConfig(float requestedMHz) {
+    _requestedMHz = requestedMHz;
+    _configError = "blocked: params";
+  }
+  void setRadioConfigError(const char* error) { _configError = error; }
+  const char* radioConfigError() const;
+  TxAttempt& beginTxAttempt() {
+    _lastTx = TxAttempt{};
+    return _lastTx;
+  }
 
 #if defined(P_LORA_TX_LED)
   void onBeforeTransmit() override {
@@ -41,8 +72,8 @@ public:
     return "Seeed Wio Tracker L1";
   }
 
-  void powerOff() override {
-    setLoRaFemPaGainEnabled(false);   // turn Off PA
-    NRF52Board::powerOff();
+  void shutdownPeripherals() override {
+    NRF52Board::shutdownPeripherals();  // finish radio SPI operations before removing power
+    digitalWrite(SX126X_POWER_EN, LOW);
   }
 };

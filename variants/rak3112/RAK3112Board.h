@@ -6,20 +6,12 @@
 
 // built-ins
 #ifndef PIN_VBAT_READ
-  #define  PIN_VBAT_READ    1
+  #define  PIN_VBAT_READ    1     // WB_AIN0
 #endif
-#ifndef PIN_ADC_CTRL
-  #define  PIN_ADC_CTRL         36
-#endif
-#define  PIN_ADC_CTRL_ACTIVE    LOW
-#define  PIN_ADC_CTRL_INACTIVE  HIGH
-#define  ADC_MULTIPLIER   (3 * 1.73 * 1.187 * 1000)
-#define  BATTERY_SAMPLES 8
+#define  ADC_MULTIPLIER   2.11f   // battery divider (calibrated mV -> battery mV)
+#define  BATTERY_SAMPLES  8
 
 class RAK3112Board : public ESP32Board {
-private:
-  bool adc_active_state;
-
 public:
   RefCountedDigitalPin periph_power;
 
@@ -28,12 +20,12 @@ public:
   void begin() {
     ESP32Board::begin();
 
-    // Auto-detect correct ADC_CTRL pin polarity (different for boards >3.2)
-    pinMode(PIN_ADC_CTRL, INPUT);
-    adc_active_state = !digitalRead(PIN_ADC_CTRL);
-
-    pinMode(PIN_ADC_CTRL, OUTPUT);
-    digitalWrite(PIN_ADC_CTRL, !adc_active_state); // Initially inactive
+    // GPIO4 powers the SX1262 RF switch (ANT_SW); DIO2 only selects TX/RX.
+    // It is held HIGH through deep sleep so the radio can still receive.
+    rtc_gpio_hold_dis((gpio_num_t)SX126X_POWER_EN);
+    pinMode(SX126X_POWER_EN, OUTPUT);
+    digitalWrite(SX126X_POWER_EN, HIGH);
+    rtc_gpio_hold_en((gpio_num_t)SX126X_POWER_EN);
 
     periph_power.begin();
 
@@ -52,13 +44,13 @@ public:
   uint16_t getBattMilliVolts() override {
     analogReadResolution(12);
 
-    uint32_t raw = 0;
+    uint32_t mv = 0;
     for (int i = 0; i < BATTERY_SAMPLES; i++) {
-      raw += analogRead(PIN_VBAT_READ);
+      mv += analogReadMilliVolts(PIN_VBAT_READ);
     }
-    raw = raw / BATTERY_SAMPLES;
+    mv = mv / BATTERY_SAMPLES;
 
-    return (ADC_MULTIPLIER * raw) / 4096;
+    return (uint16_t)(ADC_MULTIPLIER * mv);
   }
 
   const char* getManufacturerName() const override {

@@ -392,6 +392,12 @@ public:
                     _last_nmea_ms = millis();
                     _nmea_seen = true;
 
+                    // detect CASIC AT6558R gps module and enable required NMEA sentences
+                    if (parsed && strcmp(nmea.getMessageID(), "TXT") == 0 && strstr(nmea.getSentence(), "IC=AT6558R") != nullptr) {
+                        // enable GGA, GSA, RMC via proprietary CASIC commands
+                        _driver->sendNmeaSentence("$PCAS03,1,0,1,0,1,0,0,0,0");
+                    }
+
                     const char* messageId = nmea.getMessageID();
                     if (isGsa(messageId)) parseGsa(nmea.getSentence());
 #ifdef GPS_GUARD

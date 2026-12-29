@@ -165,8 +165,9 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 | 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
 | 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
 | 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+| 8 | `ERR_EVENT_WATCHDOG_RESET` | nRF52 only: the watchdog restarted the node. Shown in the app's repeater status, not by `stats-core`. |
 
-Flags stay set until the node reboots or `clear stats` is run.
+Flags stay set until the node reboots or `clear stats` is run. `clear stats` doesn't clear `ERR_EVENT_WATCHDOG_RESET`.
 
 ---
 
@@ -343,6 +344,20 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change extra side-detector spreading factors (LR2021 only)
+**Usage:**
+- `get extra.sf`
+- `set extra.sf <sf1> [<sf2> <sf3>]`
+
+**Parameters:**
+- `sf1`, `sf2`, `sf3`: Up to 3 space-separated spreading factors for LR2021 side detectors
+
+**Notes:**
+- Only available on builds with `USE_LR2021` defined.
+- `get extra.sf` prints the configured spreading factors as a comma-separated list, or `No extra SF configured` if none are set.
+
+---
+
 ### System
 
 #### View or change this node's name
@@ -433,6 +448,23 @@ Refer to the node's manual for the correct settings to use.
 **Set by build flag:** `ROOM_PASSWORD` (Room Server only)
 
 **Default:** `<blank>`
+
+---
+
+#### View or change this node's read-only password
+**Usage:**
+- `get ro.password`
+- `set ro.password <password>`
+- `set ro.password` (clears it)
+
+**Parameters:**
+- `password`: Read-only password, must differ from the admin and guest passwords
+
+**Default:** `<blank>` (read-only logins disabled)
+
+**Note:** Repeater and Sensor only. Logins with this password get the read-only role (full telemetry, subscriptions) but are not saved to the ACL, so changing it revokes access after the next reboot. On a sensor, location is withheld from these logins.
+
+**Note:** On a sensor, a blank guest password disables guest logins.
 
 ---
 
@@ -1131,7 +1163,7 @@ region save
 ---
 
 #### GPS anti-spoofing guard (When built with `GPS_GUARD`)
-With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
+With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: a position on Earth (latitude within ±90°, longitude within ±180°), at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
 
 GPS time is written to the clock only while such a fix is current, never earlier than the firmware build date, and, once the clock holds a plausible time (from the build date to 10 years after it), only within `GPS_GUARD_TIME_MAX_STEP` seconds for the first sync and within clock drift (`GPS_GUARD_TIME_DRIFT_BASE` s + `GPS_GUARD_TIME_DRIFT_PPM`) afterwards. Setting the clock manually (`time`, `clock sync`) resets that anchor. A clock outside that window (e.g. a bogus date in 2080) is corrected by the first trusted fix.
 
@@ -1251,25 +1283,41 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
-#### View or change the channel used for bridging (ESPNow only)
+#### View or change the channel used for bridging (ESP-NOW and nRF52 only)
 **Usage:**
 - `get bridge.channel`
 - `set bridge.channel <channel>`
 
 **Parameters:**
-- `channel`: Channel number (1-14)
+- `channel`:
+  - ESP-NOW: Wi-Fi channel number (1-14)
+  - nRF52: `1` = 2482 MHz (default), `2` = 2450 MHz, `3` = 2424 MHz. These sit in the gaps between Wi-Fi channels 1/6/11 and the BLE advertising channels
 
 ---
 
-#### Set the ESP-Now secret
+#### Set the ESP-NOW / nRF52 bridge secret
 **Usage:** 
 - `get bridge.secret`
 - `set bridge.secret <secret>`
 
 **Parameters:**
-- `secret`: ESP-NOW bridge secret, up to 15 characters
+- `secret`: bridge secret, up to 15 characters
 
 **Default:** Varies by board
+
+---
+
+#### View or change the transmit power of the bridge (nRF52 only)
+**Usage:**
+- `get bridge.txpower`
+- `set bridge.txpower <dbm>`
+
+**Parameters:**
+- `dbm`: Transmit power in dBm (-20 to 8 on nRF52840). Values between the radio's supported steps (8, 7, 6, 5, 4, 3, 2, 0, -4, -8, -12, -16, -20) are rounded down, and the reply shows the power actually used.
+
+**Default:** `4`
+
+**Note:** The nRF52 bridge (`bridge.type` = `nrf52-wireless`) uses its own 2.4GHz protocol (1Mbit GFSK) that mimics ESP-NOW. nRF52 and ESP-NOW bridges can't talk to each other, because the nRF52 radio can't transmit or receive Wi-Fi frames. The nRF52 bridge needs a 2.4GHz (BLE) antenna attached and can't run while BLE is active. Starting OTA stops the bridge.
 
 ---
 

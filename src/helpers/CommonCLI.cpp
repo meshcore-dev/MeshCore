@@ -4,6 +4,9 @@
 #include "AdvertDataHelpers.h"
 #include "TxtDataHelpers.h"
 #include <RTClib.h>
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+#include "bridges/NRF52RadioBridge.h"
+#endif
 
 #ifndef BRIDGE_MAX_BAUD
 #define BRIDGE_MAX_BAUD 115200
@@ -219,8 +222,14 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "ERR: clock cannot go backwards");
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+      _callbacks->setBridgeState(false);  // release RADIO before SoftDevice takes it over
+#endif
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+        _callbacks->setBridgeState(_prefs->bridge_enabled);  // no OTA, resume bridging
+#endif
       }
     } else if (memcmp(command, "clock", 5) == 0) {
       uint32_t now = getRTCClock()->getCurrentTime();
@@ -268,10 +277,16 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       }
     } else if (memcmp(command, "password ", 9) == 0) {
       // change admin password
-      StrHelper::strncpy(_prefs->password, &command[9], sizeof(_prefs->password));
-      savePrefs();
-      sprintf(reply, "password now: ");
-      StrHelper::strncpy(&reply[14], _prefs->password, 160-15);   // echo back just to let admin know for sure!!
+      char pw[sizeof(_prefs->password)];
+      StrHelper::strncpy(pw, &command[9], sizeof(pw));
+      if (strcmp(pw, _prefs->guest_password) == 0 || (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
+        strcpy(reply, "Error, must differ from guest and ro passwords");
+      } else {
+        strcpy(_prefs->password, pw);
+        savePrefs();
+        sprintf(reply, "password now: ");
+        StrHelper::strncpy(&reply[14], _prefs->password, 160-15);   // echo back just to let admin know for sure!!
+      }
     } else if (memcmp(command, "clear stats", 11) == 0) {
       _callbacks->clearStats();
       strcpy(reply, "(OK - stats reset)");
@@ -484,9 +499,25 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       strcpy(reply, "Error, invalid policy");
     }    
   } else if (memcmp(config, "guest.password ", 15) == 0) {
-    StrHelper::strncpy(_prefs->guest_password, &config[15], sizeof(_prefs->guest_password));
-    savePrefs();
-    strcpy(reply, "OK");
+    char pw[sizeof(_prefs->guest_password)];
+    StrHelper::strncpy(pw, &config[15], sizeof(pw));
+    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
+      strcpy(reply, "Error, must differ from admin and ro passwords");
+    } else {
+      strcpy(_prefs->guest_password, pw);
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+  } else if (memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')) {
+    char pw[sizeof(_prefs->ro_password)];
+    StrHelper::strncpy(pw, config[11] ? &config[12] : "", sizeof(pw));   // no value clears it
+    if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
+      strcpy(reply, "Error, must differ from admin and guest passwords");
+    } else {
+      strcpy(_prefs->ro_password, pw);   // blank disables read-only logins
+      savePrefs();
+      strcpy(reply, "OK");
+    }
   } else if (memcmp(config, "prv.key ", 8) == 0) {
     uint8_t prv_key[PRV_KEY_SIZE];
     bool success = mesh::Utils::fromHex(prv_key, PRV_KEY_SIZE, &config[8]);
@@ -615,22 +646,43 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
       sprintf(reply, "Error: baud rate must be between 9600-%d",BRIDGE_MAX_BAUD);
     }
 #endif
-#ifdef WITH_ESPNOW_BRIDGE
+#if defined(WITH_ESPNOW_BRIDGE) || defined(WITH_NRF52_WIRELESS_BRIDGE)
   } else if (memcmp(config, "bridge.channel ", 15) == 0) {
-    int ch = atoi(&config[15]);
-    if (ch > 0 && ch < 15) {
+    char* end;
+    long ch = strtol(&config[15], &end, 10);
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+    const int max_ch = NRF52RadioBridge::NUM_CHANNELS;
+#else
+    const int max_ch = 14;
+#endif
+    if (end != &config[15] && *end == 0 && ch > 0 && ch <= max_ch) {
       _prefs->bridge_channel = (uint8_t)ch;
       _callbacks->restartBridge();
       savePrefs();
       strcpy(reply, "OK");
     } else {
-      strcpy(reply, "Error: channel must be between 1-14");
+      sprintf(reply, "Error: channel must be between 1-%d", max_ch);
     }
   } else if (memcmp(config, "bridge.secret ", 14) == 0) {
     StrHelper::strncpy(_prefs->bridge_secret, &config[14], sizeof(_prefs->bridge_secret));
     _callbacks->restartBridge();
     savePrefs();
     strcpy(reply, "OK");
+#endif
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+  } else if (memcmp(config, "bridge.txpower ", 15) == 0) {
+    char* end;
+    long dbm = strtol(&config[15], &end, 10);
+    if (end != &config[15] && *end == 0 && dbm >= NRF52RadioBridge::MIN_TX_POWER &&
+        dbm <= NRF52RadioBridge::MAX_TX_POWER) {
+      _prefs->bridge_tx_power = (int8_t)dbm;
+      _callbacks->restartBridge();
+      savePrefs();
+      sprintf(reply, "OK - %d dBm", NRF52RadioBridge::supportedTxPower(_prefs->bridge_tx_power));
+    } else {
+      sprintf(reply, "Error: tx power must be between %d and %d dBm", NRF52RadioBridge::MIN_TX_POWER,
+              NRF52RadioBridge::MAX_TX_POWER);
+    }
 #endif
   } else if (memcmp(config, "adc.multiplier ", 15) == 0) {
     _prefs->adc_multiplier = atof(&config[15]);
@@ -697,6 +749,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
     }    
   } else if (memcmp(config, "guest.password", 14) == 0) {
     sprintf(reply, "> %s", _prefs->guest_password);
+  } else if (memcmp(config, "ro.password", 11) == 0) {
+    sprintf(reply, "> %s", _prefs->ro_password);
   } else if (sender_timestamp == 0 && memcmp(config, "prv.key", 7) == 0) {  // from serial command line only
     uint8_t prv_key[PRV_KEY_SIZE];
     int len = _callbacks->getSelfId().writeTo(prv_key, PRV_KEY_SIZE);
@@ -747,6 +801,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
             "rs232"
 #elif WITH_ESPNOW_BRIDGE
             "espnow"
+#elif WITH_NRF52_WIRELESS_BRIDGE
+            "nrf52-wireless"
 #else
             "none"
 #endif
@@ -763,11 +819,15 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
   } else if (memcmp(config, "bridge.baud", 11) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->bridge_baud);
 #endif
-#ifdef WITH_ESPNOW_BRIDGE
+#if defined(WITH_ESPNOW_BRIDGE) || defined(WITH_NRF52_WIRELESS_BRIDGE)
   } else if (memcmp(config, "bridge.channel", 14) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->bridge_channel);
   } else if (memcmp(config, "bridge.secret", 13) == 0) {
     sprintf(reply, "> %s", _prefs->bridge_secret);
+#endif
+#ifdef WITH_NRF52_WIRELESS_BRIDGE
+  } else if (memcmp(config, "bridge.txpower", 14) == 0) {
+    sprintf(reply, "> %d", (int)NRF52RadioBridge::supportedTxPower(_prefs->bridge_tx_power));
 #endif
   } else if (memcmp(config, "bootloader.ver", 14) == 0) {
   #ifdef NRF52_PLATFORM

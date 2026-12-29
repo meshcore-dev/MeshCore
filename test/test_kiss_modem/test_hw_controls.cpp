@@ -62,11 +62,11 @@ public:
   void random(uint8_t* dest, size_t sz) override { memset(dest, 0, sz); }
 };
 
-class AgcRadio : public mesh::Radio {
+class TestRadio : public mesh::Radio {
 public:
   bool startSendRaw(const uint8_t*, uint16_t) override { return true; }
   bool isSendComplete() override { return send_complete; }
-  void resetAGC() override { agc_resets++; }
+  void resetAGC() override { agc_resets++; }  // must never be called: the modem no longer resets AGC
 
   bool send_complete = true;
   int agc_resets = 0;
@@ -128,7 +128,7 @@ protected:
   RecordingStream serial;
   mesh::LocalIdentity identity;
   ZeroRNG rng;
-  AgcRadio radio;
+  TestRadio radio;
   FemBoard board;
   NoSensors sensors;
   KissModem modem;
@@ -197,75 +197,31 @@ TEST_F(KissHwControlTest, VersionIsTwo) {
   EXPECT_EQ(hw1({HW_CMD_GET_VERSION}), (std::vector<uint8_t>{HW_RESP(HW_CMD_GET_VERSION), 2, 0}));
 }
 
-TEST_F(KissHwControlTest, CapabilitiesOnBareBoardAreAgcOnly) {
-  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x01, 0x00, 0x00, 0x00}));
+TEST_F(KissHwControlTest, CapabilitiesOnBareBoardAreEmpty) {
+  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x00, 0x00, 0x00, 0x00}));
 }
 
 TEST_F(KissHwControlTest, CapabilitiesReflectBoardFem) {
   board.has_lna = true;
-  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x03, 0x00, 0x00, 0x00}));
+  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x02, 0x00, 0x00, 0x00}));
   board.has_pa = true;
-  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x07, 0x00, 0x00, 0x00}));
+  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x06, 0x00, 0x00, 0x00}));
 }
 
-TEST_F(KissHwControlTest, AgcIntervalDefaultsToThirtyTwoSeconds) {
-  EXPECT_EQ(hw1({HW_CMD_GET_AGC_RESET_INTERVAL}), (std::vector<uint8_t>{0x9D, 32, 0}));
-  // the default must be restorable, i.e. a multiple of the 4 s step
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 4, 0}), (std::vector<uint8_t>{0x9D, 4, 0}));
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, KISS_AGC_RESET_DEFAULT_SEC, 0}), (std::vector<uint8_t>{0x9D, KISS_AGC_RESET_DEFAULT_SEC, 0}));
+TEST_F(KissHwControlTest, RemovedAgcIntervalCommandsAreUnknown) {
+  const std::vector<uint8_t> ERR_UNKNOWN = {HW_RESP_ERROR, HW_ERR_UNKNOWN_CMD};
+  EXPECT_EQ(hw1({0x1C, 4, 0}), ERR_UNKNOWN);  // formerly SetAgcResetInterval
+  EXPECT_EQ(hw1({0x1D}), ERR_UNKNOWN);        // formerly GetAgcResetInterval
 }
 
-TEST_F(KissHwControlTest, AgcIntervalSetReturnsEffectiveRoundedValue) {
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 10, 0}), (std::vector<uint8_t>{0x9D, 8, 0}));
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 4, 0}), (std::vector<uint8_t>{0x9D, 4, 0}));
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 0xFC, 0x03}), (std::vector<uint8_t>{0x9D, 0xFC, 0x03}));
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 0, 0}), (std::vector<uint8_t>{0x9D, 0, 0}));
-  EXPECT_EQ(hw1({HW_CMD_GET_AGC_RESET_INTERVAL}), (std::vector<uint8_t>{0x9D, 0, 0}));
-}
-
-TEST_F(KissHwControlTest, AgcIntervalRejectsOutOfRangeAndShortPayload) {
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 0xFD, 0x03}), (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_INVALID_PARAM}));
-  EXPECT_EQ(hw1({HW_CMD_SET_AGC_RESET_INTERVAL, 4}), (std::vector<uint8_t>{HW_RESP_ERROR, HW_ERR_INVALID_LENGTH}));
-  EXPECT_EQ(hw1({HW_CMD_GET_AGC_RESET_INTERVAL}), (std::vector<uint8_t>{0x9D, 32, 0}));
-}
-
-TEST_F(KissHwControlTest, AgcResetsOnDefaultSchedule) {
-  advance(31999);
-  EXPECT_EQ(radio.agc_resets, 0);
-  advance(1);
-  EXPECT_EQ(radio.agc_resets, 1);
-  advance(31999);
-  EXPECT_EQ(radio.agc_resets, 1);
-  advance(1);
-  EXPECT_EQ(radio.agc_resets, 2);
-}
-
-TEST_F(KissHwControlTest, AgcZeroDisablesResets) {
-  hw({HW_CMD_SET_AGC_RESET_INTERVAL, 0, 0});
-  for (int i = 0; i < 10; i++) advance(60000);
-  EXPECT_EQ(radio.agc_resets, 0);
-}
-
-TEST_F(KissHwControlTest, AgcIntervalChangeRestartsDeadline) {
-  hw({HW_CMD_SET_AGC_RESET_INTERVAL, 0x2C, 0x01});  // 300 s
-  advance(100000);
-  hw({HW_CMD_SET_AGC_RESET_INTERVAL, 4, 0});
-  EXPECT_EQ(radio.agc_resets, 0);
-  advance(3999);
-  EXPECT_EQ(radio.agc_resets, 0);
-  advance(1);
-  EXPECT_EQ(radio.agc_resets, 1);
-}
-
-TEST_F(KissHwControlTest, AgcResetWaitsForTxToFinish) {
-  hw({HW_CMD_SET_AGC_RESET_INTERVAL, 4, 0});
+TEST_F(KissHwControlTest, NeverResetsAgc) {
+  for (int i = 0; i < 20; i++) advance(60000);
   startTxAndHold();
-  advance(10000);
-  EXPECT_EQ(radio.agc_resets, 0);
   radio.send_complete = true;
-  modem.loop();  // TX done -> TX_DONE_PENDING
-  modem.loop();  // TxDone flushed -> idle, overdue reset runs
-  EXPECT_EQ(radio.agc_resets, 1);
+  modem.loop();
+  modem.loop();
+  advance(60000);
+  EXPECT_EQ(radio.agc_resets, 0);
 }
 
 TEST_F(KissHwControlTest, FemUnsupportedOnBareBoard) {
@@ -302,7 +258,7 @@ TEST_F(KissHwControlTest, FemUnhandledCommandsMeanUnsupported) {
   board.has_lna = board.has_pa = true;
   board.unhandled = true;
   EXPECT_EQ(hw1({HW_CMD_GET_FEM_STATE}), (std::vector<uint8_t>{0x9F, 0x00, 0x00}));
-  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x01, 0x00, 0x00, 0x00}));
+  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x00, 0x00, 0x00, 0x00}));
   EXPECT_EQ(hw1({HW_CMD_SET_FEM_STATE, HW_FEM_RX_GAIN, HW_FEM_RX_GAIN}), ERR_UNSUPPORTED);
 }
 
@@ -474,7 +430,7 @@ TEST_F(KissHwControlTest, RxBoostedGainUnsupportedWithoutCallbacks) {
 }
 
 TEST_F(KissRxBoostTest, CapabilityAdvertised) {
-  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x09, 0x00, 0x00, 0x00}));
+  EXPECT_EQ(hw1({HW_CMD_GET_CAPABILITIES}), (std::vector<uint8_t>{0x9B, 0x08, 0x00, 0x00, 0x00}));
 }
 
 TEST_F(KissRxBoostTest, GetReportsCurrentState) {
