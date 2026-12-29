@@ -95,7 +95,7 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
   // update neighbour info
   neighbour->id = id;
   neighbour->advert_timestamp = timestamp;
-  neighbour->heard_timestamp = uptime.getMillis() / 1000;   // not the RTC, it jumps when the clock is set
+  neighbour->heard_timestamp = neighbourClock();   // not the RTC, it jumps when the clock is set
   neighbour->snr = (int8_t)(snr * 4);
 #endif
 }
@@ -450,7 +450,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
 #if MAX_NEIGHBOURS
         // add next neighbour to results
         auto neighbour = sorted_neighbours[index + offset];
-        uint32_t heard_seconds_ago = uptime.getMillis() / 1000 - neighbour->heard_timestamp;
+        uint32_t heard_seconds_ago = neighbourClock() - neighbour->heard_timestamp;
         memcpy(&results_buffer[results_offset], neighbour->id.pub_key, pubkey_prefix_length); results_offset += pubkey_prefix_length;
         memcpy(&results_buffer[results_offset], &heard_seconds_ago, 4); results_offset += 4;
         memcpy(&results_buffer[results_offset], &neighbour->snr, 1); results_offset += 1;
@@ -1272,7 +1272,7 @@ void MyMesh::formatNeighborsReply(char *reply) {
     mesh::Utils::toHex(hex, neighbour->id.pub_key, 4);
 
     // add next neighbour
-    uint32_t secs_ago = uptime.getMillis() / 1000 - neighbour->heard_timestamp;
+    uint32_t secs_ago = neighbourClock() - neighbour->heard_timestamp;
     sprintf(dp, "%s:%d:%d", hex, secs_ago, neighbour->snr);
     while (*dp)
       dp++; // find end of string

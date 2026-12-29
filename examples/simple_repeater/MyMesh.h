@@ -68,7 +68,7 @@ struct RepeaterStats {
 struct NeighbourInfo {
   mesh::Identity id;
   uint32_t advert_timestamp;
-  uint32_t heard_timestamp;   // uptime, in seconds
+  uint32_t heard_timestamp;   // neighbourClock(), 0 = empty slot
   int8_t snr; // multiplied by 4, user should divide to get float value
 };
 
@@ -107,6 +107,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   unsigned long dirty_contacts_expiry;
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
+  uint32_t neighbourClock() { return uptime.getMillis() / 1000 + 1; }  // seconds, from 1: 0 marks an empty slot
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
