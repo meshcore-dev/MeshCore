@@ -92,6 +92,8 @@ bool onGetRxBoostedGain() {
 }
 
 void setup() {
+  // must come first: board.begin() waits for Serial on the Xiao S3 WIO
+  Serial.begin(115200);
   board.begin();
 
   if (!radio_init()) {
@@ -125,7 +127,6 @@ void setup() {
 #endif
   modem = new KissModem(Serial1, identity, rng, radio_driver, board, sensors);
 #else
-  Serial.begin(115200);
   uint32_t start = millis();
   while (!Serial && millis() - start < 3000) delay(10);
   delay(100);
