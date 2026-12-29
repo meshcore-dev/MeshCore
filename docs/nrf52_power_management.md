@@ -186,7 +186,7 @@ Power management status can be queried via the CLI:
 | `get pwrmgt.bootreason` | Returns reset and shutdown reason strings                             |
 | `get pwrmgt.bootmv`     | Returns boot voltage in millivolts                                    |
 | `get pwrmgt.bootlock`   | Returns whether the boot lock is on or off                            |
-| `set pwrmgt.bootlock off` | Turns the boot lock off, for LiFePO4, LTO or sodium-ion cells       |
+| `set pwrmgt.bootlock <on\|off>` | Turns the boot lock on (default) or off. Use off for LiFePO4, LTO or sodium-ion cells |
 
 On boards without power management enabled, `get pwrmgt.source` and
 `get pwrmgt.bootmv` return:
