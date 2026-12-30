@@ -44,6 +44,15 @@ static void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
   MESH_DEBUG_PRINTLN("BLE client disconnected");
 }
 
+// LittleFS follows whatever block number it finds, and leftovers from another firmware
+// can hold a bad one. Reading past the end of flash crashes the chip at every start.
+extern "C" int __real_flash_nrf5x_read(void* dst, uint32_t src, uint32_t len);
+extern "C" int __wrap_flash_nrf5x_read(void* dst, uint32_t src, uint32_t len) {
+  const uint32_t flash_size = NRF_FICR->CODEPAGESIZE * NRF_FICR->CODESIZE;
+  if (src >= flash_size || len > flash_size - src) return -1;
+  return __real_flash_nrf5x_read(dst, src, len);
+}
+
 void NRF52Board::begin() {
   startup_reason = BD_STARTUP_NORMAL;
 
