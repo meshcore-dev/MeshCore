@@ -110,6 +110,16 @@ TEST_F(NoiseFloor, NoReadsWhenDisabled) {
   EXPECT_EQ(0, radio.reads);
 }
 
+TEST_F(NoiseFloor, QuietChannelNearTheStaleValue) {
+  uint8_t buf[1];
+  radio.begin();
+  radio.recvRaw(buf, sizeof(buf));
+  windows(3, -126);
+  EXPECT_EQ(-120, radio.getNoiseFloor());   // clamped
+  radio.level = -106;
+  EXPECT_TRUE(radio.isChannelActive());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
