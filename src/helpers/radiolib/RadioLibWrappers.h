@@ -28,6 +28,7 @@ protected:
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
   virtual void doResetAGC();
+  virtual bool powerChangeStopsRx() const { return false; }
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)

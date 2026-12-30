@@ -51,6 +51,7 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
 #if defined(USE_LR2021)
   idle();
 #endif
+  if (powerChangeStopsRx() && state == STATE_RX) idle();  // so that recvRaw() restarts Rx
   _radio->setOutputPower(dbm);
 }
 
