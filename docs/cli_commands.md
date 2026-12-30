@@ -703,6 +703,8 @@ Refer to the node's manual for the correct settings to use.
 
 **Default:** `0.0`
 
+**Note:** While the node receives valid packets it skips the reset, except for one every hour.
+
 ---
 
 #### Enable or disable Multi-Acks support

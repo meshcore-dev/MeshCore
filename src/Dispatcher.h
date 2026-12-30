@@ -114,6 +114,15 @@ typedef uint32_t  DispatcherAction;
 #define ERR_EVENT_PKT_EXPIRED       (1 << 4)
 #define ERR_EVENT_DIAG1             (1 << 8)    // role-specific error flag
 
+// A receiver that decoded a packet within the last interval doesn't need the periodic AGC reset.
+// One reset still runs every AGC_FORCED_RESET_MILLIS: a receiver stuck at low gain can hear a strong neighbour.
+#ifndef AGC_FORCED_RESET_MILLIS
+  #define AGC_FORCED_RESET_MILLIS   (60*60*1000UL)
+#endif
+inline bool isAGCResetDue(uint32_t now, uint32_t interval, uint32_t last_rx, uint32_t last_reset) {
+  return now - last_rx >= interval || now - last_reset >= AGC_FORCED_RESET_MILLIS;
+}
+
 /**
  * \brief  The low-level task that manages detecting incoming Packets, and the queueing
  *      and scheduling of outbound Packets.
@@ -125,6 +134,7 @@ class Dispatcher {
   unsigned long cad_busy_start;
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
+  uint32_t last_rx_good_time, last_agc_reset_time;
   bool  prev_isrecv_mode;
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
@@ -152,6 +162,7 @@ protected:
     next_tx_time = ms.getMillis();
     cad_busy_start = 0;
     next_floor_calib_time = next_agc_reset_time = 0;
+    last_rx_good_time = last_agc_reset_time = 0;
     _err_flags = 0;
     n_expired = 0;
     radio_nonrx_start = 0;

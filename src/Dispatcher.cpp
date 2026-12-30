@@ -147,7 +147,11 @@ void Dispatcher::loop() {
   }
 
   if (getAGCResetInterval() > 0 && millisHasNowPassed(next_agc_reset_time)) {
-    _radio->resetAGC();
+    uint32_t now = _ms->getMillis();
+    if (isAGCResetDue(now, getAGCResetInterval(), last_rx_good_time, last_agc_reset_time)) {
+      _radio->resetAGC();
+      last_agc_reset_time = now;
+    }
     next_agc_reset_time = futureMillis(getAGCResetInterval());
   }
 
@@ -253,6 +257,7 @@ void Dispatcher::checkRecv() {
     }
     #endif
     logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
+    last_rx_good_time = _ms->getMillis();
 
     if (pkt->isRouteFlood()) {
       n_recv_flood++;
