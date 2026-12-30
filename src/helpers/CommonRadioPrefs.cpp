@@ -129,6 +129,46 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     sprintf(reply, "> %s", isCadEnabled() ? "on" : "off");
     return true;
   }
+  if (strcmp(command, "get cad.calib") == 0) {
+    mesh::CADCalibState st;
+    if (!radio_driver.getCADCalibState(st)) {
+      strcpy(reply, "Error: unsupported");
+    } else if (!isCadEnabled()) {
+      strcpy(reply, "> off");
+    } else if (!st.is_auto) {
+      sprintf(reply, "> manual, detPeak %d", (uint32_t)st.det_peak);
+    } else {
+      sprintf(reply, "> %s, detPeak %d (+%d), ambient %d/%d", st.calibrating ? "calibrating" : "done",
+          (uint32_t)st.det_peak, (uint32_t)st.peak_offset, (uint32_t)st.hits, (uint32_t)st.count);
+    }
+    return true;
+  }
+  if (strcmp(command, "cad.calibrate") == 0) {
+    strcpy(reply, radio_driver.calibrateCAD() ? "OK - calibrating" : "Error: CAD is off, set manually, or unsupported");
+    return true;
+  }
+  if (strcmp(command, "get cad.peak") == 0) {
+    sprintf(reply, "> %d", (uint32_t)getCadDetPeak());
+    return true;
+  }
+  if (strcmp(command, "get cad.min") == 0) {
+    sprintf(reply, "> %d", (uint32_t)getCadDetMin());
+    return true;
+  }
+  bool is_cad_peak = memcmp(command, "set cad.peak ", 13) == 0;
+  if (is_cad_peak || memcmp(command, "set cad.min ", 12) == 0) {
+    const char* val = &command[is_cad_peak ? 13 : 12];
+    int v = atoi(val);
+    if (!looksLikeANumber(val) || v < 0 || v > 254) {   // 255 means 'default' to RadioLib
+      strcpy(reply, "Error, must be 0-254");
+    } else if (!radio_driver.setCADParams(is_cad_peak ? v : getCadDetPeak(), is_cad_peak ? getCadDetMin() : v)) {
+      strcpy(reply, "Error: unsupported");
+    } else {
+      if (is_cad_peak) { setCadDetPeak(v); } else { setCadDetMin(v); }
+      strcpy(reply, "OK");
+    }
+    return true;
+  }
   if (memcmp(command, "set cad ", 8) == 0) {
     setCadEnabled(memcmp(&command[8], "on", 2) == 0);
     strcpy(reply, "OK");

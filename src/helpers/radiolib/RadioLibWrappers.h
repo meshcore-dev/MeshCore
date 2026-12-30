@@ -21,9 +21,20 @@ protected:
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
+  uint8_t _cad_peak_offset;    // in use for LBT
+  uint8_t _cad_probe_offset;   // being tried by the running calibration
+  uint8_t _cad_probe_count, _cad_probe_hits;
+  uint8_t _cad_last_count, _cad_last_hits;
+  uint8_t _cad_det_peak, _cad_det_min;   // manual overrides, 0 = auto
+  bool _cad_calibrating;
+  unsigned long _last_cad_probe;
 
   void idle();
   void startRecv();
+  void startCADCalib();
+  void resetCADCalib();
+  void probeCAD();
+  int16_t scanChannelWithOffset(uint8_t peak_offset);
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
@@ -31,7 +42,7 @@ protected:
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
-    : _radio(&radio), _board(&board), _preamble_sf(0) {
+    : _radio(&radio), _board(&board), _preamble_sf(0), _cad_det_peak(0), _cad_det_min(0) {
     n_recv = n_sent = n_recv_errors = 0;
   }
 
@@ -58,13 +69,20 @@ public:
   virtual float getCurrentRSSI() =0;
   virtual uint8_t getSpreadingFactor() const { return LORA_SF; }
   static uint16_t preambleLengthForSF(uint8_t sf) { return sf <= 8 ? 32 : 16; }
-  void updatePreamble(uint8_t sf) { _preamble_sf = sf; _radio->setPreambleLength(preambleLengthForSF(sf)); }
+  void updatePreamble(uint8_t sf);
   PacketMillis calcMaxPacketMillis(uint8_t sf, float bw, uint8_t cr, uint8_t preambleSymbols);
   virtual int16_t performChannelScan();
+  virtual uint8_t getCADDetPeakBase() const { return 0; }   // 0 = CAD detPeak tuning not supported
+  virtual uint8_t getCADDetPeakStep() const { return 1; }   // calibration step, in the radio's detPeak scale
+
+  bool isCADAutoTuned() const { return getCADDetPeakBase() > 0 && _cad_det_peak == 0 && _cad_det_min == 0; }
+  bool setCADParams(uint8_t det_peak, uint8_t det_min) override;
+  bool calibrateCAD() override;
+  bool getCADCalibState(mesh::CADCalibState& dest) const override;
 
   int getNoiseFloor() const override { return _noise_floor; }
   void triggerNoiseFloorCalibrate(int threshold) override;
-  void setCADEnabled(bool enable) override { _cad_enabled = enable; }
+  void setCADEnabled(bool enable) override;
   void resetAGC() override;
 
   void loop() override;

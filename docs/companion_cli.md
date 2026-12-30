@@ -333,6 +333,35 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 
 ---
 
+#### View or restart CAD calibration
+**Usage:**
+- `get cad.calib`
+- `cad.calibrate`
+
+**Description:** With CAD on, the radio measures how often CAD triggers on an idle channel, and raises `detPeak` above the radio's default (by up to 6, or 12 on LR1110/LR1121/LR2021) when that happens too often. It probes every 2 seconds until the value settles, which takes from about 30 seconds to a few minutes. This happens at boot, when CAD is turned on, when radio params change, and on `cad.calibrate`. After that it re-checks every 30 minutes, starting from the default again. The previous value stays in use until the re-check settles.
+
+`get cad.calib` shows the state, the `detPeak` in use, the offset, and the detections/probes of the last measurement, eg. `> done, detPeak 23 (+2), ambient 3/16`.
+
+**Note:** Not supported on SX127x and ESP-NOW.
+
+---
+
+#### View or change the CAD detection thresholds
+**Usage:**
+- `get cad.peak`
+- `set cad.peak <value>`
+- `get cad.min`
+- `set cad.min <value>`
+
+**Parameters:**
+- `value`: 0-254. Higher is less sensitive. `0` for automatic (`cad.peak`) or the radio's default (`cad.min`).
+
+**Default:** `0`
+
+**Note:** Setting either one to a non-zero value turns automatic calibration off. The scale depends on the radio: at SF8 the default `detPeak` is 21 on SX126x/LLCC68/STM32WL, 55 on LR1110/LR1121 and 58 on LR2021. The default `detMin` is 10, and LR2021 ignores it. Not supported on SX127x and ESP-NOW.
+
+---
+
 #### View or change the AGC Reset Interval
 **Usage:**
 - `get agc.reset.interval`

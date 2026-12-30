@@ -11,6 +11,15 @@
 #define NUM_NOISE_FLOOR_SAMPLES  64
 #define SAMPLING_THRESHOLD  14
 
+// ambient CAD auto-calibration: a short run of CAD probes on the idle channel, raising detPeak
+// from the radio's default so ambient activity (sub-decode-threshold distant traffic, interference) stops tripping LBT.
+// Runs when CAD is enabled, radio params change, or on request. After that only a rare re-check.
+#define CAD_PROBE_INTERVAL     2000   // millis between probes, while calibrating
+#define CAD_RECALIB_INTERVAL  (30*60*1000UL)   // millis between end of calibration and next re-check
+#define CAD_PROBE_WINDOW         16   // probes per evaluation window
+#define CAD_PROBE_RAISE_HITS      5   // >= ~30% ambient detect rate -> desensitize
+#define CAD_PEAK_MAX_STEPS        6   // max detPeak offset, in getCADDetPeakStep() units
+
 static volatile uint8_t state = STATE_IDLE;
 
 // this function is called when a complete packet
@@ -37,10 +46,66 @@ void RadioLibWrapper::begin() {
   _noise_floor = 0;
   _threshold = 0;
   _cad_enabled = false;
+  resetCADCalib();
 
   // start average out some samples
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+}
+
+void RadioLibWrapper::startCADCalib() {
+  _cad_probe_count = _cad_probe_hits = 0;
+  _cad_probe_offset = 0;   // always measure from the default, continuing from last offset would ratchet up
+  _cad_calibrating = true;
+  _last_cad_probe = millis();
+}
+
+void RadioLibWrapper::resetCADCalib() {
+  _cad_peak_offset = 0;
+  _cad_last_count = _cad_last_hits = 0;
+  startCADCalib();
+}
+
+bool RadioLibWrapper::calibrateCAD() {
+  if (!_cad_enabled || !isCADAutoTuned()) return false;
+  resetCADCalib();
+  return true;
+}
+
+bool RadioLibWrapper::setCADParams(uint8_t det_peak, uint8_t det_min) {
+  if (getCADDetPeakBase() == 0) return false;
+  _cad_det_peak = det_peak;
+  _cad_det_min = det_min;
+  resetCADCalib();
+  return true;
+}
+
+bool RadioLibWrapper::getCADCalibState(mesh::CADCalibState& dest) const {
+  uint8_t base = getCADDetPeakBase();
+  if (base == 0) return false;
+  dest.is_auto = isCADAutoTuned();
+  dest.calibrating = _cad_enabled && dest.is_auto && _cad_calibrating;
+  dest.det_peak = _cad_det_peak ? _cad_det_peak : base + _cad_peak_offset;
+  dest.peak_offset = _cad_peak_offset;
+  if (_cad_last_count > 0) {
+    dest.hits = _cad_last_hits; dest.count = _cad_last_count;
+  } else {   // no probe window evaluated yet, report the one in progress
+    dest.hits = _cad_probe_hits; dest.count = _cad_probe_count;
+  }
+  return true;
+}
+
+void RadioLibWrapper::setCADEnabled(bool enable) {
+  if (enable != _cad_enabled) {   // NOTE: Dispatcher calls this periodically
+    _cad_enabled = enable;
+    resetCADCalib();
+  }
+}
+
+void RadioLibWrapper::updatePreamble(uint8_t sf) {
+  _preamble_sf = sf;
+  _radio->setPreambleLength(preambleLengthForSF(sf));
+  resetCADCalib();   // called on every setParams(), old CAD measurements no longer apply
 }
 
 uint32_t RadioLibWrapper::getRngSeed() {
@@ -107,6 +172,49 @@ void RadioLibWrapper::loop() {
     MESH_DEBUG_PRINTLN("RadioLibWrapper: noise_floor = %d", (int)_noise_floor);
     #endif
   }
+
+  if (_cad_enabled && isCADAutoTuned()) {
+    if (_cad_calibrating) {
+      if (state == STATE_RX && millis() - _last_cad_probe >= CAD_PROBE_INTERVAL) probeCAD();
+    } else if (millis() - _last_cad_probe >= CAD_RECALIB_INTERVAL) {
+      startCADCalib();   // LBT keeps current offset until this settles
+    }
+  }
+}
+
+void RadioLibWrapper::probeCAD() {
+  _last_cad_probe = millis();
+  if (isReceivingPacket()) return;
+
+  int16_t result = scanChannelWithOffset(_cad_probe_offset);
+  // CAD-done DIO interrupt sets STATE_INT_READY via setFlag() ISR. Clear it
+  // before restarting RX so recvRaw() doesn't try to read a non-existent packet.
+  state = STATE_IDLE;
+  startRecv();
+
+  if (result == RADIOLIB_LORA_DETECTED || result == RADIOLIB_PREAMBLE_DETECTED) {
+    _cad_probe_hits++;
+  } else if (result != RADIOLIB_CHANNEL_FREE) {
+    return;   // scan error, don't count the sample
+  }
+  _cad_probe_count++;
+
+  uint8_t step = getCADDetPeakStep();
+  bool too_high = _cad_probe_hits >= CAD_PROBE_RAISE_HITS;   // don't wait out the window
+  if (!too_high && _cad_probe_count < CAD_PROBE_WINDOW) return;
+
+  if (too_high && _cad_probe_offset < CAD_PEAK_MAX_STEPS*step) {
+    _cad_probe_offset += step;
+    if (_cad_probe_offset > _cad_peak_offset) _cad_peak_offset = _cad_probe_offset;   // current one is known to be too low
+  } else {
+    _cad_peak_offset = _cad_probe_offset;   // settled
+    _cad_calibrating = false;
+  }
+  MESH_DEBUG_PRINTLN("RadioLibWrapper: CAD ambient %d/%d, detPeak offset = %d%s",
+      (int)_cad_probe_hits, (int)_cad_probe_count, (int)_cad_probe_offset, _cad_calibrating ? "" : " (done)");
+
+  _cad_last_hits = _cad_probe_hits; _cad_last_count = _cad_probe_count;
+  _cad_probe_count = _cad_probe_hits = 0;
 }
 
 void RadioLibWrapper::startRecv() {
@@ -195,6 +303,25 @@ void RadioLibWrapper::onSendFinished() {
 }
 
 int16_t RadioLibWrapper::performChannelScan() {
+  return scanChannelWithOffset(_cad_peak_offset);
+}
+
+int16_t RadioLibWrapper::scanChannelWithOffset(uint8_t peak_offset) {
+  uint8_t peak_base = getCADDetPeakBase();
+  if (peak_base > 0 && (peak_offset > 0 || !isCADAutoTuned())) {
+    ChannelScanConfig_t cfg = {
+      .cad = {
+        .symNum = 0xFF,    // 0xFF -> radio-specific default (RADIOLIB_*_CAD_PARAM_DEFAULT)
+        .detPeak = _cad_det_peak ? _cad_det_peak : (uint8_t)(peak_base + peak_offset),
+        .detMin = _cad_det_min ? _cad_det_min : (uint8_t)0xFF,
+        .exitMode = 0xFF,
+        .timeout = 0,
+        .irqFlags = RADIOLIB_IRQ_CAD_DEFAULT_FLAGS,
+        .irqMask = RADIOLIB_IRQ_CAD_DEFAULT_MASK,
+      },
+    };
+    return _radio->scanChannel(cfg);
+  }
   return _radio->scanChannel();
 }
 

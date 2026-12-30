@@ -24,6 +24,12 @@ public:
   virtual bool isCadEnabled() const = 0;
   virtual void setCadEnabled(bool en) = 0;
 
+  virtual uint8_t getCadDetPeak() const = 0;   // 0 = auto
+  virtual void setCadDetPeak(uint8_t v) = 0;
+
+  virtual uint8_t getCadDetMin() const = 0;    // 0 = radio's default
+  virtual void setCadDetMin(uint8_t v) = 0;
+
   virtual uint8_t getIntThresh() const = 0;
   virtual void setIntThresh(uint8_t t) = 0;
 
