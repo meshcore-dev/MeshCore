@@ -26,7 +26,7 @@ public:
   int reads = 0;
 
   using RadioLibWrapper::RadioLibWrapper;
-  void setParams(float, float, uint8_t, uint8_t) override {}
+  void setParams(float, float, uint8_t sf, uint8_t) override { updatePreamble(sf); }   // as the Custom*Wrapper classes do
   bool isReceivingPacket() override { return false; }
   float getCurrentRSSI() override {
     reads++;
@@ -124,6 +124,14 @@ TEST_F(NoiseFloor, EvenCountTakesTheLowerMedian) {
   windows(1, -90);
   windows(1, -80);
   EXPECT_EQ(-90, radio.getNoiseFloor());
+}
+
+TEST_F(NoiseFloor, RadioChangeClearsTheHistory) {
+  windows(30, -90);
+  radio.setParams(433.175f, 62.5f, 9, 6);
+  windows(1, -70);   // above SAMPLING_THRESHOLD, so the old floor would reject every sample
+  EXPECT_EQ(-70, radio.getNoiseFloor());
+  EXPECT_FALSE(radio.isChannelActive());
 }
 
 }  // namespace
