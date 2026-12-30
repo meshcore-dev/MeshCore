@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RadioLib.h>
+#include "PaCalibration.h"
 #include "MeshCore.h"
 
 class CustomLR1121 : public LR1121 {
@@ -18,7 +19,7 @@ class CustomLR1121 : public LR1121 {
     int16_t begin(float freq = 434.0, float bw = 125.0, uint8_t sf = 9, uint8_t cr = 7,
                   uint8_t syncWord = RADIOLIB_LR11X0_LORA_SYNC_WORD_PRIVATE, int8_t power = 10,
                   uint16_t preambleLength = 8, float tcxoVoltage = 1.6) {
-      int16_t state = LR1121::begin(freq, bw, sf, cr, syncWord, power, preambleLength,
+      int16_t state = LR1121::begin(freq, bw, sf, cr, syncWord, radioDriveDbm(power), preambleLength,
                                     tcxoVoltage);
       // RadioLib begin() defaults to LDO; use the LR1121 DC/DC regulator.
       if (state == RADIOLIB_ERR_NONE) state = setRegulatorDCDC();
@@ -40,6 +41,13 @@ class CustomLR1121 : public LR1121 {
     
     using LR1121::setOutputPower;
     using LR1121::setFrequency;
+
+#if defined(HAS_PA_MAPPING) && defined(LR1121_FORCE_HP_PA)
+    int16_t checkOutputPower(int8_t power, int8_t* clipped) override {
+      return LR1121::checkOutputPower(power, clipped, true);
+    }
+    using LR1121::checkOutputPower;
+#endif
 
     int16_t setOutputPower(int8_t power) override {
 #ifdef LR1121_FORCE_HP_PA

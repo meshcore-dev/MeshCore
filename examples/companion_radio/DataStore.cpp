@@ -195,8 +195,13 @@ void DataStore::loadPrefs(NodePrefs& prefs) {
   if (_fs->exists("/prefs.json")) {
     File file = openRead(_fs, "/prefs.json");
     if (file) {
-      prefs.loadSerial(file);   // new Serial prefs
+      const bool loaded = prefs.loadSerial(file);
       file.close();
+#ifdef HAS_PA_MAPPING
+      if (loaded && prefs.getRadioPrefs()->migrateTxPower()) savePrefs(prefs);
+#else
+      (void)loaded;
+#endif
     }
   } else if (_fs->exists("/new_prefs")) {
     loadPrefsInt("/new_prefs", prefs);
@@ -222,7 +227,12 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
     file.read((uint8_t *)&_prefs._client_repeat, sizeof(_prefs._client_repeat));             // 62
     file.read((uint8_t *)&_prefs.manual_add_contacts, sizeof(_prefs.manual_add_contacts)); // 63
     file.read((uint8_t *)&_prefs.bw, sizeof(_prefs.bw));                                   // 64
+#ifdef HAS_PA_MAPPING
+    int8_t drive;
+    if (file.read((uint8_t*)&drive, 1) == 1) _prefs.tx_power_dbm = legacyTxPower(drive, false);
+#else
     file.read((uint8_t *)&_prefs.tx_power_dbm, sizeof(_prefs.tx_power_dbm));               // 68
+#endif
     file.read((uint8_t *)&_prefs.telemetry_mode_base, sizeof(_prefs.telemetry_mode_base)); // 69
     file.read((uint8_t *)&_prefs.telemetry_mode_loc, sizeof(_prefs.telemetry_mode_loc));   // 70
     file.read((uint8_t *)&_prefs.telemetry_mode_env, sizeof(_prefs.telemetry_mode_env));   // 71

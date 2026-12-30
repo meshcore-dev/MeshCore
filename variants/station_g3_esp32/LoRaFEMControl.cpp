@@ -69,11 +69,3 @@ bool LoRaFEMControl::canControlLNA() const {
   return false;
 #endif
 }
-
-bool LoRaFEMControl::canControlPAGain() const {
-#ifdef P_PA1_EN
-  return true;
-#else
-  return false;
-#endif
-}
