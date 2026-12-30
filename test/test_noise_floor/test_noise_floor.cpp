@@ -120,6 +120,12 @@ TEST_F(NoiseFloor, QuietChannelNearTheStaleValue) {
   EXPECT_TRUE(radio.isChannelActive());
 }
 
+TEST_F(NoiseFloor, EvenCountTakesTheLowerMedian) {
+  windows(1, -90);
+  windows(1, -80);
+  EXPECT_EQ(-90, radio.getNoiseFloor());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

@@ -116,7 +116,7 @@ void RadioLibWrapper::loop() {
         while (j > 0 && sorted[j - 1] > _floor_ring[i]) { sorted[j] = sorted[j - 1]; j--; }
         sorted[j] = _floor_ring[i];
       }
-      _noise_floor = sorted[_floor_ring_n / 2];
+      _noise_floor = sorted[(_floor_ring_n - 1) / 2];
     }
     _floor_sample_sum = 0;
 
