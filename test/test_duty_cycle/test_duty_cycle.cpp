@@ -34,8 +34,10 @@ struct FakeRadio : public mesh::Radio {
 
 struct TestNode : public mesh::Dispatcher {
   float af;
+  uint8_t reserve = 10;
   TestNode(FakeRadio& r, FakeClock& c, mesh::PacketManager& m, float af) : Dispatcher(r, c, m), af(af) { }
   float getAirtimeBudgetFactor() const override { return af; }
+  uint8_t getTxReservePercent() const override { return reserve; }
   mesh::DispatcherAction onRecvPacket(mesh::Packet*) override { return ACTION_RELEASE; }
 };
 
@@ -90,6 +92,45 @@ TEST(DutyCycle, MillisWrap) {
 TEST(DutyCycle, ZeroFactorIsUnlimited) {
   auto sent = saturate(0.0f, 0, HOUR);
   EXPECT_GT(sent.size() * AIRTIME, HOUR * 8 / 10);
+}
+
+// Overload with flood forwards, then send one packet of our own. Is it sent within 10 seconds?
+static bool ownPacketGetsOut(uint8_t reserve) {
+  FakeClock clock;
+  FakeRadio radio(clock);
+  StaticPoolPacketManager mgr(8);
+  TestNode node(radio, clock, mgr, 9.0f);
+  node.reserve = reserve;
+  node.begin();
+
+  auto run = [&](uint32_t duration, bool forwards) {
+    for (uint32_t t = 0; t < duration; t += 100) {
+      if (forwards && mgr.getOutboundTotal() == 0) {
+        mesh::Packet* pkt = node.obtainNewPacket();
+        if (pkt) {
+          pkt->header = ROUTE_TYPE_FLOOD;
+          pkt->path_len = 1;   // has come through another node
+          node.sendPacket(pkt, 1);
+        }
+      }
+      node.loop();
+      clock.now += 100;
+    }
+  };
+  run(HOUR / 2, true);
+  run(2 * 60000, false);   // let queued forwards expire
+  size_t before = radio.sent.size();
+
+  mesh::Packet* own = node.obtainNewPacket();
+  own->header = ROUTE_TYPE_FLOOD;
+  node.sendPacket(own, 1);
+  run(10000, false);
+  return radio.sent.size() == before + 1;
+}
+
+TEST(DutyCycle, ReserveKeepsRoomForOwnPackets) {
+  EXPECT_TRUE(ownPacketGetsOut(10));
+  EXPECT_FALSE(ownPacketGetsOut(0));
 }
 
 int main(int argc, char **argv) {

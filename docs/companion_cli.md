@@ -290,6 +290,20 @@ The limit applies to the airtime sent in the last hour. A node that uses all of 
 
 ---
 
+#### View or change the duty cycle reserve
+**Usage:**
+- `get dutycycle.reserve`
+- `set dutycycle.reserve <value>`
+
+**Parameters:**
+- `value`: Percentage of the duty cycle limit (0-50)
+
+**Default:** `10`
+
+Flood packets forwarded for other nodes can't use this part of the limit. It stays free for the node's own packets, such as ACKs, replies and adverts, and for direct packets. A higher value means fewer forwarded packets on a busy node. It has no effect with `set dutycycle 100`.
+
+---
+
 #### View or change the airtime factor (duty cycle limit)
 > **Deprecated** as of firmware v1.15.0. Use [`get/set dutycycle`](#view-or-change-the-duty-cycle-limit) instead.
 
