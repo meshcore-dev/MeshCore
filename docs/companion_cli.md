@@ -369,7 +369,7 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
   - `2`: 3 Byte hash size (16,777,216 unique ids)[21 max flood]
   - `3`: DO NOT USE (Reserved) 
 
-**Default:** `0`
+**Default:** `0` (or `DEFAULT_PATH_HASH_MODE` build flag)
 
 **Note:** the 'path.hash.mode' sets the low-level ID/hash encoding size used when the repeater adverts. This setting has no impact on what packet ID/hash size this repeater forwards, all sizes should be forwarded on firmware >= 1.14. This feature was added in firmware 1.14
 #### View or change the retransmit delay factor for flood traffic
