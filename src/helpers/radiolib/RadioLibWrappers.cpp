@@ -71,9 +71,9 @@ void RadioLibWrapper::doResetAGC() {
   _radio->sleep();  // warm sleep to reset analog frontend
 }
 
-void RadioLibWrapper::resetAGC() {
+bool RadioLibWrapper::resetAGC() {
   // make sure we're not mid-receive of packet!
-  if ((state & STATE_INT_READY) != 0 || isReceivingPacket()) return;
+  if ((state & STATE_INT_READY) != 0 || isReceivingPacket()) return false;
 
   doResetAGC();
   state = STATE_IDLE;   // trigger a startReceive()
@@ -85,6 +85,7 @@ void RadioLibWrapper::resetAGC() {
   _noise_floor = 0;
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+  return true;
 }
 
 void RadioLibWrapper::loop() {

@@ -66,7 +66,7 @@ class TestRadio : public mesh::Radio {
 public:
   bool startSendRaw(const uint8_t*, uint16_t) override { return true; }
   bool isSendComplete() override { return send_complete; }
-  void resetAGC() override { agc_resets++; }  // must never be called: the modem no longer resets AGC
+  bool resetAGC() override { agc_resets++; return true; }  // must never be called: the modem no longer resets AGC
 
   bool send_complete = true;
   int agc_resets = 0;

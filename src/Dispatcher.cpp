@@ -147,10 +147,10 @@ void Dispatcher::loop() {
   }
 
   if (getAGCResetInterval() > 0 && millisHasNowPassed(next_agc_reset_time)) {
+    checkRecv();   // a waiting packet blocks the reset; a sleeping node always wakes up with one
     uint32_t now = _ms->getMillis();
     if (isAGCResetDue(now, getAGCResetInterval(), last_rx_good_time, last_agc_reset_time)) {
-      _radio->resetAGC();
-      last_agc_reset_time = now;
+      if (_radio->resetAGC()) last_agc_reset_time = now;   // else retry after the next interval
     }
     next_agc_reset_time = futureMillis(getAGCResetInterval());
   }

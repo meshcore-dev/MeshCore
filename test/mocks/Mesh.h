@@ -13,7 +13,7 @@ public:
   virtual bool isSendComplete() { return true; }
   virtual void onSendFinished() {}
   virtual int16_t getNoiseFloor() { return -120; }
-  virtual void resetAGC() {}
+  virtual bool resetAGC() { return true; }
 };
 
 class MainBoard {
