@@ -55,7 +55,7 @@ void AutoDiscoverRTCClock::begin(TwoWire& wire) {
 
 #if defined(NRF52_PLATFORM) && ENV_PIN_SDA && ENV_PIN_SCL
   // An external RTC can be on the sensor bus. sensors.begin() starts that bus after this probe.
-  // ponytail: nRF52 only. Some ESP32 targets use the same pins for ENV_PIN_* and Wire.
+  // nRF52 only. Some ESP32 targets use the same pins for ENV_PIN_* and Wire.
   // Add ESP32 when those targets are tested.
   if (&wire != &Wire1) {
     Wire1.setPins(ENV_PIN_SDA, ENV_PIN_SCL);
