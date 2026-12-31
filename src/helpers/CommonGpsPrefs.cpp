@@ -8,7 +8,7 @@ bool CommonGpsPrefs::setGpsEnabled(SensorManager& sensors, bool enabled) {
   LocationProvider* location = sensors.getLocationProvider();
   if (location == nullptr) return false;
   location->setGpsOn(enabled);
-  setGpsEnabled(enabled);
+  this->setGpsEnabled(enabled);
   return true;
 }
 
@@ -16,7 +16,7 @@ bool CommonGpsPrefs::setGpsPeriod(SensorManager& sensors, uint32_t seconds) {
   LocationProvider* location = sensors.getLocationProvider();
   if (location == nullptr) return false;
   location->setGpsPeriod(seconds);
-  setGpsPeriod(seconds);
+  this->setGpsPeriod(seconds);
   return true;
 }
 
