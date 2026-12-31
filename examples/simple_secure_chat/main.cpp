@@ -536,6 +536,7 @@ public:
         command[len] = 0;
       }
       Serial.print(c);
+      if (c == '\r') break;
     }
     if (len == sizeof(command)-1) {  // buffer full: treat as a completed line
       command[sizeof(command)-2] = '\r';  // place end-of-line marker inside the buffer
