@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <helpers/sensors/NmeaGpsDriver.h>
 #include "target.h"
 
 XiaoS3WIOBoard board;
@@ -14,7 +15,10 @@ WRAPPER_CLASS radio_driver(radio, board);
 
 ESP32RTCClock fallback_clock;
 AutoDiscoverRTCClock rtc_clock(fallback_clock);
-EnvironmentSensorManager sensors;
+
+static NmeaGpsDriver gps_driver(Serial1, D7, D6, -1, -1, nullptr, HIGH, LOW, 9600);
+MicroNMEALocationProvider nmea(gps_driver, &rtc_clock);
+EnvironmentSensorManager sensors(nmea);
 
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display;
@@ -40,4 +44,3 @@ mesh::LocalIdentity radio_new_identity() {
   RadioNoiseListener rng(radio);
   return mesh::LocalIdentity(&rng);  // create new random identity
 }
-
