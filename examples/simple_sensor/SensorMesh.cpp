@@ -885,7 +885,7 @@ SensorMesh::SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Millise
 {
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
-  last_read_time = 0;
+  next_sensor_read = 0;
   num_alert_tasks = 0;
   set_radio_at = revert_radio_at = 0;
   recv_pkt_region = NULL;
@@ -1123,8 +1123,8 @@ void SensorMesh::loop() {
     MESH_DEBUG_PRINTLN("Radio params restored");
   }
 
-  uint32_t curr = getRTCClock()->getCurrentTime();
-  if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
+  if (millisHasNowPassed(next_sensor_read)) {
+    uint32_t curr = getRTCClock()->getCurrentTime();
     telemetry.reset();
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
     // query other sensors -- target specific
@@ -1170,7 +1170,7 @@ void SensorMesh::loop() {
 
     onSensorDataRead();
 
-    last_read_time = curr;
+    next_sensor_read = futureMillis(SENSOR_READ_INTERVAL_SECS * 1000);
   }
 
   // check the alert send queue
