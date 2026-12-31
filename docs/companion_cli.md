@@ -456,6 +456,8 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 **Parameters:**
 - `value`: `0` (disable) or `1` (enable)
 
+**Note:** Takes effect immediately. Over WiFi, disabling it drops the connection before the reply is sent.
+
 ---
 
 #### Set SSID

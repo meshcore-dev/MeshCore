@@ -6,6 +6,15 @@ void SerialWifiInterface::begin(int port) {
   server.begin(port);
 }
 
+void SerialWifiInterface::end() {
+  disable();
+  client.stop();
+  server.end();
+  deviceConnected = false;
+  clearBuffers();
+  resetReceivedFrameHeader();
+}
+
 // ---------- public methods
 void SerialWifiInterface::enable() { 
   if (_isEnabled) return;

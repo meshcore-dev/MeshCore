@@ -2202,7 +2202,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   if (memcmp(command, "set wifi.enabled ", 17) == 0) {
     _prefs.wifi_enabled = atoi(&command[17]) ? 1 : 0;
     savePrefs();
-    sprintf(reply, "> wifi.enabled is now %d (reboot to apply)", _prefs.wifi_enabled);
+    sprintf(reply, "> wifi.enabled is now %d", _prefs.wifi_enabled);
     return true;
   }
   if (strcmp(command, "get wifi.enabled") == 0) {

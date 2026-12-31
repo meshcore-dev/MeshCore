@@ -129,7 +129,68 @@ void halt() {
   char wifi_ssid[33] = WIFI_SSID;   // replaced by stored prefs at boot, if set
   char wifi_pwd[64] = WIFI_PWD;
   bool wifi_was_connected = false;
-  bool wifi_enabled = false;   // set at boot from prefs; false also when the effective SSID is blank
+  bool wifi_enabled = false;   // last applied value of the wifi.enabled pref
+
+static void startWifi() {
+  // use wifi ssid and password from prefs if ssid is not empty, otherwise use the build flag defaults
+  if (the_mesh.getNodePrefs()->wifi_ssid[0]) {
+    strcpy(wifi_ssid, the_mesh.getNodePrefs()->wifi_ssid);
+    strcpy(wifi_pwd, the_mesh.getNodePrefs()->wifi_pwd);
+  }
+  if (!wifi_ssid[0]) {
+    WIFI_DEBUG_PRINTLN("no ssid, not starting");
+    return;
+  }
+
+#if defined(ESP32)
+  board.setInhibitSleep(true);   // prevent sleep when WiFi is active
+  WiFi.setAutoReconnect(true);
+
+  static bool events_registered = false;
+  if (!events_registered) {
+    events_registered = true;
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info){
+        if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+            WIFI_DEBUG_PRINTLN("WiFi disconnected (reason=%s). Flagging for reconnect...",
+              WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason));
+            wifi_needs_reconnect = true;
+        } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+            WIFI_DEBUG_PRINTLN("WiFi connected successfully!");
+            wifi_needs_reconnect = false;
+        }
+    });
+  }
+#endif
+
+  WIFI_DEBUG_PRINTLN("connecting to %s", wifi_ssid);
+  wifi_needs_reconnect = false;
+
+#if defined(RP2040_PLATFORM)
+  // the join itself blocks inside the core (CYW43::begin busy-waits for the
+  // association), so every attempt stalls the mesh loop. beginNoBlock() only skips the
+  // extra DHCP wait. Give the first connect a full window, then bound the retries below.
+  WiFi.beginNoBlock(wifi_ssid, wifi_pwd);
+  last_wifi_reconnect_attempt = millis();   // let DHCP finish before the poll can retry
+#else
+  WiFi.begin(wifi_ssid, wifi_pwd);
+#endif
+  wifi_interface.begin(TCP_PORT);
+  interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
+  if (interface_manager.isEnabled()) wifi_interface.enable();   // started after boot
+}
+
+static void stopWifi() {
+  if (!interface_manager.removeInterface(&wifi_interface)) return;   // wasn't started
+
+  WIFI_DEBUG_PRINTLN("stopping");
+  wifi_interface.end();
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  wifi_was_connected = false;
+#if defined(ESP32)
+  board.setInhibitSleep(false);
+#endif
+}
 #endif
 
 #if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
@@ -222,46 +283,8 @@ void setup() {
 
 // add wifi interface
 #ifdef ENABLE_WIFI_INTERFACE
-  // use wifi ssid and password from prefs if ssid is not empty, otherwise use the build flag defaults
-  if (the_mesh.getNodePrefs()->wifi_ssid[0]) {
-    strcpy(wifi_ssid, the_mesh.getNodePrefs()->wifi_ssid);
-    strcpy(wifi_pwd, the_mesh.getNodePrefs()->wifi_pwd);
-  }
-  // only start wifi if enabled and ssid is not empty
   wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled;
-  if (wifi_enabled && wifi_ssid[0]) {
-#if defined(ESP32)
-    board.setInhibitSleep(true);   // prevent sleep when WiFi is active
-    WiFi.setAutoReconnect(true);
-
-    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info){
-        if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-            WIFI_DEBUG_PRINTLN("WiFi disconnected (reason=%s). Flagging for reconnect...",
-              WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason));
-            wifi_needs_reconnect = true;
-        } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
-            WIFI_DEBUG_PRINTLN("WiFi connected successfully!");
-            wifi_needs_reconnect = false;
-        }
-    });
-#endif
-
-    WIFI_DEBUG_PRINTLN("connecting to %s", wifi_ssid);
-
-#if defined(RP2040_PLATFORM)
-    // the join itself blocks inside the core (CYW43::begin busy-waits for the
-    // association), so every attempt stalls the mesh loop. beginNoBlock() only skips the
-    // extra DHCP wait. Give the first connect a full window, then bound the retries below.
-    WiFi.beginNoBlock(wifi_ssid, wifi_pwd);
-    last_wifi_reconnect_attempt = millis();   // let DHCP finish before the poll can retry
-#else
-    WiFi.begin(wifi_ssid, wifi_pwd);
-#endif
-    wifi_interface.begin(TCP_PORT);
-    interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
-  } else {
-    WIFI_DEBUG_PRINTLN("wifi disabled");
-  }
+  if (wifi_enabled) startWifi();
 #endif
 
 // add usb interface
@@ -370,6 +393,13 @@ void loop() {
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
+  // apply wifi.enabled when it is changed from the UI or CLI
+  bool want_wifi = the_mesh.getNodePrefs()->wifi_enabled != 0;
+  if (want_wifi != wifi_enabled) {
+    wifi_enabled = want_wifi;
+    if (wifi_enabled) startWifi(); else stopWifi();
+  }
+
   if (wifi_enabled) {
     // RP2040 has no WiFi event callbacks, so poll the link state instead
   #if defined(RP2040_PLATFORM)

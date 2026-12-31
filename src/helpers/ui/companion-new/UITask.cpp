@@ -129,6 +129,9 @@ class HomeScreen : public UIScreen {
 #ifdef BLE_PIN_CODE
     BLUETOOTH,
 #endif
+#ifdef ENABLE_WIFI_INTERFACE
+    WIFI,
+#endif
     ADVERT,
 #if ENV_INCLUDE_GPS == 1
     GPS,
@@ -493,6 +496,28 @@ public:
       display.setTextSize(1);
       display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
 #endif
+#ifdef ENABLE_WIFI_INTERFACE
+    } else if (_page == HomePage::WIFI) {
+      const char* ssid = _node_prefs->getWifiSSID();
+      bool connected = WiFi.status() == WL_CONNECTED;
+      display.setColor(UIColor::primary_txt);
+      display.setTextSize(1);
+      display.drawTextLeftAlign(0, 20, _node_prefs->wifi_enabled ? "WiFi: on" : "WiFi: off");
+      snprintf(tmp, sizeof(tmp), "SSID: %s", ssid[0] ? ssid : "(not set)");
+      display.drawTextEllipsized(0, 31, display.width(), tmp);
+      if (_node_prefs->wifi_enabled && ssid[0]) {
+        if (connected) {
+          IPAddress ip = WiFi.localIP();
+          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+        } else {
+          strcpy(tmp, "connecting...");
+        }
+        display.drawTextLeftAlign(0, 42, tmp);
+      }
+      display.setColor(UIColor::secondary_txt);
+      display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
+      if (_node_prefs->wifi_enabled && ssid[0] && !connected) return 1000;   // show the IP soon after joining
+#endif
     } else if (_page == HomePage::ADVERT) {
       display.setColor(UIColor::corp_blue);
       display.drawXbm((display.width() - 32) / 2, 18, advert_icon, 32, 32);
@@ -714,6 +739,12 @@ public:
       } else {
         _task->enableBluetooth();
       }
+      return true;
+    }
+#endif
+#ifdef ENABLE_WIFI_INTERFACE
+    if (c == KEY_ENTER && _page == HomePage::WIFI) {
+      _task->toggleWifi();
       return true;
     }
 #endif
@@ -1381,6 +1412,16 @@ void UITask::toggleGPS() {
     }
   }
 }
+
+#ifdef ENABLE_WIFI_INTERFACE
+void UITask::toggleWifi() {
+  _node_prefs->wifi_enabled = !_node_prefs->wifi_enabled;   // applied by main loop()
+  the_mesh->savePrefs();
+  notify(UIEventType::ack);
+  showAlert(_node_prefs->wifi_enabled ? "WiFi: ON" : "WiFi: OFF", 800);
+  _next_refresh = 0;
+}
+#endif
 
 void UITask::triggerGPS() {
   LocationProvider* location = _sensors != NULL ? _sensors->getLocationProvider() : NULL;
