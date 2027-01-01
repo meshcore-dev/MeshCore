@@ -181,6 +181,7 @@ class KissModem {
 
   RadioConfig _config;
   bool _signal_report_enabled;
+  bool _sensors_initialized;
   FemOp _fem_ops[KISS_FEM_OP_QUEUE_DEPTH];
   uint8_t _fem_op_head;
   uint8_t _fem_op_count;
@@ -268,6 +269,7 @@ public:
     _setRxBoostedGainCallback = set_cb;
     _getRxBoostedGainCallback = get_cb;
   }
+  void setSensorsInitialized() { _sensors_initialized = true; }
 
   void onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len);
   bool isTxBusy() const { return _tx_state != TX_IDLE; }
