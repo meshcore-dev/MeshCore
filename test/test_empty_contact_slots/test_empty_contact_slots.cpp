@@ -80,6 +80,7 @@ public:
   mesh::Packet* removeOutboundByIdx(int) override { return nullptr; }
   void queueInbound(mesh::Packet*, uint32_t) override {}
   mesh::Packet* getNextInbound(uint32_t) override { return nullptr; }
+  int getInboundTotal() const override { return 0; }
 };
 
 class DummyMeshTables : public mesh::MeshTables {
