@@ -15,11 +15,13 @@ class FakeRadio : public PhysicalLayer {
 public:
   bool powerChangeLeavesRx = false;
   bool in_rx = false, in_tx = false;
+  int last_power = 0;
 
   int16_t standby() override { in_rx = in_tx = false; return RADIOLIB_ERR_NONE; }
   int16_t startReceive() override { standby(); in_rx = true; return RADIOLIB_ERR_NONE; }
   int16_t startTransmit(uint8_t*, size_t) override { standby(); in_tx = true; return RADIOLIB_ERR_NONE; }
-  int16_t setOutputPower(int8_t) override {
+  int16_t setOutputPower(int8_t dbm) override {
+    last_power = dbm;
     if (powerChangeLeavesRx) standby();   // what RadioLib does on SX127x
     return RADIOLIB_ERR_NONE;
   }
@@ -80,6 +82,7 @@ TEST(RadioLibWrapperTxPower, OtherRadiosStayInRx) {
 
 TEST(RadioLibWrapperTxPower, PowerChangeDoesNotStopTransmit) {
   FakeRadio radio;
+  radio.powerChangeLeavesRx = true;
   FakeBoard board;
   StopsRxWrapper wrapper(radio, board);
   uint8_t buf[8] = {};
@@ -87,8 +90,18 @@ TEST(RadioLibWrapperTxPower, PowerChangeDoesNotStopTransmit) {
   wrapper.begin();
   ASSERT_TRUE(wrapper.startSendRaw(buf, sizeof(buf)));
 
+  wrapper.setTxPower(12);
+  EXPECT_TRUE(radio.in_tx);
+  setFlag();  // TX interrupt arrived, but finishTransmit has yet to run
   wrapper.setTxPower(14);
   EXPECT_TRUE(radio.in_tx);
+  EXPECT_EQ(0, radio.last_power);
+
+  ASSERT_TRUE(wrapper.isSendComplete());
+  wrapper.onSendFinished();
+  EXPECT_EQ(14, radio.last_power);
+  wrapper.recvRaw(buf, sizeof(buf));
+  EXPECT_TRUE(radio.in_rx);
 }
 
 int main(int argc, char** argv) {

@@ -30,6 +30,10 @@ protected:
   virtual void doResetAGC();
   virtual bool powerChangeStopsRx() const { return false; }
 
+private:
+  bool tx_power_pending = false;
+  int8_t pending_tx_power = 0;
+
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
     : _radio(&radio), _board(&board), _preamble_sf(0) {
