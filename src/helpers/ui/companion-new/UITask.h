@@ -130,6 +130,9 @@ public:
   }
 
   void toggleBuzzer();
+#ifdef ENABLE_WIFI_INTERFACE
+  void toggleWifi();
+#endif
   bool getGPSState();
   void toggleGPS();
   void triggerGPS();
