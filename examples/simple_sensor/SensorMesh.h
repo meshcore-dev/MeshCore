@@ -153,7 +153,7 @@ private:
   RegionEntry* recv_pkt_region;
   RegionEntry* load_stack[8];
   TransportKey default_scope;
-  uint32_t last_read_time;
+  unsigned long next_sensor_read;
   int matching_peer_indexes[MAX_SEARCH_RESULTS];
   int num_alert_tasks;
   Trigger* alert_tasks[MAX_CONCURRENT_ALERTS];
