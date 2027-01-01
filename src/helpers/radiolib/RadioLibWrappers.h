@@ -20,6 +20,9 @@ protected:
   bool _cad_enabled;
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
+  static const uint8_t NOISE_FLOOR_RING = 30;   // window means kept for the median (one per 2 s = 60 s)
+  int8_t _floor_ring[NOISE_FLOOR_RING];
+  uint8_t _floor_ring_idx, _floor_ring_n;
   uint8_t _preamble_sf;
   static volatile uint8_t state;
 
@@ -33,6 +36,7 @@ protected:
 
   void idle();
   void startRecv();
+  void clearNoiseFloor();
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
@@ -67,7 +71,8 @@ public:
   virtual float getCurrentRSSI() =0;
   virtual uint8_t getSpreadingFactor() const { return LORA_SF; }
   static uint16_t preambleLengthForSF(uint8_t sf) { return sf <= 8 ? 32 : 16; }
-  void updatePreamble(uint8_t sf) { _preamble_sf = sf; _radio->setPreambleLength(preambleLengthForSF(sf)); }
+  // every setParams() calls this after a change; the noise floor of the old frequency/bandwidth is no longer valid
+  void updatePreamble(uint8_t sf) { _preamble_sf = sf; _radio->setPreambleLength(preambleLengthForSF(sf)); clearNoiseFloor(); }
   PacketMillis calcMaxPacketMillis(uint8_t sf, float bw, uint8_t cr, uint8_t preambleSymbols);
   virtual int16_t performChannelScan();
 

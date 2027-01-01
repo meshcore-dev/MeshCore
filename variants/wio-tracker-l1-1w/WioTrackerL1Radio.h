@@ -137,6 +137,7 @@ public:
         _lora.setPreambleLength(preamble) != RADIOLIB_ERR_NONE) return;
 
     _preamble_sf = sf;
+    clearNoiseFloor();
     PacketMillis pm = calcMaxPacketMillis(sf, bw, cr, preamble);
     _lora.setPreambleMillis(pm.preambleMillis);
     _lora.setMaxPayloadMillis(pm.payloadMillis);

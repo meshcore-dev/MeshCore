@@ -27,13 +27,17 @@ void RadioLibWrapper::begin() {
     setFlag(); // LoRa packet is already received
   }
 
-  _noise_floor = 0;
   _threshold = 0;
   _cad_enabled = false;
 
-  // start average out some samples
+  clearNoiseFloor();
+}
+
+void RadioLibWrapper::clearNoiseFloor() {
+  _noise_floor = 0;
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+  _floor_ring_idx = _floor_ring_n = 0;
 }
 
 uint32_t RadioLibWrapper::getRngSeed() {
@@ -75,24 +79,37 @@ void RadioLibWrapper::resetAGC() {
   // Without this, a stuck _noise_floor of -120 makes the sampling threshold
   // too low (-106) to accept normal samples (~-105), self-reinforcing the
   // stuck value even after the receiver has recovered.
-  _noise_floor = 0;
-  _num_floor_samples = 0;
-  _floor_sample_sum = 0;
+  clearNoiseFloor();
 }
 
 void RadioLibWrapper::loop() {
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
     if (!isReceivingPacket()) {
       int rssi = getCurrentRSSI();
-      if (rssi < _noise_floor + SAMPLING_THRESHOLD) {  // only consider samples below current floor + sampling THRESHOLD
+      // SX126x reports -127 until the RSSI register updates after startReceive()/TX: stale, not a quiet channel
+      if (rssi > -127 && rssi < _noise_floor + SAMPLING_THRESHOLD) {  // only consider samples below current floor + sampling THRESHOLD
         _num_floor_samples++;
         _floor_sample_sum += rssi;
       }
     }
   } else if (_num_floor_samples >= NUM_NOISE_FLOOR_SAMPLES && _floor_sample_sum != 0) {
-    _noise_floor = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
-    if (_noise_floor < -120) {
-      _noise_floor = -120;    // clamp to lower bound of -120dBi
+    int mean = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
+    if (mean < -120) mean = -120;    // clamp to lower bound of -120dBi
+    if (_noise_floor == 0) {
+      // first window after begin()/resetAGC(): AGC is still settling, so keep it out of the ring
+      _noise_floor = mean;
+    } else {
+      // floor = median of the last window means, so a short interferer does not raise the floor to itself
+      _floor_ring[_floor_ring_idx] = mean;
+      _floor_ring_idx = (_floor_ring_idx + 1) % NOISE_FLOOR_RING;
+      if (_floor_ring_n < NOISE_FLOOR_RING) _floor_ring_n++;
+      int8_t sorted[NOISE_FLOOR_RING];
+      for (uint8_t i = 0; i < _floor_ring_n; i++) {   // insertion sort
+        uint8_t j = i;
+        while (j > 0 && sorted[j - 1] > _floor_ring[i]) { sorted[j] = sorted[j - 1]; j--; }
+        sorted[j] = _floor_ring[i];
+      }
+      _noise_floor = sorted[(_floor_ring_n - 1) / 2];
     }
     _floor_sample_sum = 0;
 
@@ -193,7 +210,13 @@ int16_t RadioLibWrapper::performChannelScan() {
 
 bool RadioLibWrapper::isChannelActive() {
   // int.thresh: RSSI-based interference detection (relative to noise floor)
-  if (_threshold != 0 && getCurrentRSSI() > _noise_floor + _threshold) return true;
+  // one read can land in a dip of the interferer, so any of three reads marks the channel busy
+  if (_threshold != 0) {
+    for (int i = 0; i < 3; i++) {
+      if (i > 0) delay(4);
+      if (getCurrentRSSI() > _noise_floor + _threshold) return true;
+    }
+  }
 
   // cad: hardware channel activity detection
   if (_cad_enabled) {
