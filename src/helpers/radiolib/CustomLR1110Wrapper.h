@@ -28,6 +28,7 @@ public:
   bool isReceivingPacket() override {
     return ((CustomLR1110 *)_radio)->isReceiving();
   }
+  bool isRxDonePending() override { return ((CustomLR1110 *)_radio)->isIrqLineHigh(); }
   float getCurrentRSSI() override {
     float rssi = -110;
     ((CustomLR1110 *)_radio)->getRssiInst(&rssi);
