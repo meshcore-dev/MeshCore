@@ -161,12 +161,15 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
   _board->onBeforeTransmit();
-  int err = _radio->startTransmit((uint8_t *) bytes, len);
+  int err = _radio->standby();   // SX126x: RX and TX share one buffer: stop receiving, or a packet coming in can overwrite the start of this one
+  if (err == RADIOLIB_ERR_NONE) {
+    err = _radio->startTransmit((uint8_t *) bytes, len);
+  }
   if (err == RADIOLIB_ERR_NONE) {
     state = STATE_TX_WAIT;
     return true;
   }
-  MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startTransmit(%d)", err);
+  MESH_DEBUG_PRINTLN("RadioLibWrapper: error: standby/startTransmit(%d)", err);
   idle();   // trigger another startRecv()
   _board->onAfterTransmit();
   return false;
