@@ -170,6 +170,13 @@ protected:
   bool getContactForSave(uint32_t idx, ContactInfo& contact) override { return getContactByIdx(idx, contact); }
   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
+  bool onNonceLoaded(const uint8_t* pub_key_prefix, uint16_t nonce) override { return applyLoadedNonce(pub_key_prefix, nonce); }
+  bool getNonceForSave(int idx, uint8_t* pub_key_prefix, uint16_t* nonce) override { return getNonceEntry(idx, pub_key_prefix, nonce); }
+  bool isNonceInRAM(const uint8_t* pub_key_prefix) override { return hasNonceEntry(pub_key_prefix); }
+  bool onSessionKeyLoaded(const uint8_t* rec) override { return applyLoadedSessionKey(rec); }
+  int getSessionKeyForSave(int idx, uint8_t* rec) override { return getSessionKeyRecord(idx, rec); }
+  bool isSessionKeyInRAM(const uint8_t* pub_key_prefix) override;
+  bool isSessionKeyRemoved(const uint8_t* pub_key_prefix) override;
 
   void clearPendingReqs() {
     pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
@@ -214,6 +221,24 @@ private:
   // helpers, short-cuts
   void saveChannels() { _store->saveChannels(this); }
   void saveContacts();
+  bool persistNonces() override { return _store->saveNonces(this); }
+  bool loadNonceFromFlash(const uint8_t* pub_key_prefix, uint16_t* nonce) override {
+    // during begin() loadNonces() does this for all contacts in one pass
+    return _nonces_loaded && _store->loadNonceByPrefix(pub_key_prefix, nonce);
+  }
+  bool saveSessionKeys() {
+    if (!_store->saveSessionKeys(this)) return false;
+    clearSessionKeysDirty();
+    clearSessionKeysRemoved();
+    return true;
+  }
+  void onSessionKeysUpdated() override { saveSessionKeys(); }
+
+  // Flash-backed session key overrides
+  bool loadSessionKeyRecordFromFlash(const uint8_t* pub_key_prefix, uint8_t* rec) override {
+    return _store->loadSessionKeyByPrefix(pub_key_prefix, rec);
+  }
+  bool mergeAndSaveSessionKeys() override { return saveSessionKeys(); }
 
   DataStore* _store;
   NodePrefs _prefs;
@@ -237,6 +262,8 @@ private:
   uint8_t *sign_data;
   uint32_t sign_data_len;
   unsigned long dirty_contacts_expiry;
+  unsigned long next_sess_keys_persist;
+  bool _nonces_loaded;
 
   TransportKey send_scope;
 
