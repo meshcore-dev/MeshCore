@@ -324,8 +324,10 @@ Remaining bytes:                Binary payload (variable length)
 **Limits**:
 - Maximum payload length is **165** bytes — `MAX_GROUP_DATA_LENGTH =
   MAX_PACKET_PAYLOAD - CIPHER_BLOCK_SIZE - 3` (`src/MeshCore.h:21`).
-- Longer payloads are rejected with `ERR_CODE_ILLEGAL_ARG` (6), as long as the
-  whole command fits in one frame (`MAX_FRAME_SIZE`, 176 bytes). The command takes
+- An unknown channel index returns `ERR_CODE_NOT_FOUND` (2) before the payload
+  size is checked. For a known channel, longer payloads return
+  `ERR_CODE_ILLEGAL_ARG` (6) if the whole command fits in one frame
+  (`MAX_FRAME_SIZE`, 176 bytes). The command takes
   5 bytes plus the path, so keep payload and path together at 171 bytes or less.
   Above that, BLE and Wi-Fi drop the command without a reply, while USB serial and
   Ethernet cut it to 176 bytes and process what is left. With a path of 6 bytes or
