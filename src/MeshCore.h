@@ -79,6 +79,8 @@ public:
   virtual bool hasSolarChargerDetect() const { return false; }
   virtual bool isSolarChargerActive() { return false; }
   virtual uint16_t getBootVoltage() { return 0; }
+  virtual bool isBootLockEnabled() { return false; }
+  virtual bool setBootLockEnabled(bool enable) { return false; }
   virtual bool getWakeLpcompSupported() const { return false; }
   virtual uint32_t getResetReason() const { return 0; }
   virtual const char* getResetReasonString(uint32_t reason) { return "Not available"; }

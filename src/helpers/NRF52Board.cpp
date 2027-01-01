@@ -88,6 +88,26 @@ void NRF52Board::feedWatchdogTimer() {
 
 #ifdef NRF52_POWER_MANAGEMENT
 #include "nrf.h"
+#include <InternalFileSystem.h>
+
+#define BOOTLOCK_OFF_FILE "/bootlock_off"
+
+bool NRF52Board::isBootLockEnabled() {
+  // base class begin(), as InternalFS.begin() formats if the mount fails
+  if (!InternalFS.Adafruit_LittleFS::begin()) return true;
+  return !InternalFS.exists(BOOTLOCK_OFF_FILE);
+}
+
+bool NRF52Board::setBootLockEnabled(bool enable) {
+  if (enable == isBootLockEnabled()) return true;
+  if (enable) return InternalFS.remove(BOOTLOCK_OFF_FILE);
+
+  Adafruit_LittleFS_Namespace::File file(InternalFS);
+  if (!file.open(BOOTLOCK_OFF_FILE, Adafruit_LittleFS_Namespace::FILE_O_WRITE)) return false;
+  bool ok = file.write((uint8_t)1) == 1;
+  file.close();
+  return ok;
+}
 
 void NRF52Board::pwrmgtInit() {
   if (pwrmgt_initialised) return;
@@ -168,6 +188,10 @@ bool NRF52Board::checkBootVoltage(const PowerMgtConfig* config) {
   // Only trigger shutdown if reading is valid (>1000mV) AND below threshold
   // This prevents spurious shutdowns on ADC glitches or uninitialized reads
   if (boot_voltage_mv > 1000 && boot_voltage_mv < config->voltage_bootlock) {
+    if (!isBootLockEnabled()) {
+      MESH_DEBUG_PRINTLN("PWRMGT: Boot lock disabled by user");
+      return true;
+    }
     MESH_DEBUG_PRINTLN("PWRMGT: Boot voltage too low - entering protective shutdown");
 
     initiateShutdown(SHUTDOWN_REASON_BOOT_PROTECT);
