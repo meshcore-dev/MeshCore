@@ -976,7 +976,7 @@ void MyMesh::begin() {
   _prefs.rx_delay_base = constrain(_prefs.rx_delay_base, 0, 20.0f);
   _prefs.tx_delay_factor = constrain(_prefs.tx_delay_factor, 0, 2.0f);
   _prefs.direct_tx_delay_factor = constrain(_prefs.direct_tx_delay_factor, 0, 2.0f);
-  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 9.0f);
+  _prefs.airtime_factor = constrain(_prefs.airtime_factor, 0, 99.0f);   // 99 = "set dutycycle 1"
   _prefs.freq = constrain(_prefs.freq, 150.0f, 2500.0f);
   _prefs.bw = constrain(_prefs.bw, 7.8f, 500.0f);
   _prefs.sf = constrain(_prefs.sf, 5, 12);

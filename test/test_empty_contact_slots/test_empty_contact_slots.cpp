@@ -228,3 +228,81 @@ int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace {
+
+class DutyCycleClock : public mesh::MillisecondClock {
+public:
+  unsigned long now = 1000;
+  unsigned long getMillis() override { return now; }
+};
+
+class SlowRadio : public DummyRadio {
+public:
+  int sends = 0;
+  uint32_t getEstAirtimeFor(int len) override {
+    // SF12, BW 7.8 kHz, CR 4/5, 16-symbol preamble.
+    if (len == MAX_TRANS_UNIT) return 148742;
+    if (len > 40) return 62000;
+    return 17460;
+  }
+  bool startSendRaw(const uint8_t*, int) override { ++sends; return true; }
+};
+
+class SinglePacketManager : public DummyPacketManager {
+public:
+  mesh::Packet* queued = nullptr;
+  int freed = 0;
+  void free(mesh::Packet*) override { ++freed; }
+  int getOutboundCount(uint32_t) const override { return queued ? 1 : 0; }
+  mesh::Packet* getNextOutbound(uint32_t) override {
+    auto packet = queued;
+    queued = nullptr;
+    return packet;
+  }
+};
+
+class OnePercentDispatcher : public mesh::Dispatcher {
+public:
+  OnePercentDispatcher(mesh::Radio& radio, mesh::MillisecondClock& clock, mesh::PacketManager& mgr)
+      : Dispatcher(radio, clock, mgr) {}
+  mesh::DispatcherAction onRecvPacket(mesh::Packet*) override { return ACTION_RELEASE; }
+  float getAirtimeBudgetFactor() const override { return 99; }
+};
+
+}  // namespace
+
+TEST(DispatcherDutyCycle, ShortPacketCanSendWhenHalfMaxAirtimeExceedsBudget) {
+  SlowRadio radio;
+  DutyCycleClock clock;
+  SinglePacketManager mgr;
+  OnePercentDispatcher dispatcher(radio, clock, mgr);
+  mesh::Packet packet{};
+  dispatcher.begin();
+  ++clock.now;
+  mgr.queued = &packet;
+
+  dispatcher.loop();
+
+  EXPECT_EQ(1, radio.sends);
+}
+
+TEST(DispatcherDutyCycle, DropsPacketThatCannotFitBeforeSendingShortPacket) {
+  SlowRadio radio;
+  DutyCycleClock clock;
+  SinglePacketManager mgr;
+  OnePercentDispatcher dispatcher(radio, clock, mgr);
+  mesh::Packet long_packet{}, short_packet{};
+  long_packet.payload_len = 100;
+  dispatcher.begin();
+  ++clock.now;
+  mgr.queued = &long_packet;
+
+  dispatcher.loop();
+  EXPECT_EQ(0, radio.sends);
+  EXPECT_EQ(1, mgr.freed);
+
+  mgr.queued = &short_packet;
+  dispatcher.loop();
+  EXPECT_EQ(1, radio.sends);
+}

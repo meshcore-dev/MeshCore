@@ -295,10 +295,13 @@ void Dispatcher::checkSend() {
   
   updateTxBudget();
   
-  uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
-  if (tx_budget_ms < est_airtime / MIN_TX_BUDGET_AIRTIME_DIV) {
-    float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-    unsigned long needed = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV - tx_budget_ms;
+  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
+  unsigned long max_budget = (unsigned long)(getDutyCycleWindowMs() * duty_cycle);
+  unsigned long reserve = _radio->getEstAirtimeFor(MAX_TRANS_UNIT) / MIN_TX_BUDGET_AIRTIME_DIV;
+  bool use_full_budget = reserve > max_budget;
+  if (use_full_budget) reserve = max_budget;   // the normal reserve can exceed a whole window
+  if (tx_budget_ms < reserve) {
+    unsigned long needed = reserve - tx_budget_ms;
     next_tx_time = futureMillis((unsigned long)(needed / duty_cycle));
     return;
   }
@@ -342,7 +345,15 @@ void Dispatcher::checkSend() {
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
 
-      uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
+      uint32_t airtime = _radio->getEstAirtimeFor(len);
+      if (use_full_budget && airtime > max_budget) {
+        logTxFail(outbound, len);
+        releasePacket(outbound);
+        outbound = NULL;
+        return;
+      }
+
+      uint32_t max_airtime = airtime*3/2;
       outbound_start = _ms->getMillis();
       bool success = _radio->startSendRaw(raw, len);
       if (!success) {
