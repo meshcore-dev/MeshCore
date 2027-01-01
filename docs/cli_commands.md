@@ -1046,24 +1046,22 @@ region save
 
 **Example 5: Wildcard with Nested Public Regions**
 ```
-region load 
-* F
-  #NorthAmerica
-    #USA
-      #NewYork
-      #California
-    #Canada
-      #Ontario
-      #Quebec
+region load
+ #NorthAmerica F
+  #USA F
+   #NewYork F
+   #California F
+  #Canada F
+   #Ontario F
+   #Quebec F
 <blank line to end region load>
+region allowf *
 region save
 ```
 
-**Explanation:**
-- Creates wildcard region `*` with flooding enabled
-- Adds nested `#NorthAmerica` hierarchy
-- Enables flooding for all child regions automatically
-- Useful for global networks with specific regional rules
+- Indent each level by one space, starting with one space for children of `*`.
+- `F` enables flooding for each newly created named region. Existing named regions keep their flags. Use `region allowf <name>` to enable flooding for an existing region.
+- `region allowf *` enables forwarding for packets without a transport code.
 
 ---
 ### GPS (When GPS support is compiled in)
