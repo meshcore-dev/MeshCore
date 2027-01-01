@@ -38,8 +38,12 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
     File file = fs->open("/prefs.json");
 #endif
     if (file) {
+      uint8_t disable_fwd = _prefs->disable_fwd;
       _prefs->loadSerial(file);   // new Serial prefs
       file.close();
+      if (_prefs->isFromCompanion()) {
+        _prefs->disable_fwd = disable_fwd;   // the companion's repeat setting is not meant for this role
+      }
     }
   } else if (fs->exists("/com_prefs")) {
     loadPrefsInt(fs, "/com_prefs");
