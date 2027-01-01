@@ -82,6 +82,14 @@ struct NeighbourInfo {
 
 #define PACKET_LOG_FILE  "/packet_log"
 
+#ifndef PACKET_LOG_MAX_BYTES
+  #define PACKET_LOG_MAX_BYTES  8192
+#endif
+
+// Upper bound for one record: timestamp (~23 bytes) + longest RX line with
+// worst-case 32-bit integers (~109 bytes) + path suffix and newline (12 bytes).
+#define PACKET_LOG_LINE_MAX_BYTES  160
+
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
   MonotonicMillis uptime;
@@ -133,6 +141,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   mesh::Packet* createSelfAdvert();
 
   File openAppend(const char* fname);
+  bool logHasRoom(File& f);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
   bool telemHasChanged(ClientInfo* c);
 

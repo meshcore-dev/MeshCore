@@ -538,6 +538,14 @@ File MyMesh::openAppend(const char *fname) {
 #endif
 }
 
+bool MyMesh::logHasRoom(File& f) {
+  // Reserve room for a whole record so an append cannot take the file past the cap.
+  if (f.size() + PACKET_LOG_LINE_MAX_BYTES <= (size_t)PACKET_LOG_MAX_BYTES) return true;
+  f.close();
+  _logging = false;   // log is full: "log erase" then "log start" to resume
+  return false;
+}
+
 static uint8_t max_loop_minimal[] =  { 0, /* 1-byte */  4, /* 2-byte */  2, /* 3-byte */  1 };
 static uint8_t max_loop_moderate[] = { 0, /* 1-byte */  2, /* 2-byte */  1, /* 3-byte */  1 };
 static uint8_t max_loop_strict[] =   { 0, /* 1-byte */  1, /* 2-byte */  1, /* 3-byte */  1 };
@@ -630,7 +638,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 
   if (_logging) {
     File f = openAppend(PACKET_LOG_FILE);
-    if (f) {
+    if (f && logHasRoom(f)) {
       f.print(getLogDateTime());
       f.printf(": RX, len=%d (type=%d, route=%s, payload_len=%d) SNR=%d RSSI=%d score=%d", len,
                pkt->getPayloadType(), pkt->isRouteDirect() ? "D" : "F", pkt->payload_len,
@@ -656,7 +664,7 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 
   if (_logging) {
     File f = openAppend(PACKET_LOG_FILE);
-    if (f) {
+    if (f && logHasRoom(f)) {
       f.print(getLogDateTime());
       f.printf(": TX, len=%d (type=%d, route=%s, payload_len=%d)", len, pkt->getPayloadType(),
                pkt->isRouteDirect() ? "D" : "F", pkt->payload_len);
@@ -675,7 +683,7 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
 void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
   if (_logging) {
     File f = openAppend(PACKET_LOG_FILE);
-    if (f) {
+    if (f && logHasRoom(f)) {
       f.print(getLogDateTime());
       f.printf(": TX FAIL!, len=%d (type=%d, route=%s, payload_len=%d)\n", len, pkt->getPayloadType(),
                pkt->isRouteDirect() ? "D" : "F", pkt->payload_len);

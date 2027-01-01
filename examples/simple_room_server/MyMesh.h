@@ -80,6 +80,14 @@
 
 #define PACKET_LOG_FILE  "/packet_log"
 
+#ifndef PACKET_LOG_MAX_BYTES
+  #define PACKET_LOG_MAX_BYTES  8192
+#endif
+
+// Upper bound for one record: timestamp (~23 bytes) + longest RX line with
+// worst-case 32-bit integers (~109 bytes) + path suffix and newline (12 bytes).
+#define PACKET_LOG_LINE_MAX_BYTES  160
+
 #define MAX_POST_TEXT_LEN    (160-9)
 
 struct PostInfo {
@@ -125,6 +133,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
   File openAppend(const char* fname);
+  bool logHasRoom(File& f);
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
 
 protected:
