@@ -110,6 +110,7 @@ public:
 
 protected:
   float getAirtimeBudgetFactor() const override;
+  uint8_t getTxReservePercent() const override { return _prefs.tx_reserve; }
   int getInterferenceThreshold() const override;
   bool getCADEnabled() const override;
   int getAGCResetInterval() const override {

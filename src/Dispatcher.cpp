@@ -9,14 +9,12 @@
 namespace mesh {
 
 #define MAX_RX_DELAY_MILLIS        32000  // 32 seconds
-#define MIN_TX_BUDGET_RESERVE_MS   100    // min budget (ms) required before allowing next TX
-#define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
 
 // Drop an outbound packet that has sat in the TX queue longer than this
 // (e.g. due to duty-cycle exhaustion). Delivering a packet minutes/hours
 // after it was queued is harmful: time-sensitive payloads (ACK/REQ/RESPONSE)
 // are useless, and channel messages show up as if the user typed them long
-// ago. Must sit above the worst-case budget-refill wait (~10-20s at 10%).
+// ago. Under a duty-cycle silence this also keeps the packet pool free.
 #ifndef MAX_PACKET_QUEUE_AGE_MS
   #define MAX_PACKET_QUEUE_AGE_MS  60000  // 60 seconds
 #endif
@@ -32,10 +30,7 @@ void Dispatcher::begin() {
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
 
-  duty_cycle_window_ms = getDutyCycleWindowMs();
-  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-  tx_budget_ms = (unsigned long)(duty_cycle_window_ms * duty_cycle);
-  last_budget_update = _ms->getMillis();
+  tx_window.reset(_ms->getMillis());
 
   _radio->begin();
   prev_isrecv_mode = _radio->isInRecvMode();
@@ -43,24 +38,6 @@ void Dispatcher::begin() {
 
 float Dispatcher::getAirtimeBudgetFactor() const {
   return 1.0;
-}
-
-void Dispatcher::updateTxBudget() {
-  unsigned long now = _ms->getMillis();
-  unsigned long elapsed = now - last_budget_update;
-
-  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-  unsigned long max_budget = (unsigned long)(getDutyCycleWindowMs() * duty_cycle);
-  float refill = elapsed * duty_cycle + tx_budget_carry;   // keep the fraction, truncating it lost up to 1 ms per call
-
-  if (refill >= 1.0f) {
-    tx_budget_ms += (unsigned long)refill;
-    tx_budget_carry = refill - (unsigned long)refill;
-    if (tx_budget_ms > max_budget) {
-      tx_budget_ms = max_budget;
-    }
-    last_budget_update = now;
-  }
 }
 
 int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
@@ -105,21 +82,8 @@ void Dispatcher::loop() {
                          2 + outbound->getPathByteLen() + outbound->payload_len,
                          t);
 
-      updateTxBudget();
-
-      if (t > tx_budget_ms) {
-        tx_budget_ms = 0;
-      } else {
-        tx_budget_ms -= t;
-      }
-
-      if (tx_budget_ms < MIN_TX_BUDGET_RESERVE_MS) {
-        float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-        unsigned long needed = MIN_TX_BUDGET_RESERVE_MS - tx_budget_ms;
-        next_tx_time = futureMillis((unsigned long)(needed / duty_cycle));
-      } else {
-        next_tx_time = _ms->getMillis();
-      }
+      tx_window.add(_ms->getMillis(), t);   // limit is enforced in checkSend()
+      next_tx_time = _ms->getMillis();
 
       _radio->onSendFinished();
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
@@ -293,14 +257,18 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
 void Dispatcher::checkSend() {
   if (_mgr->getOutboundCount(_ms->getMillis()) == 0) return;
   
-  updateTxBudget();
-  
-  uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
-  if (tx_budget_ms < est_airtime / MIN_TX_BUDGET_AIRTIME_DIV) {
-    float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-    unsigned long needed = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV - tx_budget_ms;
-    next_tx_time = futureMillis((unsigned long)(needed / duty_cycle));
-    return;
+  bool only_reserve_left = false;
+  float af = getAirtimeBudgetFactor();
+  if (af > 0) {
+    uint32_t now = _ms->getMillis();
+    uint32_t limit = (uint32_t)(DutyCycleWindow::WINDOW_MS / (1.0f + af));
+    // need room for a max size packet, else wait for the oldest slot to expire
+    uint32_t needed = tx_window.used(now) + _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
+    if (needed > limit) {
+      next_tx_time = futureMillis(tx_window.msToNextSlot(now));
+      return;
+    }
+    only_reserve_left = needed > limit - limit / 100 * getTxReservePercent();
   }
   
   if (!millisHasNowPassed(next_tx_time)) return;
@@ -323,6 +291,12 @@ void Dispatcher::checkSend() {
   cad_busy_start = 0;  // reset busy state
 
   outbound = _mgr->getNextOutbound(_ms->getMillis());   // stale packets already dropped by expireAgedOutbound()
+  if (outbound && only_reserve_left && outbound->isRouteFlood() && outbound->getPathHashCount() > 0) {
+    n_expired++;   // a flood forward, drop it: it would most likely expire before the airtime is free again
+    releasePacket(outbound);
+    outbound = NULL;
+    return;
+  }
   if (outbound) {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];

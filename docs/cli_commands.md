@@ -641,10 +641,26 @@ Refer to the node's manual for the correct settings to use.
 - `set dutycycle 10` — 10% duty cycle
 - `set dutycycle 1` — 1% duty cycle (strictest EU requirement)
 
+The limit applies to the airtime sent in the last hour. A node that uses all of it stops sending until the oldest airtime is more than an hour old.
+
 > **Note:** Added in firmware v1.15.0
 
 **Notes:** Refer to the node's manual for the correct settings to use.
 **Setting a value too high may violate the laws in your country.**
+
+---
+
+#### View or change the duty cycle reserve
+**Usage:**
+- `get dutycycle.reserve`
+- `set dutycycle.reserve <value>`
+
+**Parameters:**
+- `value`: Percentage of the duty cycle limit (0-50)
+
+**Default:** `10`
+
+Flood packets forwarded for other nodes can't use this part of the limit. It stays free for the node's own packets, such as ACKs, replies and adverts, and for direct packets. A higher value means fewer forwarded packets on a busy node. It has no effect with `set dutycycle 100`.
 
 ---
 

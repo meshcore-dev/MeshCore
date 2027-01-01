@@ -21,6 +21,9 @@ public:
   virtual float getAirtimeFactor() const = 0;
   virtual void setAirtimeFactor(float af) = 0;
 
+  virtual uint8_t getTxReserve() const = 0;
+  virtual void setTxReserve(uint8_t percent) = 0;
+
   virtual bool isCadEnabled() const = 0;
   virtual void setCadEnabled(bool en) = 0;
 

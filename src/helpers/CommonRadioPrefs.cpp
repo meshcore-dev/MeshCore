@@ -115,6 +115,22 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
 
+  if (strcmp(command, "get dutycycle.reserve") == 0) {
+    sprintf(reply, "> %d%%", (uint32_t) getTxReserve());
+    return true;
+  }
+  if (memcmp(command, "set dutycycle.reserve ", 22) == 0) {
+    char* end;
+    long pct = strtol(&command[22], &end, 10);
+    if (end == &command[22] || *end != 0 || pct < 0 || pct > 50) {
+      strcpy(reply, "ERROR: dutycycle.reserve must be 0-50");
+    } else {
+      setTxReserve((uint8_t) pct);
+      strcpy(reply, "OK");
+    }
+    return true;
+  }
+
   if (strcmp(command, "get int.thresh") == 0) {
     sprintf(reply, "> %d", (uint32_t) getIntThresh());
     return true;

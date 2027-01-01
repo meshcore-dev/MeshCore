@@ -120,6 +120,7 @@ protected:
 
   // Mesh overrides
   float getAirtimeBudgetFactor() const override;
+  uint8_t getTxReservePercent() const override { return _prefs.tx_reserve; }
   bool allowPacketForward(const mesh::Packet* packet) override;
   int calcRxDelay(float score, uint32_t air_time) const override;
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;

@@ -140,6 +140,7 @@ protected:
   float getAirtimeBudgetFactor() const override {
     return _prefs.airtime_factor;
   }
+  uint8_t getTxReservePercent() const override { return _prefs.tx_reserve; }
 
   bool allowPacketForward(const mesh::Packet* packet) override;
   const char* getLogDateTime() override;
