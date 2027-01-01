@@ -15,6 +15,7 @@
 #include <CRC32.h>
 
 #include "DisplayDriver.h"
+#include <helpers/UTF8Helpers.h>
 
 class GxEPDDisplay : public DisplayDriver {
 
@@ -71,6 +72,10 @@ public:
   void setColor(ColorVal c) override;
   void setCursor(int x, int y) override;
   void print(const char* str) override;
+  // the GFX fonts have no block character: show accented letters without their accents
+  void translateUTF8ToBlocks(char* dest, const char* src, size_t dest_size) override {
+    mesh::utf8ToAscii(dest, src, dest_size);
+  }
   void fillRect(int x, int y, int w, int h) override;
   void drawRect(int x, int y, int w, int h) override;
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override;
