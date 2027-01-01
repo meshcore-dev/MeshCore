@@ -24,6 +24,7 @@
     
 #include <Arduino.h>
 #include "InternalFileSystem.h"
+#include "InternalFlashFormat.h"
 
 //--------------------------------------------------------------------+
 // LFS Disk IO
@@ -124,22 +125,25 @@ InternalFileSystem::InternalFileSystem(void)
 
 }
 
+static bool lfsRegionIsBlank(void)
+{
+  const uint8_t* region = (const uint8_t*) LFS_FLASH_ADDR_BASE;
+  return stm32FlashRegionIsBlank(region, LFS_FLASH_TOTAL_SIZE);
+}
+
 bool InternalFileSystem::begin(void)
 {
-  volatile bool format_fs;
-  #ifdef FORMAT_FS
-  format_fs = true;
-  #else
-  format_fs = false; // you can always use debugger to force formatting ;)
-  #endif
-  // failed to mount, erase all sector then format and mount again
-  if ( format_fs || !Adafruit_LittleFS::begin() )
-  {
-    // lfs format
-    this->format();
-    // mount again if still failed, give up
-    if ( !Adafruit_LittleFS::begin() ) return false;
-  }
+  // FORMAT_FS is an explicit rebuild-to-wipe.
+#ifdef FORMAT_FS
+  this->format();
+#endif
+  if (Adafruit_LittleFS::begin()) return true;
 
-  return true;
+  // A brand-new chip is still erased (0xFF) and has nothing to mount. Format
+  // that once. A volume that was formatted before and now fails to mount is
+  // left alone so a transient error cannot wipe contacts and prefs.
+  if (!stm32ShouldFormatAfterFailedMount(lfsRegionIsBlank())) return false;
+
+  this->format();
+  return Adafruit_LittleFS::begin();
 }
