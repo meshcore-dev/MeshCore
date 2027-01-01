@@ -48,6 +48,10 @@ public:
   float getLastSNR() const override { return ((CustomLR1110 *)_radio)->getSNR(); }
 
   uint8_t getSpreadingFactor() const override { return ((CustomLR1110 *)_radio)->getSpreadingFactor(); }
+
+  float packetScore(float snr, int packet_len) override {
+    return packetScoreInt(snr, getSpreadingFactor(), packet_len);
+  }
   
   bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {
