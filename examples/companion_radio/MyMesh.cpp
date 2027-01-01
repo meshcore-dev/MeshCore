@@ -389,8 +389,6 @@ void MyMesh::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
   }
 
   if (_listener) _listener->onDiscoveredContact(contact, is_new, path_len, path);
-
-  if (!is_new) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY); // only schedule lazy write for contacts that are in contacts[]
 }
 
 void MyMesh::onContactPathUpdated(const ContactInfo &contact) {
@@ -991,7 +989,7 @@ void MyMesh::begin() {
   _active_ble_pin = _prefs.ble_pin;
 
   resetContacts();
-  _store->loadContacts(this);
+  loadContacts();
   bootstrapRTCfromContacts();
   addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure public channel
   _store->loadChannels(this);
@@ -1506,7 +1504,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeOKFrame();
     }
   } else if (cmd_frame[0] == CMD_REBOOT && memcmp(&cmd_frame[1], "reboot", 6) == 0) {
-    if (dirty_contacts_expiry) { // is there are pending dirty contacts write needed?
+    if (dirty_contacts_expiry || advert_save_expiry) {
       saveContacts();
     }
     board.reboot();
@@ -1542,7 +1540,7 @@ void MyMesh::handleCmdFrame(size_t len) {
           writeOKFrame();
           // re-load contacts, to invalidate ecdh shared_secrets
           resetContacts();
-          _store->loadContacts(this);
+          loadContacts();
         } else {
           writeErrFrame(ERR_CODE_FILE_IO_ERROR);
         }
@@ -2062,8 +2060,78 @@ static bool save_filter(const ContactInfo& c) {
   return c.type != ADV_TYPE_NONE;   // don't save the transient/anon entries
 }
 
+// Keep the replay timestamp and app sync time durable between full contact saves.
+struct AdvertTime {
+  uint8_t key[PUB_KEY_SIZE];
+  uint32_t timestamp, lastmod;
+};
+
+static const char ADVERT_TIMES[] = "/adv_times";
+static const int ADVERT_SAVE_DELAY = 60 * 60 * 1000;
+static const size_t MAX_ADVERT_TIMES = 64;
+
+static bool appendAdvertTime(DataStore* store, const ContactInfo& contact) {
+  auto fs = store->getContactsFS();
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  File file = fs->open(ADVERT_TIMES, FILE_O_WRITE);  // starts at EOF
+#else
+  File file = fs->open(ADVERT_TIMES, "a");
+#endif
+  if (!file) return false;
+  AdvertTime rec;
+  memcpy(rec.key, contact.id.pub_key, sizeof(rec.key));
+  rec.timestamp = contact.last_advert_timestamp;
+  rec.lastmod = contact.lastmod;
+  uint32_t size = file.size();
+  bool ok = size < MAX_ADVERT_TIMES * sizeof(rec) && size % sizeof(rec) == 0
+      && file.write((uint8_t*) &rec, sizeof(rec)) == sizeof(rec);
+  file.close();
+  if (!ok) return false;
+
+  // File::close() cannot report a failed LittleFS commit.
+  File check = store->openRead(fs, ADVERT_TIMES);
+  if (!check) return false;
+  ok = check.size() == size + sizeof(rec);
+  check.close();
+  return ok;
+}
+
+void MyMesh::onContactAdvert(const ContactInfo& contact, bool timestamps_only) {
+  // A normal save already covers this update. Don't postpone either deadline.
+  if (timestamps_only && dirty_contacts_expiry) return;
+  if (timestamps_only && appendAdvertTime(_store, contact)) {
+    if (!advert_save_expiry) advert_save_expiry = futureMillis(ADVERT_SAVE_DELAY) | 1;
+  } else {
+    dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+  }
+}
+
+void MyMesh::loadContacts() {
+  _store->loadContacts(this);
+  File file = _store->openRead(_store->getContactsFS(), ADVERT_TIMES);
+  if (!file) return;
+  AdvertTime rec;
+  for (size_t i = 0; i < MAX_ADVERT_TIMES; i++) {
+    if (file.read((uint8_t*) &rec, sizeof(rec)) != sizeof(rec)) break;
+    ContactInfo* c = lookupContactByPubKey(rec.key, sizeof(rec.key));
+    if (c && rec.timestamp > c->last_advert_timestamp) {
+      c->last_advert_timestamp = rec.timestamp;
+      c->lastmod = rec.lastmod;
+    }
+  }
+  file.close();
+  advert_save_expiry = futureMillis(ADVERT_SAVE_DELAY) | 1;
+}
+
 void MyMesh::saveContacts() {
-  _store->saveContacts(this, save_filter);
+  bool saved = _store->saveContacts(this, save_filter);
+  if (advert_save_expiry) {
+    if (saved && _store->getContactsFS()->remove(ADVERT_TIMES)) {
+      advert_save_expiry = 0;
+    } else {
+      advert_save_expiry = futureMillis(ADVERT_SAVE_DELAY) | 1;
+    }
+  }
 }
 
 void MyMesh::enterCLIRescue() {
@@ -2611,7 +2679,8 @@ void MyMesh::loop() {
   }
 
   // is there are pending dirty contacts write needed?
-  if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
+  if ((dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) ||
+      (advert_save_expiry && millisHasNowPassed(advert_save_expiry))) {
     saveContacts();
     dirty_contacts_expiry = 0;
   }
