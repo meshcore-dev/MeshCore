@@ -36,6 +36,8 @@ namespace mesh {
 #define PAYLOAD_VER_3       0x02   // FUTURE
 #define PAYLOAD_VER_4       0x03   // FUTURE
 
+#define SNR_NOT_LORA_RX     0x7F   // SNR for a hop not received by a LoRa demodulator (ESP-NOW or serial bridge)
+
 /**
  * \brief  The fundamental transmission unit.
 */
