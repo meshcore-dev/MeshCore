@@ -33,7 +33,6 @@
 #define SDCARD_CS SPI_CS
 
 // LoRa Radio - SX1262 with 1W PA
-#define USE_SX1262
 
 #define LORA_SCK SPI_SCK
 #define LORA_MISO SPI_MISO
