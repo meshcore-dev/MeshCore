@@ -2,7 +2,6 @@
 
 #include "CustomLR1121.h"
 #include "RadioLibWrappers.h"
-#include "LR11x0Reset.h"
 
 class CustomLR1121Wrapper : public RadioLibWrapper {
 public:
@@ -20,7 +19,6 @@ public:
     ((CustomLR1121 *)_radio)->setMaxPayloadMillis(pm.payloadMillis);
   }
 
-  void doResetAGC() override { lr11x0ResetAGC((LR11x0 *)_radio, ((CustomLR1121 *)_radio)->getFreqMHz(), getRxBoostedGainMode()); }
   bool lastRxHadCRC() override {
     bool crc = true;
     ((CustomLR1121 *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);

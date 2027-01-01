@@ -278,13 +278,9 @@ Best practice is when you set up a new repeater, choose a public key that is not
 
 
 ### 3.7. Q: My repeater may be suffering from deafness due to high power interference near my mesh's frequency, it is not hearing other in-range MeshCore radios. What can I do?
-**A:** This may be due to the radio's auto gain control feature. You can use this command to periodically reset the receiver. It applies to companions too, which can also go deaf while still being able to transmit.
+**A:** On SX1262 radios, strong interference near your frequency could lock up the radio's automatic gain control (AGC) and leave it deaf, while still being able to transmit. Current firmware prevents this on all SX1262 boards with a register setting applied when the radio starts, so update your repeater or companion to the latest version.
 
-`set agc.reset.interval <number>`
-
-The `<number>` unit is in seconds and is rounded down to a multiple of 4. The default is 0 (disabled). `set agc.reset.interval 4` works well to cure deafness on repeaters; for companions `32` has been suggested (#2868). Companion firmware accepts this command through the [Companion CLI](./companion_cli.md) since v1.18.
-
-The reset is skipped while a packet is being received. On SX126x and LR11x0 radios it puts the chip through a warm sleep and recalibration, then restarts receive, so the radio does not listen for a short moment at each reset.
+Older firmware worked around the problem with `set agc.reset.interval <number>`, which reset the radio periodically. That setting is not needed anymore: the periodic reset was removed, and the command has no effect.
 
 
 ### 3.8. Q: How do I make my repeater an observer on the mesh?

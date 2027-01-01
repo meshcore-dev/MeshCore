@@ -409,9 +409,6 @@ int SensorMesh::getInterferenceThreshold() const {
 bool SensorMesh::getCADEnabled() const {
   return _prefs.cad_enabled;
 }
-int SensorMesh::getAGCResetInterval() const {
-  return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
-}
 
 void SensorMesh::startRegionsLoad() {
   temp_map.resetFrom(region_map);   // rebuild regions in a temp instance

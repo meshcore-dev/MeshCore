@@ -176,15 +176,10 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
     return true;
   }
 
-  if (strcmp(command, "get agc.reset.interval") == 0) {
-    sprintf(reply, "> %d", (uint32_t) getAgcResetInt());
-    return true;
-  }
-  if (memcmp(command, "set agc.reset.interval ", 23) == 0) {
-    int secs = atoi(&command[23]);
-    secs = constrain(secs, 0, 255 * 4);
-    setAgcResetInt((uint16_t) secs);
-    sprintf(reply, "OK - interval rounded to %d", (uint32_t) getAgcResetInt());
+  // removed setting, kept so that old habits and scripts get an explanation
+  if (strcmp(command, "get agc.reset.interval") == 0 || strcmp(command, "set agc.reset.interval") == 0 ||
+      memcmp(command, "set agc.reset.interval ", 23) == 0) {
+    strcpy(reply, "agc.reset.interval is not needed anymore");
     return true;
   }
 
