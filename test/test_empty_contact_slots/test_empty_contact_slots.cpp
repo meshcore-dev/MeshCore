@@ -113,6 +113,7 @@ public:
   uint32_t calcDirectTimeoutMillisFor(uint32_t, uint8_t) const override { return 1000; }
   void onSendTimeout() override {}
 
+  using BaseChatMesh::bootstrapRTCfromContacts;
   using BaseChatMesh::resetContacts;
   using BaseChatMesh::searchPeersByHash;
   using BaseChatMesh::getPeerSharedSecret;
@@ -222,6 +223,24 @@ TEST(EmptyContactSlots, PopulatedTransientAnonSlotStillMatchesEvenWhenLastmodIsZ
   EXPECT_FALSE(anon.isEmptySlot());
   EXPECT_EQ(1, fx.chat.searchPeersByHash(&zero_hash));
   EXPECT_NE(nullptr, fx.chat.lookupContactByPubKey(anon.id.pub_key, PUB_KEY_SIZE));
+}
+
+TEST(BootstrapRTC, OnlyMovesClockForward) {
+  MeshFixture fx;
+  ContactInfo peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.type = ADV_TYPE_CHAT;
+  peer.id.pub_key[0] = 0xA1;
+  peer.lastmod = 1700000000;
+  ASSERT_TRUE(fx.chat.addContact(peer));
+
+  fx.rtc.setCurrentTime(1700005000);  // clock survived the reboot
+  fx.chat.bootstrapRTCfromContacts();
+  EXPECT_EQ(1700005000u, fx.rtc.getCurrentTime());
+
+  fx.rtc.setCurrentTime(1600000000);  // clock was lost
+  fx.chat.bootstrapRTCfromContacts();
+  EXPECT_EQ(1700000001u, fx.rtc.getCurrentTime());
 }
 
 int main(int argc, char** argv) {
