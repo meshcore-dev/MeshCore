@@ -17,8 +17,11 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 SensorManager sensors;
 
 #ifdef DISPLAY_CLASS
+  // The display shares the SPI bus with the radio: radio_init() brings the bus up
+  // and sets this flag, the display waits for it instead of calling spi.begin().
+  static bool spi_ready = false;
   DISPLAY_CLASS display(&spi, DISPLAY_WIDTH, DISPLAY_HEIGHT,
-                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS);
+                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS, &spi_ready);
 #endif
 
 bool radio_init() {
@@ -27,6 +30,9 @@ bool radio_init() {
 
 #if defined(P_LORA_SCLK)
   spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI);
+#ifdef DISPLAY_CLASS
+  spi_ready = true;
+#endif
   return radio.std_init(&spi);
 #else
   return radio.std_init();
