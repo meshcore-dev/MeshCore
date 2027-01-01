@@ -109,13 +109,18 @@ void MyMesh::pushPostToClient(ClientInfo *client, PostInfo &post) {
   }
 }
 
+static bool isPostReady(const PostInfo& post, uint32_t now) {
+  return now >= post.post_timestamp && now - post.post_timestamp >= POST_SYNC_DELAY_SECS;
+}
+
+static bool isPostForClient(const PostInfo& post, const ClientInfo& client) {
+  return post.post_timestamp > client.extra.room.sync_since && !post.author.matches(client.id);
+}
+
 uint8_t MyMesh::getUnsyncedCount(ClientInfo *client) {
   uint8_t count = 0;
   for (int k = 0; k < MAX_UNSYNCED_POSTS; k++) {
-    if (posts[k].post_timestamp > client->extra.room.sync_since // is new post for this Client?
-        && !posts[k].author.matches(client->id)) {   // don't push posts to the author
-      count++;
-    }
+    if (isPostForClient(posts[k], *client)) count++;
   }
   return count;
 }
@@ -1031,9 +1036,7 @@ void MyMesh::loop() {
       uint32_t now = getRTCClock()->getCurrentTime();
       for (int k = 0, idx = next_post_idx; k < MAX_UNSYNCED_POSTS; k++) {
         auto p = &posts[idx];
-        if (now >= p->post_timestamp + POST_SYNC_DELAY_SECS &&
-            p->post_timestamp > client->extra.room.sync_since // is new post for this Client?
-            && !p->author.matches(client->id)) {   // don't push posts to the author
+        if (isPostReady(*p, now) && isPostForClient(*p, *client)) {
           // push this post to Client, then wait for ACK
           pushPostToClient(client, *p);
           did_push = true;
@@ -1097,10 +1100,15 @@ void MyMesh::loop() {
 bool MyMesh::hasPendingWork() {
   if (_mgr->getOutboundTotal() > 0) return true;   // ACKs and replies are queued with a short delay
 
-  // stay awake while a client still has posts to get, loop() only serves one client per pass
+  // Stay awake for posts that can be pushed now. loop() only serves one client per pass.
+  if (acl.getNumClients() == 0) return false;
+  uint32_t now = getRTCClock()->getCurrentTime();
   for (int i = 0; i < acl.getNumClients(); i++) {
     auto client = acl.getClientByIdx(i);
-    if (client->last_activity != 0 && client->extra.room.push_failures < 3 && getUnsyncedCount(client) > 0) return true;
+    if (client->last_activity == 0 || client->extra.room.push_failures >= 3) continue;
+    for (int k = 0; k < MAX_UNSYNCED_POSTS; k++) {
+      if (isPostReady(posts[k], now) && isPostForClient(posts[k], *client)) return true;
+    }
   }
   return false;
 }
