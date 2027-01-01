@@ -249,17 +249,28 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     data[len] = 0; // need to make a C string again, with null terminator
 
     size_t text_ofs = (flags == TXT_TYPE_SIGNED_PLAIN) ? 9 : 5;   // signed text starts after 4-byte sender prefix
-    if (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs)) {
+    bool is_binary = (flags == TXT_TYPE_BINARY);
+    int binary_len = is_binary ? getBinaryMsgLen(&data[5], len - 5) : 0;
+    if (is_binary && binary_len == 0) {
+      MESH_DEBUG_PRINTLN("onPeerDataRecv: malformed binary message!");
+    } else if (!is_binary && (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs))) {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
-    } else if (flags == TXT_TYPE_PLAIN) {
+    } else if (flags == TXT_TYPE_PLAIN || is_binary) {
       from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
-      onMessageRecv(from, packet, sender_timestamp, (const char *) &data[5]);  // let UI know
 
-      int text_len = strlen((char *)&data[5]);
+      int text_len;
+      if (is_binary) {
+        text_len = binary_len;
+        if (!onBinaryMessageRecv(from, packet, sender_timestamp, &data[5], text_len)) return;  // not handled, so don't ACK
+      } else {
+        onMessageRecv(from, packet, sender_timestamp, (const char *) &data[5]);  // let UI know
+        text_len = strlen((char *)&data[5]);
+      }
       uint8_t ack_hash[6];    // calc truncated hash of the message timestamp + text + sender pub_key, to prove to sender that we got it
       mesh::Utils::sha256(ack_hash, 4, data, 5 + text_len, from.id.pub_key, PUB_KEY_SIZE);
       // NEW: append (potential) extended attempt byte (to make packethash unique)
-      ack_hash[4] = data[5 + text_len + 1];
+      size_t attempt_ofs = 5 + text_len + 1;   // after null terminator
+      ack_hash[4] = attempt_ofs < len ? data[attempt_ofs] : 0;   // not present if text fills the last cipher block
       getRNG()->random(&ack_hash[5], 1);  // make 6th byte random
 
       if (packet->isRouteFlood()) {
@@ -465,15 +476,29 @@ void BaseChatMesh::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mes
   }
 }
 
-mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack) {
-  int text_len = strlen(text);
+int BaseChatMesh::getBinaryMsgLen(const uint8_t* data, int max_len) {
+  if (max_len < BINARY_MSG_HEADER_SIZE) return 0;
+
+  uint16_t data_type = data[0] | ((uint16_t)data[1] << 8);
+  if (data_type == DATA_TYPE_RESERVED) return 0;
+
+  int len = BINARY_MSG_HEADER_SIZE + data[2];
+  return (len > max_len || len > MAX_TEXT_LEN) ? 0 : len;
+}
+
+mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack, uint8_t txt_type, int text_len) {
+  if (txt_type == TXT_TYPE_BINARY) {
+    if (text_len <= 0 || getBinaryMsgLen((const uint8_t *)text, text_len) != text_len) return NULL;
+  } else if (text_len < 0) {
+    text_len = strlen(text);
+  }
   if (text_len > MAX_TEXT_LEN) return NULL;
   if (attempt > 3 && text_len > MAX_TEXT_LEN-2) return NULL;
 
   uint8_t temp[5+MAX_TEXT_LEN+1];
   memcpy(temp, &timestamp, 4);   // mostly an extra blob to help make packet_hash unique
-  temp[4] = (attempt & 3);
-  memcpy(&temp[5], text, text_len + 1);
+  temp[4] = (attempt & 3) | (txt_type << 2);
+  memcpy(&temp[5], text, text_len);
 
   // calc expected ACK reply
   mesh::Utils::sha256((uint8_t *)&expected_ack, 4, temp, 5 + text_len, self_id.pub_key, PUB_KEY_SIZE);
@@ -487,8 +512,9 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
   return createDatagram(PAYLOAD_TYPE_TXT_MSG, recipient.id, recipient.getSharedSecret(self_id), temp, len);
 }
 
-int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout) {
-  mesh::Packet* pkt = composeMsgPacket(recipient, timestamp, attempt, text, expected_ack);
+int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout,
+                               uint8_t txt_type, int text_len) {
+  mesh::Packet* pkt = composeMsgPacket(recipient, timestamp, attempt, text, expected_ack, txt_type, text_len);
   if (pkt == NULL) return MSG_SEND_FAILED;
 
   uint32_t t = _radio->getEstAirtimeFor(pkt->getRawLength());

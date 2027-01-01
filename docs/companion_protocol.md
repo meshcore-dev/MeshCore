@@ -454,6 +454,48 @@ Byte 0: 0x14
 
 ---
 
+### 9. Send Contact Message
+
+**Purpose**: Send a text or binary message to a contact (`CMD_SEND_TXT_MSG`).
+
+**Command Format**:
+```
+Byte 0: 0x02
+Byte 1: Text Type (0 = plain text, 1 = CLI data, 3 = CLI command, 16 = binary)
+Byte 2: Attempt (0 for first send, incremented for each retry)
+Bytes 3-6: Timestamp (32-bit little-endian Unix timestamp, seconds)
+Bytes 7-12: Public Key Prefix of recipient (6 bytes)
+Bytes 13+: Message content (at least 1 byte, max 160 bytes, or 158 if attempt > 3)
+```
+
+For text types 0, 1 and 3, the message content is UTF-8 text.
+
+For **binary** messages (text type 16), the message content is:
+```
+Bytes 13-14: Data Type (16-bit little-endian, 0x0000 is reserved)
+Byte 15: Data Length (must match the number of bytes that follow)
+Bytes 16+: Data (max 157 bytes, or 155 if attempt > 3)
+```
+
+See [Registered `data_type` values](#registered-data_type-values), which also apply to binary contact messages.
+
+**Example** (send binary `A1 B2 C3` with data type 0xFFFF to contact `112233445566` at timestamp 1234567890):
+```
+02 10 00 D2 02 96 49 11 22 33 44 55 66 FF FF 03 A1 B2 C3
+```
+
+**Response**: `PACKET_MSG_SENT` (0x06) on success. For plain text and binary messages, `PACKET_ACK` (0x82) follows if the recipient acknowledges the message.
+
+**Errors**:
+- `ERR_CODE_UNSUPPORTED_CMD` (1) — text type not supported by this firmware (this is how to detect firmware without binary message support)
+- `ERR_CODE_NOT_FOUND` (2) — unknown contact
+- `ERR_CODE_TABLE_FULL` (3) — message could not be sent (e.g. too long, or no free packets)
+- `ERR_CODE_ILLEGAL_ARG` (6) — binary message with a bad length or reserved data type
+
+**Receiving**: see [Contact Message Format](#contact-message-format).
+
+---
+
 ## Channel Management
 
 ### Channel Types
@@ -517,7 +559,7 @@ Byte 7: Path Length
 Byte 8: Text Type
 Bytes 9-12: Timestamp (32-bit little-endian)
 Bytes 13-16: Signature (4 bytes, only if txt_type == 2)
-Bytes 17+: Message Text (UTF-8)
+Bytes 17+: Message Text (UTF-8)     (starts at byte 13 if txt_type != 2)
 ```
 
 **V3 Format** (`PACKET_CONTACT_MSG_RECV_V3`, 0x10):
@@ -530,8 +572,16 @@ Byte 10: Path Length
 Byte 11: Text Type
 Bytes 12-15: Timestamp (32-bit little-endian)
 Bytes 16-19: Signature (4 bytes, only if txt_type == 2)
-Bytes 20+: Message Text (UTF-8)
+Bytes 20+: Message Text (UTF-8)     (starts at byte 16 if txt_type != 2)
 ```
+
+**Binary messages** (`txt_type == 16`): instead of text, the message content is:
+```
+Bytes 0-1: Data Type (16-bit little-endian)
+Byte 2: Data Length (max 157)
+Bytes 3+: Data (binary, NOT text)
+```
+Apps should check `txt_type` before decoding the content as UTF-8, and ignore types they don't support.
 
 **Parsing Pseudocode**:
 ```python
@@ -559,13 +609,25 @@ def parse_contact_message(data):
     if txt_type == 2:
         offset += 4
     
-    message = data[offset:].decode('utf-8')
+    data_type = None
+    if txt_type == 16:  # binary: data_type, data_len, data
+        if len(data) < offset + 3:
+            return None  # malformed
+        data_type = int.from_bytes(data[offset:offset+2], 'little')
+        data_len = data[offset + 2]
+        offset += 3
+        if len(data) < offset + data_len:
+            return None  # truncated
+        message = data[offset:offset + data_len]  # bytes, not text
+    else:
+        message = data[offset:].decode('utf-8')
     
     return {
         'pubkey_prefix': pubkey_prefix,
         'path_len': path_len,
         'txt_type': txt_type,
         'timestamp': timestamp,
+        'data_type': data_type,  # only set for binary messages
         'message': message,
         'snr': snr if packet_type == 0x10 else None
     }
@@ -629,6 +691,8 @@ Use the `SEND_CHANNEL_MESSAGE` command (see [Commands](#commands)).
 - Messages are limited to 133 characters per MeshCore specification
 - Long messages should be split into chunks
 - Include a chunk indicator (e.g., "[1/3] message text")
+
+To send a text or binary message to a contact, see [Send Contact Message](#9-send-contact-message).
 
 ---
 

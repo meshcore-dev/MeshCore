@@ -7,6 +7,8 @@
 class MeshEventListener {
 public:
     virtual void onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) = 0;
+    virtual void onBinaryMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint32_t sender_timestamp, uint16_t data_type,
+                                    const uint8_t *data, size_t data_len) { }
     virtual void onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) = 0;
     virtual void onQueueSizeChanged(int msgcount) = 0;
     virtual void onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) { }
