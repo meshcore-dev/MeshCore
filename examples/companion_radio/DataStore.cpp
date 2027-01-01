@@ -289,37 +289,72 @@ File file = openRead(_getContactsChannelsFS(), "/contacts3");
     }
 }
 
-void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
-  File file = openWrite(_getContactsChannelsFS(), "/contacts3");
-  if (file) {
-    uint32_t idx = 0;
-    ContactInfo c;
-    uint8_t unused = 0;
+// The /contacts3 layout excludes ContactInfo padding and runtime-only fields.
+struct __attribute__((packed)) ContactRecord {
+  uint8_t key[32];
+  char name[32];
+  uint8_t type, flags, unused;
+  uint32_t sync_since;
+  uint8_t out_path_len;
+  uint32_t last_advert_timestamp;
+  uint8_t out_path[64];
+  uint32_t lastmod;
+  int32_t gps_lat, gps_lon;
 
-    while (host->getContactForSave(idx, c)) {
-      if (filter && !filter(c)) {
-        idx++;  // advance to next contact
-        continue;
-      }
-      bool success = (file.write(c.id.pub_key, 32) == 32);
-      success = success && (file.write((uint8_t *)&c.name, 32) == 32);
-      success = success && (file.write(&c.type, 1) == 1);
-      success = success && (file.write(&c.flags, 1) == 1);
-      success = success && (file.write(&unused, 1) == 1);
-      success = success && (file.write((uint8_t *)&c.sync_since, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.out_path_len, 1) == 1);
-      success = success && (file.write((uint8_t *)&c.last_advert_timestamp, 4) == 4);
-      success = success && (file.write(c.out_path, 64) == 64);
-      success = success && (file.write((uint8_t *)&c.lastmod, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.gps_lat, 4) == 4);
-      success = success && (file.write((uint8_t *)&c.gps_lon, 4) == 4);
-
-      if (!success) break; // write failed
-
-      idx++;  // advance to next contact
-    }
-    file.close();
+  explicit ContactRecord(const ContactInfo& c)
+    : type(c.type), flags(c.flags), unused(0), sync_since(c.sync_since), out_path_len(c.out_path_len),
+      last_advert_timestamp(c.last_advert_timestamp), lastmod(c.lastmod), gps_lat(c.gps_lat), gps_lon(c.gps_lon) {
+    memcpy(key, c.id.pub_key, sizeof(key));
+    memcpy(name, c.name, sizeof(name));
+    memcpy(out_path, c.out_path, sizeof(out_path));
   }
+};
+static_assert(sizeof(ContactRecord) == 152, "contacts3 record size");
+
+void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
+  auto* fs = _getContactsChannelsFS();
+  ContactInfo c;
+#if defined(ESP32)
+  // A single advert or addition usually changes just one SPIFFS record.
+  // Compare before writing so batches and removals can still use a sequential save.
+  File current = fs->open("/contacts3", "r+");
+  if (current && current.size() % sizeof(ContactRecord) == 0) {
+    const size_t size = current.size();
+    size_t pos = 0, offset = 0;
+    unsigned changes = 0;
+    uint8_t previous[sizeof(ContactRecord)], changed[sizeof(ContactRecord)];
+    for (uint32_t i = 0; host->getContactForSave(i, c); i++) {
+      if (filter && !filter(c)) continue;
+      ContactRecord record(c);
+      if (pos < size && current.read(previous, sizeof(previous)) != sizeof(previous)) {
+        MESH_DEBUG_PRINTLN("Error reading contacts3");
+        return;
+      }
+      if (pos >= size || memcmp(previous, &record, sizeof(record)) != 0) {
+        if (++changes > 1) break;
+        offset = pos;
+        memcpy(changed, &record, sizeof(record));
+      }
+      pos += sizeof(record);
+    }
+    if (pos >= size && changes <= 1) {
+      if (!changes) return;
+      if (!current.seek(offset) || current.write(changed, sizeof(changed)) != sizeof(changed)) {
+        MESH_DEBUG_PRINTLN("Error updating contacts3");
+      }
+      return;
+    }
+  }
+  current.close();
+#endif
+  File file = openWrite(fs, "/contacts3");
+  if (!file) return;
+  for (uint32_t i = 0; host->getContactForSave(i, c); i++) {
+    if (filter && !filter(c)) continue;
+    ContactRecord record(c);
+    if (file.write((uint8_t*)&record, sizeof(record)) != sizeof(record)) break;
+  }
+  file.close();
 }
 
 void DataStore::loadChannels(DataStoreHost* host) {
