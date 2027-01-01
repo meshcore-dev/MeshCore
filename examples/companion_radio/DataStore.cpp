@@ -53,7 +53,6 @@ void DataStore::begin() {
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   _ContactsChannelsTotalBlocks = _getContactsChannelsFS()->_getFS()->cfg->block_count;
-  checkAdvBlobFile();
   #if defined(EXTRAFS) || defined(QSPIFLASH)
   migrateToSecondaryFS();
   #endif
@@ -378,20 +377,6 @@ struct BlobRec {
   uint8_t  data[MAX_ADVERT_PKT_LEN];
 };
 
-void DataStore::checkAdvBlobFile() {
-  if (!_getContactsChannelsFS()->exists("/adv_blobs")) {
-    File file = openWrite(_getContactsChannelsFS(), "/adv_blobs");
-    if (file) {
-      BlobRec zeroes;
-      memset(&zeroes, 0, sizeof(zeroes));
-      for (int i = 0; i < MAX_BLOBRECS; i++) {     // pre-allocate to fixed size
-        file.write((uint8_t *) &zeroes, sizeof(zeroes));
-      }
-      file.close();
-    }
-  }
-}
-
 void DataStore::migrateToSecondaryFS() {
   // migrate old adv_blobs, contacts3 and channels2 files to secondary FS if they don't already exist
   if (!_fsExtra->exists("/adv_blobs")) {
@@ -519,16 +504,23 @@ uint8_t DataStore::getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_b
 
 bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], uint8_t len) {
   if (len < PUB_KEY_SIZE+4+SIGNATURE_SIZE || len > MAX_ADVERT_PKT_LEN) return false;
-  checkAdvBlobFile();
   File file = _getContactsChannelsFS()->open("/adv_blobs", FILE_O_WRITE);
   if (file) {
-    uint32_t pos = 0, found_pos = 0;
+    uint32_t pos = 0, found_pos = 0, used = 0;
     uint32_t min_timestamp = 0xFFFFFFFF;
 
     // search for matching key OR evict by oldest timestamp
-    BlobRec tmp;
-    file.seek(0);
-    while (file.read((uint8_t *) &tmp, sizeof(tmp)) == sizeof(tmp)) {
+    BlobRec tmp = {};
+    const uint32_t size = file.size();
+    if (size && !file.seek(0)) {
+      file.close();
+      return false;
+    }
+    while (pos < size) {
+      if (file.read((uint8_t *) &tmp, sizeof(tmp)) != sizeof(tmp)) {
+        file.close();
+        return false;
+      }
       if (memcmp(key, tmp.key, sizeof(tmp.key)) == 0) {  // only match by 7 byte prefix
         found_pos = pos;
         break;
@@ -539,6 +531,19 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
       }
 
       pos += sizeof(tmp);
+      if (tmp.len) used = pos;
+    }
+
+    // LittleFS copies the suffix on overwrite. Drop only unused trailing slots
+    // from preallocated files and append new adverts until the cache is full.
+    if (pos == size && used < MAX_BLOBRECS * sizeof(tmp)) {
+      if (used < pos) {
+        // Reopen after truncation to clear the LittleFS v1 file cache.
+        bool trimmed = file.truncate(used);
+        file.close();
+        if (!trimmed || !file.open("/adv_blobs", FILE_O_WRITE)) return false;
+      }
+      found_pos = used;
     }
 
     memcpy(tmp.key, key, sizeof(tmp.key));  // just record 7 byte prefix of key
@@ -546,11 +551,9 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
     tmp.len = len;
     tmp.timestamp = _clock->getCurrentTime();
 
-    file.seek(found_pos);
-    file.write((uint8_t *) &tmp, sizeof(tmp));
-
+    bool success = file.seek(found_pos) && file.write((uint8_t *) &tmp, sizeof(tmp)) == sizeof(tmp);
     file.close();
-    return true;
+    return success;
   }
   return false; // error
 }
