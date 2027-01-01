@@ -584,6 +584,16 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
   char path[64];
   makeBlobPath(key, key_len, path, sizeof(path));
 
+#if defined(ESP32)
+  // SPIFFS has flat names. Avoid Arduino FS directory probes for new adverts.
+  char full_path[sizeof("/spiffs") + sizeof(path) - 1] = "/spiffs";
+  strcat(full_path, path);
+  FILE* f = fopen(full_path, "w");
+  if (!f) return false;
+  size_t n = fwrite(src_buf, 1, len, f);
+  if (fclose(f) == 0 && n == len) return true;
+  _fs->remove(path);
+#else
   File f = openWrite(_fs, path);
   if (f) {
     int n = f.write(src_buf, len);
@@ -592,6 +602,7 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
 
     _fs->remove(path); // blob was only partially written!
   }
+#endif
   return false; // error
 }
 
