@@ -379,6 +379,7 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
 
       client->permissions &= ~0x03;
       client->permissions |= perm;
+      acl.persistTimestamp(client, sender_timestamp, getRTCClock()->getCurrentTime());  // admin only, so after the role
       memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
       dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
@@ -462,6 +463,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       MESH_DEBUG_PRINTLN("onPeerDataRecv: text is our own CLI reply");
     } else if (sender_timestamp >= client->last_timestamp) { // prevent replay attacks, but send Acks for retries
       bool is_retry = (sender_timestamp == client->last_timestamp);
+      acl.persistTimestamp(client, sender_timestamp, getRTCClock()->getCurrentTime());  // before acting
       client->last_timestamp = sender_timestamp;
 
       uint32_t now = getRTCClock()->getCurrentTimeUnique();
@@ -558,6 +560,7 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
     if (sender_timestamp < client->last_req_timestamp) { // prevent replay attacks
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     } else {
+      acl.persistTimestamp(client, sender_timestamp, getRTCClock()->getCurrentTime());  // before acting
       client->last_req_timestamp = sender_timestamp;
 
       uint32_t now = getRTCClock()->getCurrentTime();
