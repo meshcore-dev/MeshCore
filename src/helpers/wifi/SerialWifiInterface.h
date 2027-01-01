@@ -46,6 +46,18 @@ public:
 
   void begin(int port);
 
+#if defined(ESP32) && !defined(DISABLE_WIFI_OTA)
+  void stopListening() { if (server) server.end(); }
+  bool hasPendingWrites() const { return deviceConnected && send_queue_len > 0; }
+  void closeClient() {
+    disable();
+    client.stop();
+    deviceConnected = false;
+    clearBuffers();
+    resetReceivedFrameHeader();
+  }
+#endif
+
   // BaseSerialInterface methods
   void enable() override;
   void disable() override;
