@@ -1324,7 +1324,8 @@ void MyMesh::handleCmdFrame(size_t len) {
   } else if (cmd_frame[0] == CMD_ADD_UPDATE_CONTACT && len >= 1 + 32 + 2 + 1) {
     uint8_t *pub_key = &cmd_frame[1];
     ContactInfo *recipient = lookupContactByPubKey(pub_key, PUB_KEY_SIZE);
-    if (recipient && isAnonSlot(*recipient)) {   // only a temporary ANON_REQ slot, which is not listed
+    if (recipient && isAnonSlot(*recipient) && cmd_frame[1 + PUB_KEY_SIZE] != ADV_TYPE_NONE) {
+      // Only move the temporary contact when it becomes a listed contact.
       removeContact(*recipient);  // clear the anon/temp slot
       recipient = NULL;  // do normal 'add' flow
     }
