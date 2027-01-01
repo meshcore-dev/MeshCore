@@ -29,6 +29,13 @@ void RAK3401Board::initiateShutdown(uint8_t reason) {
 }
 #endif
 
+void RAK3401Board::shutdownPeripherals() {
+  NRF52BoardDCDC::shutdownPeripherals();
+  // GPIO outputs hold their level in SYSTEMOFF: turn off the SKY66122 FEM, then 3V3_S and the 5V boost
+  digitalWrite(SX126X_POWER_EN, LOW);
+  digitalWrite(PIN_3V3_EN, LOW);
+}
+
 void RAK3401Board::begin() {
   NRF52BoardDCDC::begin();
   // Voltage protection can enter SYSTEMOFF before radio_init() is reached.
