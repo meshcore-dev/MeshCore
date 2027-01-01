@@ -323,22 +323,20 @@ Remaining bytes:                Binary payload (variable length)
 
 **Limits**:
 - Maximum payload length is **165** bytes — `MAX_GROUP_DATA_LENGTH =
-  MAX_PACKET_PAYLOAD - CIPHER_BLOCK_SIZE - 3` (`src/MeshCore.h:21`). This is the
-  radio-side limit and the one clients should enforce.
-- Two different bounds are checked, and they do not agree. The host-frame check
-  uses the larger `MAX_CHANNEL_DATA_LENGTH = MAX_FRAME_SIZE - 9 = 167`
-  (`companion_radio/MyMesh.cpp:1265`); the radio-side check uses 165
-  (`BaseChatMesh.cpp:544`).
-- Payloads **above 167** are rejected with `ERR_CODE_ILLEGAL_ARG` (6).
-- Payloads of **166 or 167** pass the frame check, then fail the radio-side
-  check and return `ERR_CODE_TABLE_FULL` (3). Despite that code's usual
-  meaning, such a send can never succeed — do not retry it. Keep payloads at
-  165 bytes or fewer and this case cannot arise.
+  MAX_PACKET_PAYLOAD - CIPHER_BLOCK_SIZE - 3` (`src/MeshCore.h:21`).
+- An unknown channel index returns `ERR_CODE_NOT_FOUND` (2) before the payload
+  size is checked. For a known channel, longer payloads return
+  `ERR_CODE_ILLEGAL_ARG` (6) if the whole command fits in one frame
+  (`MAX_FRAME_SIZE`, 176 bytes). The command takes
+  5 bytes plus the path, so keep payload and path together at 171 bytes or less.
+  Above that, BLE and Wi-Fi drop the command without a reply, while USB serial and
+  Ethernet cut it to 176 bytes and process what is left. With a path of 6 bytes or
+  more, that can send a truncated payload and return `PACKET_OK`.
 
 **Response**: `PACKET_OK` (0x00) on success, or `PACKET_ERROR` (0x01) with one of:
 - `ERR_CODE_NOT_FOUND` (2) — unknown `channel_idx`
-- `ERR_CODE_ILLEGAL_ARG` (6) — invalid `path_len`, reserved `data_type` (`0x0000`), or payload larger than `MAX_CHANNEL_DATA_LENGTH` (167)
-- `ERR_CODE_TABLE_FULL` (3) — outbound send queue is full (retry later), **or** a payload of 166-167 bytes that exceeds the radio-side limit (permanent; see Limits above)
+- `ERR_CODE_ILLEGAL_ARG` (6) — invalid `path_len`, reserved `data_type` (`0x0000`), or payload larger than `MAX_GROUP_DATA_LENGTH` (165)
+- `ERR_CODE_TABLE_FULL` (3) — outbound send queue is full (retry later)
 
 **Inbound datagrams** are delivered to the host via `RESP_CODE_CHANNEL_DATA_RECV` (0x1B); see [Receive Channel Data Datagram](#receive-channel-data-datagram).
 
