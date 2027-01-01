@@ -838,6 +838,8 @@ adverts running, set an explicit value in the 60-240 range.
 
 **Note:** `region load` with an empty name will not work remotely (it's interactive)
 
+**Note:** A `*` line in the list is ignored and the wildcard keeps its current setting. Use `region allowf *` or `region denyf *` to change it
+
 ---
 
 #### Save any changes to regions made since reboot
@@ -996,11 +998,9 @@ region save
 
 ---
 
-**Example 2: Using Wildcard with F Flag**
+**Example 2: Allow the Wildcard**
 ```
-region load 
-* F
-<blank line to end region load>
+region allowf *
 region save
 ```
 
@@ -1011,17 +1011,15 @@ region save
 
 ---
 
-**Example 3: Using Wildcard Without F Flag**
+**Example 3: Block the Wildcard**
 ```
-region load 
-*
-<blank line to end region load>
+region denyf *
 region save
 ```
 **Explanation:**
-- Creates a wildcard region `*` without flooding
-- This region exists but doesn't affect packet distribution
-- Used as a default/empty region
+- Turns flooding off for the wildcard region `*`
+- Floods without transport codes are no longer forwarded
+- Named regions keep their own setting
 
 ---
 
@@ -1048,24 +1046,22 @@ region save
 
 **Example 5: Wildcard with Nested Public Regions**
 ```
-region load 
-* F
-  #NorthAmerica
-    #USA
-      #NewYork
-      #California
-    #Canada
-      #Ontario
-      #Quebec
+region load
+ #NorthAmerica F
+  #USA F
+   #NewYork F
+   #California F
+  #Canada F
+   #Ontario F
+   #Quebec F
 <blank line to end region load>
+region allowf *
 region save
 ```
 
-**Explanation:**
-- Creates wildcard region `*` with flooding enabled
-- Adds nested `#NorthAmerica` hierarchy
-- Enables flooding for all child regions automatically
-- Useful for global networks with specific regional rules
+- Indent each level by one space, starting with one space for children of `*`.
+- `F` enables flooding for each newly created named region. Existing named regions keep their flags. Use `region allowf <name>` to enable flooding for an existing region.
+- `region allowf *` enables forwarding for packets without a transport code.
 
 ---
 ### GPS (When GPS support is compiled in)
