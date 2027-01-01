@@ -94,6 +94,22 @@ public:
       esp_sleep_enable_timer_wakeup(secs * 1000000ULL); // Wake up periodically to do scheduled jobs
     }
 
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6)
+    // these chips float the pins in light sleep, keep the radio pins driven so it can still hear
+  #ifdef P_LORA_NSS
+    gpio_sleep_sel_dis((gpio_num_t)P_LORA_NSS);
+  #endif
+  #ifdef SX126X_RXEN
+    gpio_sleep_sel_dis((gpio_num_t)SX126X_RXEN);
+  #endif
+  #ifdef SX126X_TXEN
+    gpio_sleep_sel_dis((gpio_num_t)SX126X_TXEN);
+  #endif
+  #ifdef LORA_TX_BOOST_PIN
+    gpio_sleep_sel_dis((gpio_num_t)LORA_TX_BOOST_PIN);
+  #endif
+#endif
+
     // Disable CPU interrupt servicing
     portENTER_CRITICAL(&sleepMux);
 
