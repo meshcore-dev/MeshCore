@@ -20,7 +20,7 @@
 
 #define NOISE_FLOOR_CALIB_INTERVAL_MS 2000
 #define USB_TX_TIMEOUT_MS 50
-#define USB_TX_BUFFER_SIZE 1024
+#define USB_CDC_BUFFER_SIZE 1024
 
 StdRNG rng;
 mesh::LocalIdentity identity;
@@ -132,8 +132,10 @@ void setup() {
 #if defined(ESP32) && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
   Serial.setTxTimeoutMs(USB_TX_TIMEOUT_MS);
 #if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE
-  // HWCDC only; TinyUSB's USBCDC TX buffer is fixed at build time
-  Serial.setTxBufferSize(USB_TX_BUFFER_SIZE);
+  // HWCDC only; TinyUSB's USBCDC buffers are fixed at build time. The default
+  // 256-byte RX queue drops the end of full-size KISS frames.
+  Serial.setTxBufferSize(USB_CDC_BUFFER_SIZE);
+  Serial.setRxBufferSize(USB_CDC_BUFFER_SIZE);
 #endif
 #endif
   modem = new KissModem(Serial, identity, rng, radio_driver, board, sensors);
