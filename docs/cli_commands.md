@@ -513,7 +513,7 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
-#### View or change this node's power saving flag (Repeater Only)
+#### View or change this node's power saving flag (Repeater and Room Server Only)
 **Usage:**
 - `powersaving`
 - `powersaving on`

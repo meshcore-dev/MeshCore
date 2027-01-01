@@ -17,6 +17,9 @@ void halt() {
 }
 
 static char command[MAX_POST_TEXT_LEN+1];
+
+// For power saving
+unsigned long POWERSAVING_FIRSTSLEEP_SECS = 120; // The first sleep (if enabled) from boot
 #ifdef ETHERNET_ENABLED
 static char ethernet_command[MAX_POST_TEXT_LEN+1];
 #endif
@@ -161,4 +164,15 @@ void loop() {
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif
+  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
+#if defined(NRF52_PLATFORM)
+    board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
+#else
+    // To check if it is time to sleep (not millisHasNowPassed(), that turns false after 24.9 days).
+    // Only while receiving: not during a transmit, and tempradio leaves the radio in standby until the next loop()
+    if (millis() > POWERSAVING_FIRSTSLEEP_SECS * 1000 && radio_driver.isInRecvMode()) {
+      board.sleep(1); // Short, so ACK timeouts and timers run at most about 1 sec late. A LoRa packet also wakes it
+    }
+#endif
+  }
 }
