@@ -314,10 +314,16 @@ static_assert(sizeof(ContactRecord) == 152, "contacts3 record size");
 void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c)) {
   auto* fs = _getContactsChannelsFS();
   ContactInfo c;
-#if defined(ESP32)
-  // A single advert or addition usually changes just one SPIFFS record.
   // Compare before writing so batches and removals can still use a sequential save.
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  File current = fs->open("/contacts3", FILE_O_WRITE);  // read/write, initially at EOF
+  if (current && !current.seek(0)) {
+    current.close();
+    return;
+  }
+#else
   File current = fs->open("/contacts3", "r+");
+#endif
   if (current && current.size() % sizeof(ContactRecord) == 0) {
     const size_t size = current.size();
     size_t pos = 0, offset = 0;
@@ -327,10 +333,15 @@ void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactIn
       if (filter && !filter(c)) continue;
       ContactRecord record(c);
       if (pos < size && current.read(previous, sizeof(previous)) != sizeof(previous)) {
+        current.close();
         MESH_DEBUG_PRINTLN("Error reading contacts3");
         return;
       }
       if (pos >= size || memcmp(previous, &record, sizeof(record)) != 0) {
+#if !defined(ESP32)
+        // LittleFS copies the suffix on overwrite. Only append to an unchanged prefix.
+        if (pos < size) break;
+#endif
         if (++changes > 1) break;
         offset = pos;
         memcpy(changed, &record, sizeof(record));
@@ -338,15 +349,14 @@ void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactIn
       pos += sizeof(record);
     }
     if (pos >= size && changes <= 1) {
-      if (!changes) return;
-      if (!current.seek(offset) || current.write(changed, sizeof(changed)) != sizeof(changed)) {
+      if (changes && (!current.seek(offset) || current.write(changed, sizeof(changed)) != sizeof(changed))) {
         MESH_DEBUG_PRINTLN("Error updating contacts3");
       }
+      current.close();
       return;
     }
   }
   current.close();
-#endif
   File file = openWrite(fs, "/contacts3");
   if (!file) return;
   for (uint32_t i = 0; host->getContactForSave(i, c); i++) {
