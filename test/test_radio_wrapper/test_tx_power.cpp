@@ -41,6 +41,7 @@ public:
   void setParams(float, float, uint8_t, uint8_t) override {}
   bool isReceivingPacket() override { return false; }
   float getCurrentRSSI() override { return -120; }
+  void raiseIrq() { setFlag(); }   // unqualified: finds the ISR as a member or a file static
 };
 
 class StopsRxWrapper : public FakeWrapper {   // as on SX1276
@@ -92,7 +93,7 @@ TEST(RadioLibWrapperTxPower, PowerChangeDoesNotStopTransmit) {
 
   wrapper.setTxPower(12);
   EXPECT_TRUE(radio.in_tx);
-  setFlag();  // TX interrupt arrived, but finishTransmit has yet to run
+  wrapper.raiseIrq();  // TX interrupt arrived, but finishTransmit has yet to run
   wrapper.setTxPower(14);
   EXPECT_TRUE(radio.in_tx);
   EXPECT_EQ(0, radio.last_power);
