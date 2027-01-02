@@ -61,6 +61,10 @@ const uint32_t g_ADigitalPinMap[] = {
     17, // 35 BUSY
     19, // 36 CS
     0xFF, // 37 MISO
+
+    // CN3165 charger status (active low)
+    45, // D38 P1.13 nRF_Sig_CHG_Done
+    47, // D39 P1.15 nRF_Sig_CHGING
 };
 
 void initVariant() {

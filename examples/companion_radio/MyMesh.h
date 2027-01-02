@@ -267,3 +267,6 @@ private:
 };
 
 extern MyMesh the_mesh;
+
+uint16_t getBatteryMilliVolts();
+void addBatteryTelemetry(CayenneLPP& lpp);

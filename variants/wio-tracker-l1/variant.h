@@ -12,8 +12,8 @@
 
 #include "WVariant.h"
 
-#define PINS_COUNT              (38)
-#define NUM_DIGITAL_PINS        (38)
+#define PINS_COUNT              (40)
+#define NUM_DIGITAL_PINS        (40)
 #define NUM_ANALOG_INPUTS       (8)
 #define NUM_ANALOG_OUTPUTS      (0)
 
@@ -57,6 +57,11 @@
 // #define PIN_BUZZER           (12) // Buzzer pin (defined per firmware type)
 
 #define VBAT_ENABLE             (30)
+
+// CN3165 charger status
+#define PIN_BATT_DONE           (38)
+#define PIN_BATT_CHGING         (39)
+#define BATT_CHARGER_ACTIVE_LOW  1
 
 // Analog pins
 #define PIN_VBAT_READ           (16)
