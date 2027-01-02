@@ -920,6 +920,11 @@ bool BaseChatMesh::removeContact(ContactInfo& contact) {
   }
   if (idx >= num_contacts) return false;   // not found
 
+  if (idx < MAX_ANON_CONTACTS) {   // reserved slot, just blank it. Shifting would move a real contact in here
+    memset(&contacts[idx], 0, sizeof(contacts[idx]));
+    return true;
+  }
+
   // remove from contacts array
   num_contacts--;
   while (idx < num_contacts) {
