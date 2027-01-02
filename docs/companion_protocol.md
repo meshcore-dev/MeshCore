@@ -454,6 +454,57 @@ Byte 0: 0x14
 
 ---
 
+### 9. Set Flood Scope
+
+**Purpose**: Temporarily override the region scope used when the companion floods a packet, for example a login to a repeater with no known path. Packets sent on a known path are not affected.
+
+**Command Format**:
+```
+Byte 0: 0x36
+Byte 1: Mode (0 = set or clear override, 1 = force un-scoped)
+Bytes 2-17: Scope Key (16 bytes, mode 0 only; omit to clear the override)
+```
+
+**Scope Key**: for public regions, the first 16 bytes of `SHA256("#" + region name)`.
+
+**Example** (scope to region `europe`):
+```
+36 00 E8 15 67 C8 24 FA 51 C4 65 42 C6 2B 81 3D A6 8E
+```
+
+**Notes**:
+- Mode 0 requires firmware version code 8+, mode 1 requires 12+ (byte 1 of `PACKET_DEVICE_INFO`).
+- The override applies to all contact and channel floods, not just the next one, until it is changed or the device reboots. Clear it (`36 00`) to go back to the default scope.
+- Flood adverts ignore the override and always use the default scope.
+
+**Response**: `PACKET_OK` (0x00)
+
+---
+
+### 10. Set / Get Default Flood Scope
+
+**Purpose**: Set or read the saved scope that is used when there is no override. Requires firmware version code 11+.
+
+**Set Command Format**:
+```
+Byte 0: 0x3F
+Bytes 1-31: Region Name (UTF-8, null-padded, 1-30 bytes)
+Bytes 32-47: Scope Key (16 bytes)
+```
+
+Send `3F` alone to clear the default. Any frame shorter than 48 bytes also clears it.
+
+**Response**: `PACKET_OK` (0x00), or `PACKET_ERROR` (0x01) if the name is empty or too long
+
+**Get Command Format**:
+```
+Byte 0: 0x40
+```
+
+**Response**: `PACKET_DEFAULT_FLOOD_SCOPE` (0x1C), followed by the name and key laid out as above, or no further bytes if no default is set
+
+---
+
 ## Channel Management
 
 ### Channel Types
@@ -664,6 +715,7 @@ Byte values are authoritative; names are aliases. When reading firmware source, 
 | 0x11  | PACKET_CHANNEL_MSG_RECV_V3 | Channel message (V3 with SNR) |
 | 0x12  | PACKET_CHANNEL_INFO        | Channel information           |
 | 0x1B  | PACKET_CHANNEL_DATA_RECV   | Channel data datagram         |
+| 0x1C  | PACKET_DEFAULT_FLOOD_SCOPE | Default flood scope           |
 | 0x80  | PACKET_ADVERTISEMENT       | Advertisement packet          |
 | 0x82  | PACKET_ACK                 | Acknowledgment                |
 | 0x83  | PACKET_MESSAGES_WAITING    | Messages waiting notification |
