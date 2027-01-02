@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "t1000e_sensors.h"
 #include "target.h"
+#include "T1000eLR1110.h"
 #include <helpers/sensors/AirohaGpsDriver.h>
 #include <helpers/sensors/MicroNMEALocationProvider.h>
 
@@ -64,6 +65,9 @@ bool radio_init() {
     return false;  // fail
   }
   
+  if (radio.imageCalibrationDegraded()) {
+    Serial.println("LR1110: IMG_CALIB_ERR twice, image rejection degraded");
+  }
   radio.setCRC(2);
   radio.explicitHeader();
 
