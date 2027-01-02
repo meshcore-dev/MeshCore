@@ -1324,9 +1324,10 @@ void MyMesh::handleCmdFrame(size_t len) {
   } else if (cmd_frame[0] == CMD_ADD_UPDATE_CONTACT && len >= 1 + 32 + 2 + 1) {
     uint8_t *pub_key = &cmd_frame[1];
     ContactInfo *recipient = lookupContactByPubKey(pub_key, PUB_KEY_SIZE);
+    ContactInfo *anon = NULL;
     if (recipient && isAnonSlot(*recipient) && cmd_frame[1 + PUB_KEY_SIZE] != ADV_TYPE_NONE) {
       // Only move the temporary contact when it becomes a listed contact.
-      removeContact(*recipient);  // clear the anon/temp slot
+      anon = recipient;
       recipient = NULL;  // do normal 'add' flow
     }
     uint32_t last_mod = getRTCClock()->getCurrentTime();  // fallback value if not present in cmd_frame
@@ -1341,6 +1342,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       contact.lastmod = last_mod;
       contact.sync_since = 0;
       if (addContact(contact)) {
+        if (anon) removeContact(*anon);  // not before: if the list is full, a pending reply still needs it
         dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
         writeOKFrame();
       } else {
