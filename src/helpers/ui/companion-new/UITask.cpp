@@ -978,6 +978,9 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
     if (_display->isOn()) {
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;  // extend the auto-off timer
     _next_refresh = 100;  // trigger refresh
+    if (_node_prefs->ui_backlight_on_msgs) {
+      _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
+    }
     }
   }
 
