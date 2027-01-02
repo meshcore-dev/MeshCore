@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "DataStore.h"
+#include "DataStoreValidation.h"
 
 #if defined(EXTRAFS) || defined(QSPIFLASH)
   #define MAX_BLOBRECS 100
@@ -283,6 +284,10 @@ File file = openRead(_getContactsChannelsFS(), "/contacts3");
         if (!success) break; // EOF
 
         c.id = mesh::Identity(pub_key);
+        if (!DataStoreValidation::validateContactRecord(c, unused)) {
+          MESH_DEBUG_PRINTLN("DataStore::loadContacts: skipping corrupt contact");
+          continue;
+        }
         if (!host->onContactLoaded(c)) full = true;
       }
       file.close();
@@ -337,7 +342,15 @@ void DataStore::loadChannels(DataStoreHost* host) {
 
         if (!success) break; // EOF
 
+        if (!DataStoreValidation::validateChannelRecord(ch)) {
+          MESH_DEBUG_PRINTLN("DataStore::loadChannels: skipping corrupt channel %d", (int)channel_idx);
+          if (channel_idx == 255) break;
+          channel_idx++;
+          continue;
+        }
+
         if (host->onChannelLoaded(channel_idx, ch)) {
+          if (channel_idx == 255) break;
           channel_idx++;
         } else {
           full = true;
