@@ -214,7 +214,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       uint8_t ofs = 4;
       for (int i = 0; i < acl.getNumClients() && ofs + 7 <= sizeof(reply_data) - 4; i++) {
         auto c = acl.getClientByIdx(i);
-        if (!c->isAdmin()) continue;  // skip non-Admin entries
+        if (c->permissions == 0 || c->shared_login) continue;  // skip deleted/transient entries
         memcpy(&reply_data[ofs], c->id.pub_key, 6); ofs += 6;  // just 6-byte pub_key prefix
         reply_data[ofs++] = c->permissions;
       }
@@ -342,6 +342,9 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
     ClientInfo* client = NULL;
     if (data[8] == 0) {   // blank password, just check if sender is in ACL
       client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
+      if (client != NULL && (client->permissions == 0 || client->shared_login)) {
+        client = NULL;  // transient/guest entries must re-authenticate
+      }
       if (client == NULL) {
       #if MESH_DEBUG
         MESH_DEBUG_PRINTLN("Login, sender not in ACL");
@@ -363,7 +366,8 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
         }
       }
 
-      client = acl.putClient(sender, 0);  // add to known clients (if not already known)
+      bool shared_pw = perm != PERM_ACL_ADMIN;
+      client = acl.putClient(sender, 0, shared_pw);  // add to known clients (if not already known)
       if (client == NULL) return;
 
       if (sender_timestamp <= client->last_timestamp) {
@@ -377,11 +381,17 @@ void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const m
       client->extra.room.pending_ack = 0;
       client->extra.room.push_failures = 0;
 
-      client->permissions &= ~0x03;
-      client->permissions |= perm;
+      // shared passwords don't change saved entries
+      if (!shared_pw || client->permissions == 0 || client->shared_login) {
+        client->permissions &= ~PERM_ACL_ROLE_MASK;
+        client->permissions |= perm;
+        client->shared_login = shared_pw;
+      }
       memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
-      dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+      if (!shared_pw) {   // keep number of FS writes to a minimum
+        dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+      }
     }
     client->last_activity = getRTCClock()->getCurrentTime();
 
@@ -982,7 +992,7 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     Serial.println("ACL:");
     for (int i = 0; i < acl.getNumClients(); i++) {
       auto c = acl.getClientByIdx(i);
-      if (c->permissions == 0) continue;  // skip deleted (or guest) entries
+      if (c->permissions == 0 || c->shared_login) continue;  // skip deleted/transient entries
 
       Serial.printf("%02X ", c->permissions);
       mesh::Utils::printHex(Serial, c->id.pub_key, PUB_KEY_SIZE);
@@ -1003,10 +1013,6 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
-}
-
-bool MyMesh::saveFilter(ClientInfo* client) {
-  return client->isAdmin();    // only save Admins
 }
 
 void MyMesh::loop() {
@@ -1083,7 +1089,7 @@ void MyMesh::loop() {
 
   // is pending dirty contacts write needed?
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
-    acl.save(_fs, MyMesh::saveFilter);
+    acl.save(_fs);
     dirty_contacts_expiry = 0;
   }
 
