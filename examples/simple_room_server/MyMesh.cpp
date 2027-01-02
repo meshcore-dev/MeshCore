@@ -212,7 +212,9 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= sizeof(reply_data) - 4; i++) {
+      const size_t max_len = sizeof(reply_data) - 2 * PATH_HASH_SIZE
+                             - CIPHER_MAC_SIZE - CIPHER_BLOCK_SIZE;
+      for (int i = 0; i < acl.getNumClients() && ofs + 7 <= max_len; i++) {
         auto c = acl.getClientByIdx(i);
         if (!c->isAdmin()) continue;  // skip non-Admin entries
         memcpy(&reply_data[ofs], c->id.pub_key, 6); ofs += 6;  // just 6-byte pub_key prefix
@@ -598,7 +600,13 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
             // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the response
             mesh::Packet *path = createPathReturn(client->id, secret, packet->path, packet->path_len,
                                                   PAYLOAD_TYPE_RESPONSE, reply_data, reply_len);
-            if (path) sendFloodReply(path, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+            if (path) {
+              sendFloodReply(path, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+            } else {
+              mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret,
+                                                   reply_data, reply_len);
+              if (reply) sendFloodReply(reply, SERVER_RESPONSE_DELAY, packet->getPathHashSize());
+            }
           } else {
             mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, reply_len);
             if (reply) {
