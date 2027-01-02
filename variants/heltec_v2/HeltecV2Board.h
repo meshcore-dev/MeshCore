@@ -19,7 +19,9 @@ public:
         startup_reason = BD_STARTUP_RX_PACKET;
       }
 
-      rtc_gpio_hold_dis((gpio_num_t)P_LORA_NSS);
+      if (rtc_gpio_is_valid_gpio((gpio_num_t)P_LORA_NSS)) {
+        rtc_gpio_hold_dis((gpio_num_t)P_LORA_NSS);
+      }
       rtc_gpio_deinit((gpio_num_t)P_LORA_DIO_0);
     }
   }
