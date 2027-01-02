@@ -388,7 +388,7 @@ void NRF52Board::shutdownPeripherals() {
   #ifdef P_LORA_BUSY
     pinMode(P_LORA_BUSY, INPUT);
     uint32_t started_at = millis();
-    while (digitalRead(P_LORA_BUSY) && millis() - started_at < 10) {} //wait for radio to be ready
+    while (digitalRead(P_LORA_BUSY) && millis() - started_at < 400) {} // wait for radio to be ready (LR11x0: typically 273 ms after reset)
   #endif
   #ifdef P_LORA_NSS
     pinMode(P_LORA_NSS, OUTPUT);
