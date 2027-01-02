@@ -41,9 +41,15 @@ uint32_t RadioLibWrapper::getRngSeed() {
 }
 
 void RadioLibWrapper::setTxPower(int8_t dbm) {
+  if (powerChangeStopsRx() && (state & ~STATE_INT_READY) == STATE_TX_WAIT) {
+    pending_tx_power = dbm;
+    tx_power_pending = true;
+    return;
+  }
 #if defined(USE_LR2021)
   idle();
 #endif
+  if (powerChangeStopsRx() && state == STATE_RX) idle();  // so that recvRaw() restarts Rx
   _radio->setOutputPower(dbm);
 }
 
@@ -185,6 +191,10 @@ void RadioLibWrapper::onSendFinished() {
   _radio->finishTransmit();
   _board->onAfterTransmit();
   state = STATE_IDLE;
+  if (tx_power_pending) {
+    tx_power_pending = false;
+    setTxPower(pending_tx_power);
+  }
 }
 
 int16_t RadioLibWrapper::performChannelScan() {

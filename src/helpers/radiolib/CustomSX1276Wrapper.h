@@ -20,6 +20,8 @@ public:
     updatePreamble(sf);
   }
 
+  bool powerChangeStopsRx() const override { return true; }  // SX127x setOutputPower() ends in standby
+
   bool isReceivingPacket() override { 
     return ((CustomSX1276 *)_radio)->isReceiving();
   }
