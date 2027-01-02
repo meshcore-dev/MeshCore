@@ -2410,6 +2410,7 @@ void MyMesh::checkCLIRescueCmd() {
       cli_command[len] = 0;
     }
     Serial.print(c);  // echo
+    if (c == '\r') break;
   }
   if (len == sizeof(cli_command)-1) {  // buffer full: treat as a completed line
     cli_command[sizeof(cli_command)-2] = '\r';  // place end-of-line marker inside the buffer
