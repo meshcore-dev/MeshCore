@@ -3,6 +3,9 @@
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
 #include <WiFi.h>
+#if defined(WIFI_MANAGER) && defined(ESP32)
+#include <Preferences.h>
+#endif
 #endif
 #include <Mesh.h>
 
@@ -2192,6 +2195,13 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     _prefs.wifi_ssid[0] = 0;
     _prefs.wifi_pwd[0] = 0;
     savePrefs();
+  #if defined(WIFI_MANAGER) && defined(ESP32)
+    // the ESP32 keeps its own copy, erased on next boot (doing it now would drop the connection)
+    Preferences flags;
+    flags.begin("companion", false);
+    flags.putBool("wifi_clear", true);
+    flags.end();
+  #endif
     strcpy(reply, "> wifi config cleared (reboot to apply)");
     return true;
   }
