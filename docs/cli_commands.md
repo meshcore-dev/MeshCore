@@ -1224,6 +1224,10 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 - `key`: Sensor setting name
 - `value`: The value to set the sensor to
 
+**Common keys (`ENV_INCLUDE_GPS` builds):**
+- `gps`: `0` to stop GPS, non-zero (e.g. `1`) to start GPS (when GPS is detected)
+- `gps_interval`: GPS position poll interval in seconds (minimum `1`, default `1`; write-only, not shown by `sensor list` or `sensor get`)
+
 ---
 
 ### Bridge (When bridge support is compiled in)
