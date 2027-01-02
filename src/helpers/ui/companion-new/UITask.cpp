@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/ui/EuSummerTime.h>
 #include "target.h"
 #include <time.h>
 #include <RTClib.h>
@@ -350,6 +351,7 @@ public:
       if (_node_prefs->ui_show_clock) {
         if (rtc_valid) {
           uint32_t local_now = (uint32_t)((int64_t)raw_now + (int64_t)(_node_prefs->tz_offset * 3600.0f));
+          local_now += clockDstOffset(_node_prefs->ui_clock_dst, raw_now);
           DateTime dt (local_now);
           snprintf(time_str, sizeof(time_str), "%02d:%02d", dt.hour(), dt.minute());
           if (compact_screen) {
