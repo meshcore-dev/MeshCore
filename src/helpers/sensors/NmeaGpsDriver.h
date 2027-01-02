@@ -129,7 +129,22 @@ class NmeaGpsDriver : public GpsDriver {
 
         if (_enablePin != -1) digitalWrite(_enablePin, _enableActive);
         if (_resetPin != -1) digitalWrite(_resetPin, !_resetActive);
+#ifdef THINKNODE_M5
+        // v2.0 AG3352: wake from RTC mode with a rising edge on RTC_INT
+        // after the 0.8V core rail (enable pin) is up.
+        extern int thinknode_m5_has_ag3352;
+        if (thinknode_m5_has_ag3352) {
+            delay(100);
+            digitalWrite(11, HIGH);
+            delay(10);
+            digitalWrite(11, LOW);
+        }
+#endif
         _started = true;
+        // ThinkNode M5: the physical switch may only power the module after
+        // boot, so probe the baud rate on every hardware start, not only in
+        // detect() at boot.
+        if (_probeCount > 0 && _hardwareSerial != nullptr) detectBaudRate();
     }
 
     void reopenSerial(uint32_t baud) {
@@ -194,6 +209,10 @@ class NmeaGpsDriver : public GpsDriver {
     void stopHardware() {
         if (!_started) return;
 
+#ifdef THINKNODE_M5
+        extern int thinknode_m5_has_ag3352;
+        if (thinknode_m5_has_ag3352) digitalWrite(11, LOW);  // RTC_INT rests LOW
+#endif
         if (_enablePin != -1) digitalWrite(_enablePin, !_enableActive);
         if (_resetPin != -1) digitalWrite(_resetPin, _resetActive);
 
@@ -202,6 +221,7 @@ class NmeaGpsDriver : public GpsDriver {
     }
 
 public:
+    uint32_t baudRate() const { return _baudRate; }
     NmeaGpsDriver() = default;
 
     NmeaGpsDriver(UART_TYPE& serial, int txPin = PIN_GPS_TX, int rxPin = PIN_GPS_RX,
@@ -237,6 +257,33 @@ public:
                         GPS_EN_ACTIVE, GPS_RESET_ACTIVE, GPS_BAUD_RATE, PIN_GPS_SWITCH,
                         GPS_SWITCH_ACTIVE, probeBauds, probeCount) {}
 
+    // Reconfigure pins at runtime, for boards whose GPS wiring depends on
+    // a hardware revision detected after construction (ThinkNode M5).
+    // Call before begin().
+    void configurePins(int txPin, int rxPin, int resetPin, int enablePin,
+                       int enableActive, int resetActive, uint32_t baudRate,
+                       int hardwareEnablePin, int hardwareEnableActive) {
+        _txPin = txPin;
+        _rxPin = rxPin;
+        _resetPin = resetPin;
+        _enablePin = enablePin;
+        _enableActive = enableActive;
+        _resetActive = resetActive;
+        _baudRate = baudRate;
+        _hardwareEnablePin = hardwareEnablePin;
+        _hardwareEnableActive = hardwareEnableActive;
+        if (_resetPin != -1) {
+            pinMode(_resetPin, OUTPUT);
+            digitalWrite(_resetPin, _resetActive);
+        }
+        if (_enablePin != -1) {
+            pinMode(_enablePin, OUTPUT);
+            digitalWrite(_enablePin, !_enableActive);
+        }
+        if (_hardwareEnablePin != -1) {
+            pinMode(_hardwareEnablePin, INPUT);
+        }
+    }
     void begin() override {
 #if !GPS_SWITCH_IS_HARDWARE
         _requestedOn = true;
