@@ -11,7 +11,7 @@
 #include <helpers/sensors/EnvironmentSensorManager.h>
 #ifdef DISPLAY_CLASS
   #include <helpers/ui/GxEPDDisplay.h>
-  #include <helpers/ui/RotaryInputGPIO.h>
+  #include <RotaryInputEC04.h>
   #include <helpers/ui/MomentaryButton.h>
   #include <UITask.h>
 #endif
@@ -25,7 +25,7 @@ extern EnvironmentSensorManager sensors;
   extern DISPLAY_CLASS display;
   extern MomentaryButton user_btn;
   extern MomentaryButton backlight_btn;
-  extern RotaryInputGPIO rotary_input;
+  extern RotaryInputEC04 rotary_input;
   extern UITask ui_task;
 #endif
 

@@ -406,7 +406,7 @@ public:
         display.drawTextCentered(display.width() / 2, 22, tmp);
         #endif
         if (_node_prefs->ui_show_clock) {
-          display.setTextSize(3);
+          display.setTextSize(4);
           display.drawTextCentered(display.width() / 2, 60, time_str);
           display.setTextSize(1);
           display.drawTextCentered(display.width() / 2, 80, date_str);
