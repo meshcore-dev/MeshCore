@@ -8,9 +8,7 @@ bool RTC_RX8130CE::stop(bool stop) {
 }
 
 bool RTC_RX8130CE::begin(TwoWire *wire) {
-    if (i2c_dev) {
-       delete i2c_dev;
-    }
+    delete i2c_dev;
 
     i2c_dev = new Adafruit_I2CDevice(this->_addr, wire);
     if (!i2c_dev->begin()) {

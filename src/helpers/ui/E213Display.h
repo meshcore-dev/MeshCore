@@ -21,9 +21,7 @@ class E213Display : public DisplayDriver {
 public:
   E213Display(RefCountedDigitalPin* periph_power = NULL) : DisplayDriver(250, 122), _periph_power(periph_power) {}
   ~E213Display(){
-    if(display!=NULL) {
-      delete display;
-    }
+    delete display;
   }
   bool begin();
   bool isOn() override { return _isOn; }
