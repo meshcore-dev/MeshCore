@@ -144,7 +144,7 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
 }
 
 bool CommonCLI::savePrefs(FILESYSTEM* fs) {
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM) || defined(NRF54_PLATFORM)
   fs->remove("/prefs.json");
   File file = fs->open("/prefs.json", FILE_O_WRITE);
 #elif defined(RP2040_PLATFORM)
@@ -835,7 +835,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
     sprintf(reply, "> %d", (int)NRF52RadioBridge::supportedTxPower(_prefs->bridge_tx_power));
 #endif
   } else if (memcmp(config, "bootloader.ver", 14) == 0) {
-  #ifdef NRF52_PLATFORM
+  #if defined(NRF52_PLATFORM) || defined(NRF54_PLATFORM)
       char ver[32];
       if (_board->getBootloaderVersion(ver, sizeof(ver))) {
           sprintf(reply, "> %s", ver);
