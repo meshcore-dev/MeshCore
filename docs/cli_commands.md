@@ -108,7 +108,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Note:** The output of this command is limited to the 8 most recent adverts.
 
-**Note:** Each line is encoded as `{pubkey-prefix}:{timestamp}:{snr*4}`
+**Note:** Each line is encoded as `{pubkey-prefix}:{seconds since last heard}:{snr*4}`
 
 ---
 
@@ -166,6 +166,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 | 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
 | 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
 | 8 | `ERR_EVENT_WATCHDOG_RESET` | nRF52 only: the watchdog restarted the node. Shown in the app's repeater status, not by `stats-core`. |
+| 16 | `ERR_EVENT_PKT_EXPIRED` | A packet was dropped after waiting more than 60 seconds in the send queue, e.g. because of the duty cycle limit. |
 
 Flags stay set until the node reboots or `clear stats` is run. `clear stats` doesn't clear `ERR_EVENT_WATCHDOG_RESET`.
 
@@ -218,6 +219,13 @@ Flags stay set until the node reboots or `clear stats` is run. `clear stats` doe
 
 ### Show the hardware name
 **Usage:** `board`
+
+---
+
+### Show battery, USB and charging state
+**Usage:** `power`
+
+**Note:** Output format: `batt:<mV> mV usb:<yes|no|n/a> solar_chg:<yes|no|n/a> ext:<yes|no> charger:<yes|no>`. `n/a` means the board can't detect it.
 
 ---
 
@@ -963,8 +971,6 @@ region save
 **Usage:** 
 - `region list <filter>`
 
-**Serial Only:** Yes
-
 **Parameters:**
 - `filter`: `allowed`|`denied`
 
@@ -985,7 +991,7 @@ region save
 **Example 1: Using F Flag with Named Public Region**
 ```
 region load
-#Europe F
+ #Europe F
 <blank line to end region load>
 region save
 ```
@@ -993,6 +999,7 @@ region save
 **Explanation:**
 - Creates a region named `#Europe` with flooding enabled
 - Packets from this region will be flooded to other nodes
+- The space before the name is needed, a line without it is ignored
 
 ---
 
@@ -1028,20 +1035,20 @@ region save
 **Example 4: Nested Public Region with F Flag**
 ```
 region load 
-#Europe F
+ #Europe F
   #UK
-    #London
-    #Manchester
+   #London
+   #Manchester
   #France
-    #Paris
-    #Lyon
+   #Paris
+   #Lyon
 <blank line to end region load>
 region save
 ```
 
 **Explanation:**
 - Creates `#Europe` region with flooding enabled
-- Adds nested child regions (`#UK`, `#France`)
+- Adds nested child regions (`#UK`, `#France`), one more space per level
 - All nested regions inherit the flooding flag from parent
 
 ---
@@ -1241,7 +1248,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 **Parameters:**
 - `state`: `on`|`off`
 
-**Default:** `off`
+**Default:** `on`
 
 ---
 
@@ -1341,7 +1348,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 #### View the boot reset and shutdown reasons
 **Usage:** `get pwrmgt.bootreason`
 
-**Note:** Returns an error on boards without power management support.
+**Note:** Shows `Not available` on boards that don't record a reason.
 
 ---
 
