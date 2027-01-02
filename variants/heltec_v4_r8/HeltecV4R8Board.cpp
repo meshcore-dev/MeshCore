@@ -1,4 +1,7 @@
 #include "HeltecV4R8Board.h"
+#include <helpers/radiolib/CustomSX1262.h>
+
+extern RADIO_CLASS radio;  // defined in target.cpp
 
 void HeltecV4R8Board::begin() {
   ESP32Board::begin();
@@ -17,6 +20,10 @@ void HeltecV4R8Board::begin() {
   digitalWrite(PIN_TOUCH_RST, HIGH);
 #endif
 
+  // release the NSS hold on every boot: the base deep sleep latches it, and a
+  // watchdog reset during the shutdown sequence keeps pad holds (ESP-IDF gpio.h)
+  rtc_gpio_hold_dis((gpio_num_t)P_LORA_NSS);
+
   esp_reset_reason_t reason = esp_reset_reason();
   if (reason == ESP_RST_DEEPSLEEP) {
     long wakeup_source = esp_sleep_get_ext1_wakeup_status();
@@ -24,7 +31,6 @@ void HeltecV4R8Board::begin() {
       startup_reason = BD_STARTUP_RX_PACKET;
     }
 
-    rtc_gpio_hold_dis((gpio_num_t)P_LORA_NSS);
     rtc_gpio_deinit((gpio_num_t)P_LORA_DIO_1);
   }
 }
@@ -62,7 +68,35 @@ void HeltecV4R8Board::enterDeepSleep(uint32_t secs, int pin_wake_btn) {
 }
 
 void HeltecV4R8Board::powerOff() {
-  enterDeepSleep(0);
+  // enterDeepSleep() is wake-on-LoRa: it keeps the FEM in RX and arms DIO1
+  // as an EXT1 wakeup source, so with the radio still running any received
+  // packet boots the device again. Hibernate needs the FEM off (latched
+  // through deep sleep; init() releases the holds on the next boot) and the
+  // base behaviour: radio put to sleep, no wakeup sources armed. The radio
+  // goes to standby first, so it neither receives nor transmits into the
+  // front end that is about to lose power, and the base deep sleep then
+  // issues SetSleep from STDBY, the only state the SX1262 accepts it in.
+  // If BUSY is stuck, standby() times out: reset the chip, which stops any
+  // transmission or reception and brings it up in STDBY_RC. NRESET is driven
+  // low for 200 us first, because RadioLib's own pulse uses delay(1), which
+  // can return at the next tick, before the SX1262's 100 us minimum; reset()
+  // then releases it and retries standby for up to 1 s.
+  if (radio.standby() != RADIOLIB_ERR_NONE) {
+    pinMode(P_LORA_RESET, OUTPUT);
+    digitalWrite(P_LORA_RESET, LOW);
+    delayMicroseconds(200);
+    radio.reset();
+  }
+  loRaFEMControl.setSleepModeEnable();
+  // CTX is driven high in LNA bypass and after a transmit; a control input
+  // held high back-powers the FEM once its rail is cut.
+  digitalWrite(P_LORA_KCT8103L_PA_CTX, LOW);
+  digitalWrite(P_LORA_PA_POWER, LOW);
+  rtc_gpio_hold_en((gpio_num_t)P_LORA_KCT8103L_PA_CSD);
+  rtc_gpio_hold_en((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
+  rtc_gpio_hold_en((gpio_num_t)P_LORA_PA_POWER);
+
+  ESP32Board::enterDeepSleep(0);
 }
 
 uint16_t HeltecV4R8Board::getBattMilliVolts() {
