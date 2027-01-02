@@ -107,7 +107,10 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   unsigned long dirty_contacts_expiry;
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
-  uint32_t neighbourClock() { return uptime.getMillis() / 1000 + 1; }  // seconds, from 1: 0 marks an empty slot
+  uint32_t neighbourClock() {   // seconds, from 1: 0 marks an empty slot
+    uptime.update();   // CLI commands run before loop(), and the node may have just slept
+    return uptime.getMillis() / 1000 + 1;
+  }
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;

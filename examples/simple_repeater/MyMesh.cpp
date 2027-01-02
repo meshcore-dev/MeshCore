@@ -1439,8 +1439,6 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 }
 
 void MyMesh::loop() {
-  uptime.update();   // before the packets are handled, the node may have just slept
-
 #ifdef WITH_BRIDGE
   bridge.loop();
 #endif
@@ -1521,6 +1519,9 @@ void MyMesh::loop() {
     acl.save(_fs);
     dirty_contacts_expiry = 0;
   }
+
+  // update uptime
+  uptime.update();
 }
 
 // To check if there is pending work
