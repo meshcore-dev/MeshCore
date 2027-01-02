@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "target.h"
+#include "GAT56230SRadio.h"
 #include <helpers/ArduinoHelpers.h>
 
 GAT56230SMeshKitBoard board;
