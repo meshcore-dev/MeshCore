@@ -103,7 +103,7 @@ protected:
    * \param  flags       zero for now
    * \param  path_snrs   single byte SNR*4 for each hop in the path
    * \param  path_hashes hashes of each repeater in the path
-   * \param  path_len    length of the path_snrs[] and path_hashes[] arrays
+   * \param  path_len    byte length of path_hashes[]; SNR count is path_len >> (flags & 3)
   */
   virtual void onTraceRecv(Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs, const uint8_t* path_hashes, uint8_t path_len) { }
 
@@ -210,8 +210,10 @@ public:
 
   /**
    * \brief  send a locally-generated Packet with Direct routing
+   *         Always consumes packet: queued on success, released on failure.
+   * \returns  true if queued, false if the packet was released
   */
-  void sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uint32_t delay_millis=0);
+  bool sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uint32_t delay_millis=0);
 
   /**
    * \brief  send a locally-generated Packet to just neighbor nodes (zero hops)

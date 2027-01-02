@@ -1818,16 +1818,20 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&auth, &cmd_frame[5], 4);
       auto pkt = createTrace(tag, auth, flags);
       if (pkt) {
-        sendDirect(pkt, &cmd_frame[10], path_len);
+        // sendDirect() owns pkt (queues or releases). Compute airtime from the
+        // TRACE payload plus the path that will be appended, before the call.
+        uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + path_len + 2);
+        if (!sendDirect(pkt, &cmd_frame[10], path_len)) {
+          writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+        } else {
+          uint32_t est_timeout = calcDirectTimeoutMillisFor(t, path_len >> path_sz);
 
-        uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);
-        uint32_t est_timeout = calcDirectTimeoutMillisFor(t, path_len >> path_sz);
-
-        out_frame[0] = RESP_CODE_SENT;
-        out_frame[1] = 0;
-        memcpy(&out_frame[2], &tag, 4);
-        memcpy(&out_frame[6], &est_timeout, 4);
-        _serial->writeFrame(out_frame, 10);
+          out_frame[0] = RESP_CODE_SENT;
+          out_frame[1] = 0;
+          memcpy(&out_frame[2], &tag, 4);
+          memcpy(&out_frame[6], &est_timeout, 4);
+          _serial->writeFrame(out_frame, 10);
+        }
       } else {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       }

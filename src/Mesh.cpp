@@ -65,6 +65,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
       if (offset >= len) {   // TRACE has reached end of given path
         onTraceRecv(pkt, trace_tag, auth_code, flags, pkt->path, &pkt->payload[i], len);
       } else if (offset + hash_sz <= len && self_id.isHashMatch(&pkt->payload[i + offset], hash_sz) && allowPacketForward(pkt) && !_tables->wasSeen(pkt)) {
+        if (pkt->path_len >= MAX_PATH_SIZE - 1) return ACTION_RELEASE;  // SNR count must fit in path_len low 6 bits
         _tables->markSeen(pkt);
         // append SNR (Not hash!)
         pkt->path[pkt->path_len++] = (int8_t) (pkt->getSNR()*4);
@@ -708,20 +709,30 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
   sendPacket(packet, pri, delay_millis);
 }
 
-void Mesh::sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uint32_t delay_millis) {
+bool Mesh::sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uint32_t delay_millis) {
   packet->header &= ~PH_ROUTE_MASK;
   packet->header |= ROUTE_TYPE_DIRECT;
 
   uint8_t pri;
   if (packet->getPayloadType() == PAYLOAD_TYPE_TRACE) {   // TRACE packets are different
     // for TRACE packets, path is appended to end of PAYLOAD. (path is used for SNR's)
-    memcpy(&packet->payload[packet->payload_len], path, path_len);  // NOTE: path_len here can be > 64, and NOT in the new scheme
+    if ((size_t)packet->payload_len + path_len > MAX_PACKET_PAYLOAD) {
+      MESH_DEBUG_PRINTLN("%s Mesh::sendDirect(): TRACE payload overflow", getLogDateTime());
+      releasePacket(packet);
+      return false;
+    }
+    memcpy(&packet->payload[packet->payload_len], path, path_len);
     packet->payload_len += path_len;
 
     packet->path_len = 0;
     pri = 5;   // maybe make this configurable
   } else {
     packet->path_len = Packet::copyPath(packet->path, path, path_len);
+    if ((path_len & 63) != 0 && packet->path_len == 0) {
+      MESH_DEBUG_PRINTLN("%s Mesh::sendDirect(): invalid path_len", getLogDateTime());
+      releasePacket(packet);
+      return false;
+    }
     if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
       pri = 1;   // slightly less priority
     } else {
@@ -730,6 +741,7 @@ void Mesh::sendDirect(Packet* packet, const uint8_t* path, uint8_t path_len, uin
   }
   _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
   sendPacket(packet, pri, delay_millis);
+  return true;
 }
 
 void Mesh::sendZeroHop(Packet* packet, uint32_t delay_millis) {
