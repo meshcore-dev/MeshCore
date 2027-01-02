@@ -9,15 +9,21 @@ public:
   CustomLR1110Wrapper(CustomLR1110& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    trySetParams(freq, bw, sf, cr);
+  }
+
+  // Applies every setting it can. Returns false if the radio refused one.
+  bool trySetParams(float freq, float bw, uint8_t sf, uint8_t cr) {
     idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
-    ((CustomLR1110 *)_radio)->setFrequency(freq);
-    ((CustomLR1110 *)_radio)->setSpreadingFactor(sf);
-    ((CustomLR1110 *)_radio)->setBandwidth(bw);
-    ((CustomLR1110 *)_radio)->setCodingRate(cr);
+    bool ok = ((CustomLR1110 *)_radio)->setFrequency(freq) == RADIOLIB_ERR_NONE;
+    ok &= ((CustomLR1110 *)_radio)->setSpreadingFactor(sf) == RADIOLIB_ERR_NONE;
+    ok &= ((CustomLR1110 *)_radio)->setBandwidth(bw) == RADIOLIB_ERR_NONE;
+    ok &= ((CustomLR1110 *)_radio)->setCodingRate(cr) == RADIOLIB_ERR_NONE;
     updatePreamble(sf);
     PacketMillis pm = calcMaxPacketMillis(sf, bw, cr, preambleLengthForSF(sf));
     ((CustomLR1110 *)_radio)->setPreambleMillis(pm.preambleMillis);
     ((CustomLR1110 *)_radio)->setMaxPayloadMillis(pm.payloadMillis);
+    return ok;
   }
 
   bool lastRxHadCRC() override {

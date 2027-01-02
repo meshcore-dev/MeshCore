@@ -1436,6 +1436,14 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     } else if (freq >= 150000 && freq <= 2500000 && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 && bw >= 7000 &&
         bw <= 500000) {
+#ifdef USE_LR1110
+      // Apply before persisting. A later setter can fail after frequency changed.
+      if (!radio_driver.trySetParams(freq / 1000.0f, bw / 1000.0f, sf, cr)) {
+        radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+        writeErrFrame(ERR_CODE_BAD_STATE);
+        return;
+      }
+#endif
       _prefs.sf = sf;
       _prefs.cr = cr;
       _prefs.freq = (float)freq / 1000.0;
@@ -1443,7 +1451,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       _prefs.setRepeatEn(repeat != 0);
       savePrefs();
 
+#ifndef USE_LR1110
       radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+#endif
       MESH_DEBUG_PRINTLN("OK: CMD_SET_RADIO_PARAMS: f=%d, bw=%d, sf=%d, cr=%d", freq, bw, (uint32_t)sf,
                          (uint32_t)cr);
 
