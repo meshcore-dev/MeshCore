@@ -9,6 +9,12 @@ struct TransportKey {
 
   uint16_t calcTransportCode(const mesh::Packet* packet) const;
   bool isNull() const;
+
+  // transport code as carried in the extra region bits of transport_codes[1]. Never 0 (0 = no extra region)
+  static uint16_t toExtraCode(uint16_t code) {
+    code &= TC1_EXTRA_REGION_MASK;
+    return code ? code : 1;
+  }
 };
 
 #define MAX_TKS_ENTRIES   16

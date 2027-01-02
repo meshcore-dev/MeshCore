@@ -47,7 +47,9 @@ This is the protocol level packet structure used in MeshCore firmware v1.12.0
 - `transport_codes` - 4 bytes (optional)
     - Only present for `ROUTE_TYPE_TRANSPORT_FLOOD` and `ROUTE_TYPE_TRANSPORT_DIRECT`
     - `transport_code_1` - 2 bytes - `uint16_t` - calculated from region scope
-    - `transport_code_2` - 2 bytes - `uint16_t` - reserved
+    - `transport_code_2` - 2 bytes - `uint16_t`
+        - Bits 0-13 - extra region, `0` = none. See [Two Regions](#two-regions)
+        - Bits 14-15 - reserved, set to zero
 - `path_length` - 1 byte - Encoded path metadata
     - Bits 0-5 store path hash count / hop count (`0-63`)
     - Bits 6-7 store path hash size minus 1
@@ -95,6 +97,33 @@ Bit 0 means the lowest bit (1s place)
 | `0x01` | `ROUTE_TYPE_FLOOD`            | Flood Routing                    |
 | `0x02` | `ROUTE_TYPE_DIRECT`           | Direct Routing                   |
 | `0x03` | `ROUTE_TYPE_TRANSPORT_DIRECT` | Direct Routing + Transport Codes |
+
+### Two Regions
+
+A scoped flood (`ROUTE_TYPE_TRANSPORT_FLOOD`) can name a second region. `transport_code_1` is the main region's code as usual. Bits 0-13 of `transport_code_2` are the low 14 bits of the extra region's code, worked out the same way (`1` if that comes to `0`). `0` means no extra region.
+
+A repeater looks at every region it holds, allowed or denied, against both:
+
+1. If it denies either region, it drops the packet.
+2. Otherwise, if it allows either region, it relays it.
+3. A region it doesn't hold doesn't count either way.
+
+For a packet sent to `sco` and `ioi`:
+
+| Repeater has `sco` | Repeater has `ioi` | Result |
+|--------------------|--------------------|--------|
+| allowed            | allowed            | relay  |
+| allowed            | not held           | relay  |
+| not held           | allowed            | relay  |
+| allowed            | denied             | drop   |
+| denied             | allowed            | drop   |
+| denied or not held | denied or not held | drop   |
+
+- It makes no difference which of the two is the main region.
+- The packet is not changed on the way. Older repeaters only check the main region, so in the extra region's area only updated repeaters relay it.
+- If `transport_code_1` is `0` (un-scoped), the extra region is ignored.
+- Meant for one-way floods such as channel messages and adverts. Replies go back in the one region the request matched, so for two-way traffic across regions use a parent region that covers both.
+- A packet with no extra region is matched exactly as before.
 
 ### Path Length Encoding
 
