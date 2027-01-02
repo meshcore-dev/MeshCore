@@ -285,7 +285,7 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
     uint8_t priority = (action >> 24) - 1;
     uint32_t _delay = action & 0xFFFFFF;
 
-    pkt->queued_at = _ms->getMillis();
+    pkt->queued_at = futureMillis(_delay);
     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
   }
 }
@@ -412,7 +412,7 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
     _mgr->free(packet);
   } else {
-    packet->queued_at = _ms->getMillis();
+    packet->queued_at = futureMillis(delay_millis);
     _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
   }
 }
