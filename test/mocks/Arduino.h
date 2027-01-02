@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include "Stream.h"
 
 inline uint32_t g_mock_millis = 0;
