@@ -5,7 +5,6 @@
 
 class UITask : public BaseUITask {
   unsigned long _next_read;
-  int _prevBtnState;
   NodePrefs* _node_prefs;
   char _version_info[32];
   const char* _role_label;
