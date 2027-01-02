@@ -466,6 +466,6 @@ public:
             (unsigned long)_stop_calls);
         // fix mode from GSA (1 none, 2 2D, 3 3D, 0 no recent GSA)
         const size_t len = strlen(out);
-        if (len < out_size) snprintf(out + len, out_size - len, " fm:%u", currentFixMode());
+        if (len < out_size) snprintf(out + len, out_size - len, " fm:%u bd:%lu", currentFixMode(), (unsigned long)_driver->baudRate());
     }
 };
