@@ -12,6 +12,7 @@ class ThinknodeM5Board : public ESP32Board {
 public:
 
   void begin();
+  bool gpsIsAg3352() const { return thinknode_m5_has_ag3352 != 0; }
   uint16_t getBattMilliVolts() override;
   const char* getManufacturerName() const override ;
 
