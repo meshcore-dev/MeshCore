@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstring>
 #include "helpers/ConfigSerializer.h"
 #include "helpers/DynamicConfigSerializer.h"
 
@@ -15,8 +16,10 @@ class MockInputStream : public Stream {
 public:
     MockInputStream(const char* text) : _text(text) { pos = 0; len = strlen(text); }
     int available() override { return len - pos; }
-    int read() override { if (pos < len) { return _text[pos++]; } return -1; }
-    int peek() override { if (pos < len) { return _text[pos]; } return -1; }
+    // Arduino Stream::read() returns 0-255, or -1 at EOF. Returning a signed
+    // char as int would treat UTF-8 bytes >= 0x80 as EOF and abort loadSerial.
+    int read() override { if (pos < len) { return (unsigned char)_text[pos++]; } return -1; }
+    int peek() override { if (pos < len) { return (unsigned char)_text[pos]; } return -1; }
 };
 
 class MockPrintStream : public Stream {
@@ -309,6 +312,46 @@ TEST(DynamicConfigSerializer, LoadCustom_Basic) {
     bool g2 = data.getByKey("name", tmp, 31);
     EXPECT_TRUE(g2);
     EXPECT_STREQ("Scott", tmp);
+}
+
+class NamePrefs : public ConfigSerializer {
+  protected:
+    void structure() override {
+        def("name", name, sizeof(name));
+    }
+  public:
+    char name[32];
+};
+
+static void expectNameRoundTrip(const char* original) {
+    NamePrefs saved;
+    strncpy(saved.name, original, sizeof(saved.name) - 1);
+    saved.name[sizeof(saved.name) - 1] = 0;
+
+    MockPrintStream out;
+    ASSERT_TRUE(saved.saveSerial(out));
+
+    char json[1024];
+    int n = out.getLength();
+    ASSERT_LT(n, (int)sizeof(json));
+    memcpy(json, out.getBytes(), n);
+    json[n] = 0;
+
+    MockInputStream in(json);
+    NamePrefs loaded;
+    loaded.name[0] = 0;
+    ASSERT_TRUE(loaded.loadSerial(in)) << json;
+    EXPECT_STREQ(original, loaded.name) << json;
+}
+
+TEST(ConfigSerializer, NameRoundTrip_UnicodeAndPunctuation) {
+    expectNameRoundTrip("Dave's Repeater");
+    expectNameRoundTrip("Röhn/Nord");
+    expectNameRoundTrip("Tom & Jerry");
+    expectNameRoundTrip("Soon™");
+    expectNameRoundTrip("say \"hi\"");
+    expectNameRoundTrip("foo:bar|baz");
+    expectNameRoundTrip("{braces}");
 }
 
 // ── main ───────────────────────────────────────────────────────

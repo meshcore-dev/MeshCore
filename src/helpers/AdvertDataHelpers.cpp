@@ -1,5 +1,6 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <string.h>
 
   uint8_t AdvertDataBuilder::encodeTo(uint8_t app_data[]) {
     app_data[0] = _type;
@@ -29,9 +30,24 @@
   }
 
 bool AdvertDataParser::isValidName(const char *n) {
-  while (*n) {
-    if (*n == '[' || *n == ']' || *n == '\\' || *n == ':' || *n == ',' || *n == '?' || *n == '*') return false;
-    n++;
+  // node_name is 32 bytes including the NUL. Rejecting a longer string here
+  // avoids storing a codepoint cut in half by strncpy.
+  if (n == nullptr) return false;
+  size_t len = strlen(n);
+  if (len == 0) return true;
+  if (len > 31) return false;
+  if (mesh::validUtf8PrefixLength(n, len) != len) return false;
+
+  // Keep the punctuation that firmware already rejected on set name:
+  // [ ] \ : , ? *. Control characters split serial CLI replies ("  -> " ...
+  // "\r\n") and owner-info packets, which use newline as a field separator.
+  // Prefs store the name as a quoted ConfigSerializer string, so apostrophes,
+  // slashes, ampersands, quotes and UTF-8 symbols (including ™) are allowed.
+  for (size_t i = 0; i < len; i++) {
+    uint8_t c = (uint8_t)n[i];
+    if (c < 0x20 || c == 0x7F) return false;
+    if (c == '[' || c == ']' || c == '\\' || c == ':' || c == ',' ||
+        c == '?' || c == '*') return false;
   }
   return true;
 }

@@ -15,8 +15,8 @@ public:
   explicit ReplayStream(const char* text) : _text(text), _len(strlen(text)) { }
 
   int available() override { return _len - _pos; }
-  int read() override { return _pos < _len ? _text[_pos++] : -1; }
-  int peek() override { return _pos < _len ? _text[_pos] : -1; }
+  int read() override { return _pos < _len ? (unsigned char)_text[_pos++] : -1; }
+  int peek() override { return _pos < _len ? (unsigned char)_text[_pos] : -1; }
 };
 
 class CaptureStream : public Stream {
