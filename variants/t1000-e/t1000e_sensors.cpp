@@ -5,7 +5,6 @@
 #define HEATER_NTC_BX 4250   // thermistor coefficient B
 #define HEATER_NTC_RP 8250   // ohm, series resistance to thermistor
 #define HEATER_NTC_KA 273.15 // 25 Celsius at Kelvin
-#define NTC_REF_VCC   3300   // mV, max voltage of 3V3 sensor rail
 #define LIGHT_REF_VCC 2400   //
 
 static unsigned int ntc_res2[136] = {
@@ -34,6 +33,7 @@ static int8_t ntc_temp2[136] = {
 static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt) {
   int i = 0;
   float Vout = 0, Rt = 0, temp = 0;
+  if (!ntc_volt) return ntc_temp2[0];
   Vout = ntc_volt;
 
   Rt = (HEATER_NTC_RP * vcc_volt) / Vout - HEATER_NTC_RP;
@@ -44,9 +44,11 @@ static float get_heater_temperature(unsigned int vcc_volt, unsigned int ntc_volt
     }
   }
 
+  if (i == 0) return ntc_temp2[0];
+  if (i == 136) return ntc_temp2[i - 1];
+
   temp = ntc_temp2[i - 1] + 1 * (ntc_res2[i - 1] - Rt) / (float)(ntc_res2[i - 1] - ntc_res2[i]);
 
-  temp = (temp * 100 + 5) / 100;
   return temp;
 }
 
@@ -72,11 +74,11 @@ float t1000e_get_temperature(void) {
   unsigned int ntc_v, vcc_v;
 
   digitalWrite(PIN_3V3_EN, HIGH);
-  analogReference(AR_INTERNAL_3_0);
   analogReadResolution(12);
   delay(10);
-  unsigned int rail_v = (1000.0 * (analogRead(BATTERY_PIN) * ADC_MULTIPLIER * AREF_VOLTAGE)) / 4096;
-  vcc_v = (rail_v > NTC_REF_VCC) ? NTC_REF_VCC : rail_v;
+  analogReference(AR_INTERNAL);   // 3.6 V range
+  vcc_v = analogReadVDD() * 3600UL / 4096;   // supply of the thermistor divider, as Seeed's firmware does
+  analogReference(AR_INTERNAL_3_0);
   ntc_v = (1000.0 * AREF_VOLTAGE * analogRead(TEMP_SENSOR)) / 4096;
   digitalWrite(PIN_3V3_EN, LOW);
 
